@@ -109,11 +109,14 @@ def get_api_key(app: str, deploy_dir: str) -> str:
 
     try:
         if app == "sabnzbd":
-            config = configparser.ConfigParser(strict=False, empty_lines_in_values=False)
-            config.read(config_path, encoding="utf-8")
-            for section in config.sections():
-                if "api_key" in config[section]:
-                    return config[section]["api_key"].strip()
+            try:
+                config = configparser.ConfigParser(strict=False, empty_lines_in_values=False)
+                config.read(config_path, encoding="utf-8")
+                for section in config.sections():
+                    if "api_key" in config[section]:
+                        return config[section]["api_key"].strip()
+            except Exception:
+                pass
             
             # Simple text fallback if configparser fails on non-standard ini
             with open(config_path, "r", encoding="utf-8") as f:
@@ -122,11 +125,14 @@ def get_api_key(app: str, deploy_dir: str) -> str:
                     if match:
                         return match.group(1).strip()
         elif app == "tautulli":
-            config = configparser.ConfigParser(strict=False, empty_lines_in_values=False)
-            config.read(config_path, encoding="utf-8")
-            for section in config.sections():
-                if "api_key" in config[section]:
-                    return config[section]["api_key"].strip()
+            try:
+                config = configparser.ConfigParser(strict=False, empty_lines_in_values=False)
+                config.read(config_path, encoding="utf-8")
+                for section in config.sections():
+                    if "api_key" in config[section]:
+                        return config[section]["api_key"].strip()
+            except Exception:
+                pass
             
             # Fallback
             with open(config_path, "r", encoding="utf-8") as f:

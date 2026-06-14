@@ -162,10 +162,18 @@ def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
                         apply = safe_confirm(f"Download and upgrade to {latest_tag} now?", default=True)
                     if apply:
                         if sys.platform == "win32" and is_installed:
-                            perform_installer_update(download_url, sys.executable)
+                            success = perform_installer_update(download_url, sys.executable)
                         else:
-                            perform_binary_swap(download_url, sys.executable)
-                        return True # Restart scheduled by updater
+                            success = perform_binary_swap(download_url, sys.executable)
+                        
+                        if success:
+                            return True
+                        else:
+                            if is_gui:
+                                messagebox.showerror("Update Failed", "Failed to apply self-update. Please check the logs.")
+                            else:
+                                write_log("Failed to apply self-update. Please check logs for detailed error information.", level="ERROR")
+                            return False
                 else:
                     if not is_gui:
                         write_log(f"Binary is up to date (v{VERSION}).", level="INFO")
@@ -181,7 +189,7 @@ def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
         
     return False
 
-def perform_binary_swap(download_url: str, target_exe_path: str):
+def perform_binary_swap(download_url: str, target_exe_path: str) -> bool:
     """
     Implements the rename-first binary swap strategy for frozen executables (Edge Case 6 & 15).
     """
@@ -195,15 +203,42 @@ def perform_binary_swap(download_url: str, target_exe_path: str):
             download_url,
             headers={"User-Agent": "DockerSetup-Updater"}
         )
-        with urllib.request.urlopen(req, context=ssl_context) as response, open(temp_download_path, 'wb') as out_file:
-            shutil.copyfileobj(response, out_file)
+        
+        expected_size = None
+        with urllib.request.urlopen(req, context=ssl_context) as response:
+            headers = response.info()
+            cl = headers.get("Content-Length")
+            if cl and cl.isdigit():
+                expected_size = int(cl)
+                
+            first_chunk = response.read(1024)
+            if sys.platform == "win32":
+                if not first_chunk.startswith(b"MZ"):
+                    write_log("Download integrity check failed: Missing PE header (MZ) for Windows executable.", level="ERROR")
+                    return False
+            
+            with open(temp_download_path, 'wb') as out_file:
+                out_file.write(first_chunk)
+                shutil.copyfileobj(response, out_file)
+                
+        actual_size = os.path.getsize(temp_download_path)
+        if expected_size is not None and actual_size != expected_size:
+            write_log(f"Download integrity check failed: File size mismatch. Expected {expected_size} bytes, got {actual_size} bytes.", level="ERROR")
+            if os.path.exists(temp_download_path):
+                os.remove(temp_download_path)
+            return False
             
         # 2. Rename running binary to .old (Windows allows renaming running binaries)
         if os.path.exists(old_backup_path):
             try:
                 os.remove(old_backup_path)
             except OSError:
-                pass
+                try:
+                    import random
+                    temp_old_backup = old_backup_path + str(random.randint(1000, 9999))
+                    os.rename(old_backup_path, temp_old_backup)
+                except OSError:
+                    raise PermissionError(f"Stale backup file '{old_backup_path}' is locked by another process.")
                 
         os.rename(target_exe_path, old_backup_path)
         
@@ -225,18 +260,15 @@ def perform_binary_swap(download_url: str, target_exe_path: str):
         # 5. Replace current process in-place (avoids temp dir race and shell stdin hijacking)
         clean_env = get_clean_env()
         if sys.platform != "win32":
-            # Unix: replace process in-place
             os.execve(target_exe_path, [target_exe_path], clean_env)
         else:
-            # Windows: Check if running as a GUI process (no console/stdout attached)
             if getattr(sys, "frozen", False) and not sys.stdout:
-                # GUI mode: spawn detached asynchronously and exit parent immediately
                 subprocess.Popen([target_exe_path] + sys.argv[1:], env=clean_env, creationflags=0x00000008, close_fds=True)
                 os._exit(0)
             else:
-                # CLI/Console mode: delegate synchronously to preserve console attachment
                 ret = subprocess.run([target_exe_path] + sys.argv[1:], env=clean_env)
                 sys.exit(ret.returncode)
+        return True
         
     except PermissionError as e:
         write_log(
@@ -245,17 +277,37 @@ def perform_binary_swap(download_url: str, target_exe_path: str):
             f"please re-run as administrator or update manually. Error: {str(e)}",
             level="ERROR"
         )
-        # Clean up temp downloads if possible
         for path in [temp_download_path, old_backup_path]:
             if os.path.exists(path):
                 try:
                     os.remove(path)
                 except OSError:
                     pass
+        return False
+    except OSError as e:
+        import errno
+        if e.errno == errno.ENOSPC:
+            write_log("Disk Full Error: Out of space on system drive to download update.", level="ERROR")
+        else:
+            write_log(f"File System Error: {str(e)}", level="ERROR")
+        for path in [temp_download_path, old_backup_path]:
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        return False
     except Exception as e:
         write_log(f"Updater encountered an error: {str(e)}", level="ERROR")
+        for path in [temp_download_path, old_backup_path]:
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        return False
 
-def perform_installer_update(download_url: str, target_exe_path: str):
+def perform_installer_update(download_url: str, target_exe_path: str) -> bool:
     """
     Downloads the new setup installer and executes it silently using a detached batch script
     to avoid file locks on the running dockersetup.exe binary.
@@ -274,8 +326,30 @@ def perform_installer_update(download_url: str, target_exe_path: str):
             download_url,
             headers={"User-Agent": "DockerSetup-Updater"}
         )
-        with urllib.request.urlopen(req, context=ssl_context) as response, open(installer_path, 'wb') as out_file:
-            shutil.copyfileobj(response, out_file)
+        
+        expected_size = None
+        with urllib.request.urlopen(req, context=ssl_context) as response:
+            headers = response.info()
+            cl = headers.get("Content-Length")
+            if cl and cl.isdigit():
+                expected_size = int(cl)
+                
+            first_chunk = response.read(1024)
+            if sys.platform == "win32":
+                if not first_chunk.startswith(b"MZ"):
+                    write_log("Download integrity check failed: Missing PE header (MZ) for Windows setup installer.", level="ERROR")
+                    return False
+            
+            with open(installer_path, 'wb') as out_file:
+                out_file.write(first_chunk)
+                shutil.copyfileobj(response, out_file)
+                
+        actual_size = os.path.getsize(installer_path)
+        if expected_size is not None and actual_size != expected_size:
+            write_log(f"Download integrity check failed: File size mismatch. Expected {expected_size} bytes, got {actual_size} bytes.", level="ERROR")
+            if os.path.exists(installer_path):
+                os.remove(installer_path)
+            return False
             
         write_log("Download finished. Preparing background installation script...", level="INFO")
         
@@ -305,6 +379,14 @@ del "%~f0"
         
         # 5. Exit immediately to release file lock on target_exe_path
         os._exit(0)
+        return True
         
     except Exception as e:
         write_log(f"Failed to execute installer update: {str(e)}", level="ERROR")
+        for path in [installer_path, bat_path]:
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        return False

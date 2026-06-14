@@ -57,7 +57,7 @@ class LidarrApp(BaseApp):
                 write_log(f"Failed to enable renaming for {self.name}: {str(e)}", level="WARN")
 
             try:
-                rest_invoker(f"{base_url}/rootfolder", method="POST", json_payload={"path": "/music"}, headers=headers)
+                rest_invoker(f"{base_url}/rootfolder", method="POST", json_payload={"name": "music", "path": "/music"}, headers=headers)
                 results.append(f"Configured default root path '/music' for {self.name}")
             except Exception:
                 pass

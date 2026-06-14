@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5.58] - 2026-06-13
+### Added
+- **[GUI]** Added Page 5 "Next Steps" navigation button to sidebar menu and locked navigation during active deployment threads.
+- **[GUI]** Added sidebar confirmation dialogs warning user of progress reset on backward navigation.
+- **[GUI]** Added floating scroll-down circular button with numeric unread log counts to the Log Viewer tab.
+- **[Updater]** Added downloaded binary integrity verification checking for "MZ" executable headers and `Content-Length` matches.
+- **[Testing]** Added `test_exe_updater_integrity` test to verify robust self-updater integrity, size validation, locking state handling, and error propagation.
+
+### Fixed
+- **[Parser]** Added try-except fallback to regex key parsing when SABnzbd configuration lacks standard INI headers.
+- **[REST Integrations]** Standardized Radarr's StevenLu import payload format and Lidarr's `/rootfolder` body configuration.
+- **[Homepage]** Normalized yaml array-wrapped bookmarks to clean dictionaries to resolve Next.js rendering crashes.
+- **[Updater]** Propagated success/failure boolean statuses from binary swapping routines to prevent silent update loops on permissions/write errors.
+
 ## [1.5.49] - 2026-06-12
 ### Added
 - **[GUI]** Added a real-time search bar to filter available services dynamically in both Minimal and Advanced checklist views.

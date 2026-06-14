@@ -93,20 +93,24 @@ class RadarrApp(BaseApp):
                     "name": "StevenLu List",
                     "enableAuto": True,
                     "enabled": True,
-                    "shouldMonitor": True,
-                    "listType": "popular",
-                    "implementation": "StevenLuImport",
+                    "shouldMonitor": "all",
+                    "implementation": "StevenLu",
                     "configContract": "StevenLuSettings",
                     "qualityProfileId": 1,
                     "rootFolderPath": "/movies",
                     "searchOnAdd": False,
                     "minimumAvailability": "announced",
-                    "fields": [
-                        {"name": "baseUrl", "value": "https://api.radarr.video/v1/ma/movie/popular"}
-                    ],
+                    "fields": [],
                     "tags": []
                 }
-                rest_invoker(f"{base_url}/importlist", method="POST", json_payload=stevenlu_payload, headers=headers)
+                try:
+                    rest_invoker(f"{base_url}/importlist", method="POST", json_payload=stevenlu_payload, headers=headers)
+                except Exception:
+                    # Fallback to older StevenLuImport name if newer endpoint fails
+                    stevenlu_payload["implementation"] = "StevenLuImport"
+                    stevenlu_payload["shouldMonitor"] = True
+                    stevenlu_payload["fields"] = [{"name": "baseUrl", "value": "https://api.radarr.video/v1/ma/movie/popular"}]
+                    rest_invoker(f"{base_url}/importlist", method="POST", json_payload=stevenlu_payload, headers=headers)
                 results.append("Configured StevenLu Movie List for Radarr")
             except Exception as e:
                 write_log(f"Failed to configure StevenLu list for Radarr: {str(e)}", level="WARN")

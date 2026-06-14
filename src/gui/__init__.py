@@ -150,6 +150,8 @@ class DockerSetupGUI(ctk.CTk):
         
         # Navigation Locks State
         self.max_completed_step = 1
+        self.current_page = 1
+        self.deployment_active = False
 
         # Load service registry
         self.load_services_registry()
@@ -182,21 +184,24 @@ class DockerSetupGUI(ctk.CTk):
         self.btn_deploy = ctk.CTkButton(self.sidebar_frame, text="4. Deploy", anchor="w", command=self.show_deploy_frame)
         self.btn_deploy.grid(row=5, column=0, padx=20, pady=10, sticky="new")
         
+        self.btn_summary = ctk.CTkButton(self.sidebar_frame, text="5. Next Steps", anchor="w", command=self.show_post_deploy_summary)
+        self.btn_summary.grid(row=6, column=0, padx=20, pady=10, sticky="new")
+        
         self.btn_logs = ctk.CTkButton(self.sidebar_frame, text="View Logs", anchor="w", command=self.show_logs_frame)
-        self.btn_logs.grid(row=6, column=0, padx=20, pady=10, sticky="new")
+        self.btn_logs.grid(row=7, column=0, padx=20, pady=10, sticky="new")
         
         # Appearance Mode Selector in Sidebar bottom
         self.appearance_mode_label = ctk.CTkLabel(self.sidebar_frame, text="Theme:", anchor="w")
-        self.appearance_mode_label.grid(row=7, column=0, padx=20, pady=(10, 0), sticky="w")
+        self.appearance_mode_label.grid(row=8, column=0, padx=20, pady=(10, 0), sticky="w")
         self.appearance_mode_optionemenu = ctk.CTkOptionMenu(self.sidebar_frame, values=["System", "Dark", "Light"], command=self.change_appearance_mode)
-        self.appearance_mode_optionemenu.grid(row=8, column=0, padx=20, pady=(5, 5), sticky="ew")
+        self.appearance_mode_optionemenu.grid(row=9, column=0, padx=20, pady=(5, 5), sticky="ew")
         
         # UI Scaling Control
         self.scaling_label = ctk.CTkLabel(self.sidebar_frame, text="UI Scaling", anchor="w")
-        self.scaling_label.grid(row=9, column=0, padx=20, pady=(5, 0), sticky="w")
+        self.scaling_label.grid(row=10, column=0, padx=20, pady=(5, 0), sticky="w")
         
         scaling_buttons_frame = ctk.CTkFrame(self.sidebar_frame, fg_color="transparent")
-        scaling_buttons_frame.grid(row=10, column=0, padx=20, pady=(5, 20), sticky="ew")
+        scaling_buttons_frame.grid(row=11, column=0, padx=20, pady=(5, 20), sticky="ew")
         scaling_buttons_frame.grid_columnconfigure(0, weight=1)
         scaling_buttons_frame.grid_columnconfigure(1, weight=1)
         
@@ -293,12 +298,24 @@ class DockerSetupGUI(ctk.CTk):
             pass
 
     def update_navigation_buttons(self):
-        self.btn_welcome.configure(state="normal")
-        self.btn_services.configure(state="normal" if self.max_completed_step >= 2 else "disabled")
-        self.btn_env.configure(state="normal" if self.max_completed_step >= 3 else "disabled")
-        self.btn_deploy.configure(state="normal" if self.max_completed_step >= 4 else "disabled")
-        if hasattr(self, "btn_logs"):
-            self.btn_logs.configure(state="normal")
+        if getattr(self, "deployment_active", False):
+            self.btn_welcome.configure(state="disabled")
+            self.btn_services.configure(state="disabled")
+            self.btn_env.configure(state="disabled")
+            self.btn_deploy.configure(state="normal")
+            if hasattr(self, "btn_summary"):
+                self.btn_summary.configure(state="disabled")
+            if hasattr(self, "btn_logs"):
+                self.btn_logs.configure(state="normal")
+        else:
+            self.btn_welcome.configure(state="normal")
+            self.btn_services.configure(state="normal" if self.max_completed_step >= 2 else "disabled")
+            self.btn_env.configure(state="normal" if self.max_completed_step >= 3 else "disabled")
+            self.btn_deploy.configure(state="normal" if self.max_completed_step >= 4 else "disabled")
+            if hasattr(self, "btn_summary"):
+                self.btn_summary.configure(state="normal" if self.max_completed_step >= 5 else "disabled")
+            if hasattr(self, "btn_logs"):
+                self.btn_logs.configure(state="normal")
 
     def center_over_parent(self, dialog, width: int, height: int):
         self.update_idletasks()
@@ -329,8 +346,35 @@ class DockerSetupGUI(ctk.CTk):
             self.registry = []
             self.master_registry = {}
 
+    def confirm_page_change(self, target_page: int) -> bool:
+        if getattr(self, "deployment_active", False):
+            return False
+        if target_page < self.current_page:
+            confirm = messagebox.askyesno(
+                "Confirm Progress Reset",
+                "Going back to a previous setup step will reset your subsequent progress.\n"
+                "You will need to reconfirm your credentials and settings to proceed.\n\n"
+                "Do you want to continue?"
+            )
+            if confirm:
+                self.max_completed_step = target_page
+                self.update_navigation_buttons()
+                return True
+            else:
+                buttons = {
+                    1: self.btn_welcome,
+                    2: self.btn_services,
+                    3: self.btn_env,
+                    4: self.btn_deploy,
+                    5: getattr(self, "btn_summary", None)
+                }
+                if self.current_page in buttons and buttons[self.current_page]:
+                    self.select_sidebar_button(buttons[self.current_page])
+                return False
+        return True
+
     def select_sidebar_button(self, selected_btn):
-        for btn in [self.btn_welcome, self.btn_services, self.btn_env, self.btn_deploy, getattr(self, "btn_logs", None)]:
+        for btn in [self.btn_welcome, self.btn_services, self.btn_env, self.btn_deploy, getattr(self, "btn_summary", None), getattr(self, "btn_logs", None)]:
             if btn:
                 if btn == selected_btn:
                     btn.configure(fg_color=["#3B8ED0", "#1F6AA5"])
@@ -338,6 +382,9 @@ class DockerSetupGUI(ctk.CTk):
                     btn.configure(fg_color="transparent")
 
     def show_welcome_frame(self):
+        if not self.confirm_page_change(1):
+            return
+        self.current_page = 1
         self.select_sidebar_button(self.btn_welcome)
         self.hide_all_frames()
         self.welcome_frame.grid(row=0, column=0, sticky="nsew")
@@ -345,6 +392,11 @@ class DockerSetupGUI(ctk.CTk):
     def show_services_frame(self, from_next=False):
         if from_next:
             self.max_completed_step = max(self.max_completed_step, 2)
+            self.current_page = 2
+        else:
+            if not self.confirm_page_change(2):
+                return
+            self.current_page = 2
         if self.max_completed_step < 2:
             return
         self.update_navigation_buttons()
@@ -356,6 +408,11 @@ class DockerSetupGUI(ctk.CTk):
     def show_env_frame(self, from_next=False):
         if from_next:
             self.max_completed_step = max(self.max_completed_step, 3)
+            self.current_page = 3
+        else:
+            if not self.confirm_page_change(3):
+                return
+            self.current_page = 3
         if self.max_completed_step < 3:
             return
         self.update_navigation_buttons()
@@ -367,6 +424,11 @@ class DockerSetupGUI(ctk.CTk):
     def show_deploy_frame(self, from_next=False):
         if from_next:
             self.max_completed_step = max(self.max_completed_step, 4)
+            self.current_page = 4
+        else:
+            if not self.confirm_page_change(4):
+                return
+            self.current_page = 4
         if self.max_completed_step < 4:
             return
         self.update_navigation_buttons()
@@ -383,8 +445,18 @@ class DockerSetupGUI(ctk.CTk):
         self.logs_view_frame.update_logs_view_content()
         self.logs_view_frame.grid(row=0, column=0, sticky="nsew")
 
-    def show_post_deploy_summary(self):
-        self.select_sidebar_button(None)
+    def show_post_deploy_summary(self, from_next=False):
+        if from_next:
+            self.max_completed_step = max(self.max_completed_step, 5)
+            self.current_page = 5
+        else:
+            if not self.confirm_page_change(5):
+                return
+            self.current_page = 5
+        if self.max_completed_step < 5:
+            return
+        self.update_navigation_buttons()
+        self.select_sidebar_button(self.btn_summary)
         self.hide_all_frames()
         self.summary_view_frame.load_tabs_data()
         self.summary_view_frame.grid(row=0, column=0, sticky="nsew")
@@ -557,14 +629,8 @@ class DockerSetupGUI(ctk.CTk):
                     self.deploy_frame.log_text.insert(tk.END, msg + "\n")
                     self.deploy_frame.log_text.see(tk.END)
                 
-                if hasattr(self, "logs_view_frame") and hasattr(self.logs_view_frame, "logs_textbox"):
-                    if self.logs_view_frame.logs_textbox.winfo_exists():
-                        show_verbose_logs = self.logs_view_frame.chk_verbose_logs.get()
-                        if show_verbose_logs or not is_debug:
-                            self.logs_view_frame.logs_textbox.configure(state="normal")
-                            self.logs_view_frame.logs_textbox.insert(tk.END, msg + "\n")
-                            self.logs_view_frame.logs_textbox.configure(state="disabled")
-                            self.logs_view_frame.logs_textbox.see(tk.END)
+                if hasattr(self, "logs_view_frame") and hasattr(self.logs_view_frame, "append_log_message"):
+                    self.logs_view_frame.append_log_message(msg, is_debug)
                             
                 self.log_queue.task_done()
         except queue.Empty:
@@ -591,6 +657,9 @@ class DockerSetupGUI(ctk.CTk):
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.btn_start_deploy.configure(state="disabled", text="Deploying...")
             self.deploy_frame.log_text.delete("1.0", tk.END)
+        
+        self.deployment_active = True
+        self.update_navigation_buttons()
         
         t = threading.Thread(target=self.deployment_worker)
         t.daemon = True
@@ -700,5 +769,7 @@ class DockerSetupGUI(ctk.CTk):
             err_msg = f"An error occurred during deployment:\n\n{str(e)}\n\nPlease check the logs for detailed information."
             self.after(0, lambda: messagebox.showerror("Deployment Failed", err_msg))
         finally:
+            self.deployment_active = False
+            self.update_navigation_buttons()
             if hasattr(self, "deploy_frame"):
                 self.after(0, lambda: self.deploy_frame.btn_start_deploy.configure(state="normal", text="Deploy Stack Now"))

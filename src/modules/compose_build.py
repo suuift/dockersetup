@@ -501,16 +501,48 @@ location @clean_auth_demanded {
         bookmarks_file = os.path.join(hp_path, "bookmarks.yaml")
         if not os.path.exists(bookmarks_file) or os.getenv("TEST_MODE") != "true":
             bookmarks_content = """- Developer:
-    - github.com/suuift/dockersetup:
+    - Github:
         abbr: GH
         href: https://github.com/suuift/dockersetup
 - Windows Debloat Scripts:
-    - Github/ChrisTitusTech/winutil/:
+    - WinUtil:
         abbr: RE
         href: https://github.com/ChrisTitusTech/winutil/
 """
             with open(bookmarks_file, "w", encoding="utf-8") as f:
                 f.write(bookmarks_content)
+
+        # Sanitize existing/new bookmarks.yaml to remove list-wrapped properties
+        if os.path.exists(bookmarks_file):
+            try:
+                from ruamel.yaml import YAML
+                yaml = YAML()
+                yaml.preserve_quotes = True
+                with open(bookmarks_file, "r", encoding="utf-8") as f:
+                    data = yaml.load(f)
+                
+                modified = False
+                if isinstance(data, list):
+                    for group_dict in data:
+                        if isinstance(group_dict, dict):
+                            for group_name, items in group_dict.items():
+                                if isinstance(items, list):
+                                    for i, item_dict in enumerate(items):
+                                        if isinstance(item_dict, dict):
+                                            for item_name, val in list(item_dict.items()):
+                                                if isinstance(val, list) and len(val) > 0 and isinstance(val[0], dict):
+                                                    flat_dict = {}
+                                                    for sub_dict in val:
+                                                        if isinstance(sub_dict, dict):
+                                                            flat_dict.update(sub_dict)
+                                                    item_dict[item_name] = flat_dict
+                                                    modified = True
+                if modified:
+                    write_log("Sanitized array-wrapped properties in bookmarks.yaml to prevent Homepage crashes.", level="INFO")
+                    with open(bookmarks_file, "w", encoding="utf-8") as f:
+                        yaml.dump(data, f)
+            except Exception as e:
+                write_log(f"Warning: Failed to sanitize bookmarks.yaml: {str(e)}", level="WARN")
 
         # Write Homepage docker.yaml (Local Socket connection)
         docker_file = os.path.join(hp_path, "docker.yaml")

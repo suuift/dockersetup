@@ -32,9 +32,92 @@ class LogsFrame(BaseFrame):
         self.logs_textbox.grid(row=3, column=0, sticky="nsew", pady=10)
         self.logs_textbox.configure(state="disabled")
         
+        # Scroll tracking variables
+        self.autoscroll = True
+        self.unread_log_lines = 0
+        
+        # Hook into textbox's yscrollcommand to monitor user scrolling
+        self.original_yscroll = self.logs_textbox._textbox.cget("yscrollcommand")
+        self.logs_textbox._textbox.configure(yscrollcommand=self.on_text_scroll)
+        
+        # Floating scroll-to-bottom button
+        self.btn_scroll_bottom = ctk.CTkButton(
+            self.logs_textbox, 
+            text="▼", 
+            width=55, 
+            height=30, 
+            corner_radius=15, 
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self.scroll_to_bottom
+        )
+        self.btn_scroll_bottom.place_forget()
+        
+        # Bind Configure (resize) to preserve lock status
+        self.logs_textbox.bind("<Configure>", self.on_textbox_resize)
+        
         # Open in Editor button
         btn_open = ctk.CTkButton(self, text="Open Log in Editor", width=180, command=self.open_log_in_editor)
         btn_open.grid(row=4, column=0, pady=(10, 0), sticky="e")
+        
+    def on_text_scroll(self, first, last):
+        if self.original_yscroll:
+            try:
+                self.original_yscroll(first, last)
+            except Exception:
+                pass
+        
+        f_val = float(first)
+        l_val = float(last)
+        
+        if l_val >= 0.98:
+            self.autoscroll = True
+            self.unread_log_lines = 0
+            self.btn_scroll_bottom.place_forget()
+        else:
+            # Only switch lock off if there is actual scrollable content in textbox
+            total_lines = self.logs_textbox.get("1.0", tk.END).count("\n")
+            if l_val < 0.98 and total_lines > 15:
+                self.autoscroll = False
+                self.update_scroll_button()
+
+    def scroll_to_bottom(self):
+        self.autoscroll = True
+        self.unread_log_lines = 0
+        self.btn_scroll_bottom.place_forget()
+        self.logs_textbox.configure(state="normal")
+        self.logs_textbox.see(tk.END)
+        self.logs_textbox.configure(state="disabled")
+
+    def update_scroll_button(self):
+        if self.unread_log_lines > 0:
+            self.btn_scroll_bottom.configure(text=f"▼ {self.unread_log_lines}")
+        else:
+            self.btn_scroll_bottom.configure(text="▼")
+        self.btn_scroll_bottom.place(relx=0.96, rely=0.94, anchor="center")
+
+    def on_textbox_resize(self, event):
+        if getattr(self, "autoscroll", True):
+            self.logs_textbox.configure(state="normal")
+            self.logs_textbox.see(tk.END)
+            self.logs_textbox.configure(state="disabled")
+
+    def append_log_message(self, msg: str, is_debug: bool):
+        if not hasattr(self, "logs_textbox") or not self.logs_textbox.winfo_exists():
+            return
+            
+        show_verbose = self.chk_verbose_logs.get()
+        if show_verbose or not is_debug:
+            self.logs_textbox.configure(state="normal")
+            self.logs_textbox.insert(tk.END, msg + "\n")
+            self.logs_textbox.configure(state="disabled")
+            
+            if not getattr(self, "autoscroll", True):
+                self.unread_log_lines += msg.count("\n") + 1
+                self.update_scroll_button()
+            else:
+                self.logs_textbox.configure(state="normal")
+                self.logs_textbox.see(tk.END)
+                self.logs_textbox.configure(state="disabled")
 
     def update_logs_view_content(self):
         if not hasattr(self, "logs_textbox"):

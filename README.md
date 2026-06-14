@@ -70,6 +70,36 @@ Follow the interactive menus to select your installation tier, configure credent
 
 ---
 
+## System Architecture
+
+```mermaid
+graph TD
+    User([User Execution]) --> Setup[dockersetup.py]
+    Setup -->|GUI Mode| GUI[src/gui - GUI Wizard]
+    Setup -->|CLI Mode| CLI[CLI Wizard]
+    
+    GUI --> WizardSteps[Wizard Step Navigation - Pages 1-5]
+    CLI --> CLISteps[CLI Interactive Prompts]
+    
+    WizardSteps --> DeployThread[Deployment Thread]
+    CLISteps --> DeployThread
+    
+    DeployThread --> Preflight[modules/preflight.py]
+    Preflight --> TierSelect[modules/tier_select.py]
+    TierSelect --> EnvWizard[modules/env_wizard.py]
+    EnvWizard --> Dirs[modules/directories.py]
+    Dirs --> Network[modules/network.py]
+    Network --> ComposeBuild[modules/compose_build.py]
+    ComposeBuild --> Deploy[modules/deploy_start.py]
+    Deploy --> AutoConfig[modules/auto_configure.py]
+    
+    ComposeBuild -.-> Templates[Load src/apps/ plugins]
+    ComposeBuild -.-> Stacks[(Write to Deployment Directory)]
+    AutoConfig -.-> API[Target Container APIs]
+```
+
+---
+
 ## Requirements
 
 Before starting, ensure your system meets the following criteria:
@@ -115,12 +145,19 @@ class MyNewServiceApp(BaseApp):
     key = "mynewservice"
     name = "My New Service"
     port = 8080
+    
+    # Category: e.g. "media", "tools", "networking", "security", "games"
     category = "tools"
     description = "A short description of what my new service does."
+    
+    # Stack Group: e.g. "core", "companion", "security", "networking", "media", "management", "productivity", "games"
     stack_group = "maintenance"
     
     # Optional settings
+    # exclusivity_group: e.g. "reverse_proxy" if only one from this group can be selected
     exclusivity_group = None
+    
+    # required_database_type: e.g. "postgres" to auto-select and link a database companion
     required_database_type = None
 
     def get_compose_template(self) -> str:

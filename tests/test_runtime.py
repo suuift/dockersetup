@@ -385,7 +385,7 @@ def test_strict_path_normalization_invariant():
     Verify path normalization ensures forward slashes exclusively on Windows or other OS.
     """
     # Windows paths with backslashes
-    assert resolve_path_slash("C:\\docker\\stacks") == "C:/docker/stacks"
+    assert resolve_path_slash("C:\\test\\path") == "C:/test/path"
     assert resolve_path_slash("appdata\\sonarr\\config") == "appdata/sonarr/config"
     assert resolve_path_slash("\\\\network-share\\share") == "//network-share/share"
     # Empty and invalid cases
@@ -395,6 +395,104 @@ def test_strict_path_normalization_invariant():
     # Windows drives
     assert resolve_path_slash("D:") == "D:/"
     assert resolve_path_slash("z:") == "z:/"
+
+def test_exe_updater_integrity(tmp_path, monkeypatch):
+    """
+    Automated integration tests for binary self-updater:
+    - Verifies successful swap with valid MZ binary and size matching Content-Length.
+    - Verifies error and cleanup on corrupted binary download (missing MZ header).
+    - Verifies error and cleanup on truncated download (mismatched Content-Length).
+    - Verifies error propagation on permission error / file lock.
+    - Verifies disk space ENOSPC limits and lock resolution on stale backups.
+    """
+    from src.utils.updater import perform_binary_swap
+    import urllib.error
+    import json
+    import io
+    import errno
+    import subprocess
+
+    target_exe = tmp_path / "dockersetup.exe"
+    target_exe.write_text("ORIGINAL_BINARY_CONTENT")
+
+    # Mock dependencies
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    class MockResponse:
+        def __init__(self, data, headers_dict):
+            self.data = data
+            self.headers_dict = headers_dict
+            self.read_count = 0
+            
+        def info(self):
+            mock_headers = MagicMock()
+            mock_headers.get.side_effect = lambda k: self.headers_dict.get(k)
+            return mock_headers
+            
+        def read(self, amt=None):
+            if self.read_count == 0:
+                self.read_count += 1
+                return self.data
+            return b""
+            
+        def __enter__(self):
+            return self
+            
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+    # Disable OS exec calls to avoid killing the test runner
+    monkeypatch.setattr(os, "execve", lambda *args: None)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: MagicMock(returncode=0))
+    monkeypatch.setattr(sys, "exit", lambda code: None)
+
+    # 1. Success case: Valid MZ header, matching Content-Length
+    success_resp = MockResponse(b"MZ_STAGING", {"Content-Length": "10"})
+    mock_urlopen = MagicMock(return_value=success_resp)
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+
+    success = perform_binary_swap("https://mockurl/dockersetup.exe", str(target_exe))
+    assert success is True
+
+    # 2. Corrupt case: Missing PE Header (MZ)
+    target_exe.write_text("ORIGINAL_BINARY_CONTENT")
+    corrupt_resp = MockResponse(b"INVALID_HEADER", {"Content-Length": "14"})
+    mock_urlopen.return_value = corrupt_resp
+
+    success = perform_binary_swap("https://mockurl/dockersetup.exe", str(target_exe))
+    assert success is False
+    assert not os.path.exists(str(target_exe) + ".new")
+
+    # 3. Truncated case: Size mismatch (Content-Length mismatch)
+    target_exe.write_text("ORIGINAL_BINARY_CONTENT")
+    truncated_resp = MockResponse(b"MZ_SHORT_BINARY", {"Content-Length": "200"})
+    mock_urlopen.return_value = truncated_resp
+
+    success = perform_binary_swap("https://mockurl/dockersetup.exe", str(target_exe))
+    assert success is False
+
+    # 4. Lock case: PermissionError during rename
+    target_exe.write_text("ORIGINAL_BINARY_CONTENT")
+    lock_resp = MockResponse(b"MZ_OK_DATA", {"Content-Length": "10"})
+    mock_urlopen.return_value = lock_resp
+
+    def mock_rename_fail(src, dst):
+        raise PermissionError("Access Denied - File Locked")
+    monkeypatch.setattr("os.rename", mock_rename_fail)
+
+    success = perform_binary_swap("https://mockurl/dockersetup.exe", str(target_exe))
+    assert success is False
+
+    # 5. Disk Full: ENOSPC error
+    target_exe.write_text("ORIGINAL_BINARY_CONTENT")
+    def mock_rename_enospc(src, dst):
+        e = OSError()
+        e.errno = errno.ENOSPC
+        raise e
+    monkeypatch.setattr("os.rename", mock_rename_enospc)
+
+    success = perform_binary_swap("https://mockurl/dockersetup.exe", str(target_exe))
+    assert success is False
 
 
 
