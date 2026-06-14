@@ -14,6 +14,7 @@ import logging
 
 _logger = logging.getLogger("dockersetup")
 _logger.setLevel(logging.DEBUG)
+logging.captureWarnings(True)
 
 _custom_log_path = None
 _debug_logging = False
