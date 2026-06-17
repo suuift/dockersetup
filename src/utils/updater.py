@@ -15,7 +15,7 @@ try:
 except ImportError:
     ssl_context = ssl.create_default_context()
 
-VERSION = "1.5.58"
+VERSION = "1.5.59"
 
 def parse_version(v_str: str):
     """

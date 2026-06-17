@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5.59] - 2026-06-17
+### Added
+- **[Apps Registry]** Integrated the Ryujinx LDN Matchmaking & Relay Server (`ryujinx-ldn`) to support headless multiplayer Smash Ultimate game hosting.
+- **[GUI]** Added custom, theme-adaptive hover tooltips for all minimal and advanced service option descriptions.
+
 ## [1.5.58] - 2026-06-13
 ### Added
 - **[GUI]** Added Page 5 "Next Steps" navigation button to sidebar menu and locked navigation during active deployment threads.

@@ -5,6 +5,69 @@ from src.gui.base_frame import BaseFrame
 from src.utils.state import get_metadata
 from src.apps.loader import get_apps_list
 
+class ToolTip:
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip_window = None
+        self.id = None
+        self.x = self.y = 0
+        self.widget.bind("<Enter>", self.enter)
+        self.widget.bind("<Leave>", self.leave)
+        self.widget.bind("<ButtonPress>", self.leave)
+
+    def enter(self, event=None):
+        self.schedule()
+
+    def leave(self, event=None):
+        self.unschedule()
+        self.hide_tip()
+
+    def schedule(self):
+        self.unschedule()
+        self.id = self.widget.after(500, self.show_tip)
+
+    def unschedule(self):
+        id_ = self.id
+        self.id = None
+        if id_:
+            self.widget.after_cancel(id_)
+
+    def show_tip(self, event=None):
+        if not self.text:
+            return
+        x = y = 0
+        x, y, cx, cy = self.widget.bbox("insert")
+        x += self.widget.winfo_rootx() + 25
+        y += self.widget.winfo_rooty() + 20
+        self.tip_window = tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.wm_geometry(f"+{x}+{y}")
+        
+        bg_color = "#2b2b2b" if ctk.get_appearance_mode() == "Dark" else "#e5e5e5"
+        text_color = "#ffffff" if ctk.get_appearance_mode() == "Dark" else "#000000"
+        
+        label = ctk.CTkLabel(
+            tw, 
+            text=self.text, 
+            justify="left", 
+            fg_color=bg_color,
+            text_color=text_color,
+            corner_radius=6,
+            padx=10, 
+            pady=8,
+            font=ctk.CTkFont(size=12),
+            wraplength=250
+        )
+        label.pack(ipadx=1)
+
+    def hide_tip(self):
+        tw = self.tip_window
+        self.tip_window = None
+        if tw:
+            tw.destroy()
+
+
 MINIMAL_KEYS = {
     "sonarr", "radarr", "lidarr", "flaresolverr", "bazarr", "prowlarr",
     "sabnzbd", "seerr", "recyclarr", "plex", "watchtower", "docker-prune",
@@ -161,6 +224,8 @@ class ServicesFrame(BaseFrame):
                     )
                     chk.pack(anchor="w", padx=20, pady=6)
                     self.chk_buttons[entry.key] = chk
+                    if entry.description:
+                        ToolTip(chk, entry.description)
 
         # Build Advanced Frame Layout once
         if not hasattr(self, "advanced_frame_layout"):
@@ -243,6 +308,8 @@ class ServicesFrame(BaseFrame):
                     )
                     chk.pack(side="left", anchor="w")
                     self.chk_buttons[entry.key] = chk
+                    if entry.description:
+                        ToolTip(chk, entry.description)
                     
                     doc_url = DOC_URLS.get(entry.key.lower())
                     if doc_url:
