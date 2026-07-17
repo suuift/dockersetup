@@ -152,6 +152,10 @@ class DockerSetupGUI(ctk.CTk):
         self.max_completed_step = 1
         self.current_page = 1
         self.deployment_active = False
+        self.deployment_cancel_requested = False
+        # Single source of truth for the verbose/debug log filter, shared by
+        # the deploy tab and the logs tab.
+        self.verbose_logging_var = tk.BooleanVar(value=False)
 
         # Load service registry
         self.load_services_registry()
@@ -622,7 +626,7 @@ class DockerSetupGUI(ctk.CTk):
             while True:
                 msg = self.log_queue.get_nowait()
                 
-                show_verbose = self.deploy_frame.var_verbose.get() if hasattr(self, "deploy_frame") else False
+                show_verbose = self.verbose_logging_var.get()
                 is_debug = "[DEBUG]" in msg or "[TRACE]" in msg or msg.startswith("[DEBUG]") or msg.startswith("[TRACE]")
                 
                 if (show_verbose or not is_debug) and hasattr(self, "deploy_frame"):
@@ -657,44 +661,78 @@ class DockerSetupGUI(ctk.CTk):
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.btn_start_deploy.configure(state="disabled", text="Deploying...")
             self.deploy_frame.log_text.delete("1.0", tk.END)
-        
+            self.deploy_frame.show_cancel_button(True)
+
         self.deployment_active = True
+        self.deployment_cancel_requested = False
         self.update_navigation_buttons()
-        
+
         t = threading.Thread(target=self.deployment_worker)
         t.daemon = True
         t.start()
 
+    def request_deployment_cancel(self):
+        """Called from the UI thread (Cancel button). Sets a flag the worker
+        thread polls between pipeline steps; the worker stops cleanly after
+        finishing whatever step is currently in flight."""
+        if not self.deployment_active:
+            return
+        self.deployment_cancel_requested = True
+        if hasattr(self, "deploy_frame"):
+            self.deploy_frame.btn_cancel_deploy.configure(state="disabled", text="Cancelling...")
+
+    def _set_step_status(self, step_key, status_text, color="white"):
+        if hasattr(self, "deploy_frame"):
+            self.after(0, lambda: self.deploy_frame.update_step_status(step_key, status_text, color))
+
+    def _set_progress(self, val):
+        if hasattr(self, "deploy_frame"):
+            self.after(0, lambda: self.deploy_frame.update_progress_bar(val))
+
+    def _mark_remaining_cancelled(self, remaining_keys):
+        for k in remaining_keys:
+            self._set_step_status(k, "Cancelled", "#888888")
+
     def deployment_worker(self):
         deploy_dir = get_deploy_dir()
-        
+        all_steps = ["Preflight", "Dirs", "Network", "Compose", "Containers", "Stitch"]
+
         if hasattr(self, "deploy_frame"):
             for key in self.deploy_frame.step_indicators:
-                self.deploy_frame.update_step_status(key, "Ready", color=["#000000", "#FFFFFF"])
-            self.deploy_frame.update_progress_bar(0.0)
-            
-            if self.deploy_frame.var_verbose.get():
+                self._set_step_status(key, "Ready", ["#000000", "#FFFFFF"])
+            self._set_progress(0.0)
+
+            if self.verbose_logging_var.get():
                 os.environ["DEBUG_LOGGING"] = "true"
             else:
                 os.environ["DEBUG_LOGGING"] = "false"
-            
+
+        def cancelled_now(after_step_key, remaining):
+            """Returns True (and marks remaining steps Cancelled) if the user
+            requested cancellation. Stops cleanly after the just-completed
+            step rather than mid-step."""
+            if self.deployment_cancel_requested:
+                self.log_message(f"[WARN] Deployment cancelled after step: {after_step_key}.")
+                self._mark_remaining_cancelled(remaining)
+                return True
+            return False
+
         try:
             # 1. Preflight
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Preflight", "Running", "#FFCC00")
-                self.deploy_frame.update_progress_bar(0.1)
+            self._set_step_status("Preflight", "Running", "#FFCC00")
+            self._set_progress(0.05)
             self.log_message("[INFO] Starting preflight system validation checks...")
             set_log_path(os.path.join(deploy_dir, "logs"))
             run_system_preflight()
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Preflight", "Completed", "green")
-            
+            self._set_step_status("Preflight", "Completed", "green")
+            if cancelled_now("Preflight", ["Dirs", "Network", "Compose", "Containers", "Stitch"]):
+                return
+
             # 2. Directories
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Dirs", "Running", "#FFCC00")
-                self.deploy_frame.update_progress_bar(0.25)
+            self._set_step_status("Dirs", "Running", "#FFCC00")
+            self._set_progress(0.12)
             self.log_message("[INFO] Constructing deployment folder structures...")
-            
+
             metadata = get_metadata()
             env_vars = metadata.get("env_vars", {})
             env_path = os.path.normpath(os.path.join(deploy_dir, ".env"))
@@ -702,36 +740,37 @@ class DockerSetupGUI(ctk.CTk):
             with open(env_path, "w", encoding="utf-8") as f:
                 for k, v in env_vars.items():
                     f.write(f"{k}={v}\n")
-            
+
             setup_directories()
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Dirs", "Completed", "green")
-            
+            self._set_step_status("Dirs", "Completed", "green")
+            if cancelled_now("Dirs", ["Network", "Compose", "Containers", "Stitch"]):
+                return
+
             # 3. Environment Secrets and Networks
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Network", "Running", "#FFCC00")
-                self.deploy_frame.update_progress_bar(0.4)
+            self._set_step_status("Network", "Running", "#FFCC00")
+            self._set_progress(0.2)
             self.log_message("[INFO] Constructing secure Docker networks...")
             setup_networks()
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Network", "Completed", "green")
-            
+            self._set_step_status("Network", "Completed", "green")
+            if cancelled_now("Network", ["Compose", "Containers", "Stitch"]):
+                return
+
             # 4. Compose build
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Compose", "Running", "#FFCC00")
-                self.deploy_frame.update_progress_bar(0.6)
+            self._set_step_status("Compose", "Running", "#FFCC00")
+            self._set_progress(0.3)
             self.log_message("[INFO] Generating Docker Compose stacks config files...")
             build_compose_stacks()
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Compose", "Completed", "green")
-            
-            # 5. Launch containers
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Containers", "Running", "#FFCC00")
-                self.deploy_frame.update_progress_bar(0.8)
+            self._set_step_status("Compose", "Completed", "green")
+            if cancelled_now("Compose", ["Containers", "Stitch"]):
+                return
+
+            # 5. Launch containers - this is by far the longest step (image pulls),
+            # so it gets the largest slice of the progress bar.
+            self._set_step_status("Containers", "Running", "#FFCC00")
+            self._set_progress(0.35)
             self.log_message("[INFO] Executing compose pulls and starting container stacks in parallel...")
             deploy_stacks()
-            
+
             stacks_dir = os.path.join(deploy_dir, "stacks")
             if os.path.exists(stacks_dir):
                 for name in os.listdir(stacks_dir):
@@ -741,35 +780,77 @@ class DockerSetupGUI(ctk.CTk):
                             shutil.copy(env_path, os.path.join(fpath, ".env"))
                         except Exception:
                             pass
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Containers", "Completed", "green")
-            
+            self._set_step_status("Containers", "Completed", "green")
+            self._set_progress(0.9)
+            if cancelled_now("Containers", ["Stitch"]):
+                return
+
             # 6. Auto config
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Stitch", "Running", "#FFCC00")
-                self.deploy_frame.update_progress_bar(0.9)
+            self._set_step_status("Stitch", "Running", "#FFCC00")
             self.log_message("[INFO] Commencing automated API token alignment and dashboard stitching...")
             auto_stitch_services()
-            if hasattr(self, "deploy_frame"):
-                self.deploy_frame.update_step_status("Stitch", "Completed", "green")
-                self.deploy_frame.update_progress_bar(1.0)
+            self._set_step_status("Stitch", "Completed", "green")
+            self._set_progress(1.0)
             self.log_message("[SUCCESS] Setup successfully deployed!")
-            
+
             self.after(500, self.show_post_deploy_summary)
-            
+
         except Exception as e:
             if hasattr(self, "deploy_frame"):
-                for k in ["Preflight", "Dirs", "Network", "Compose", "Containers", "Stitch"]:
+                for k in all_steps:
                     txt = self.deploy_frame.step_indicators[k].cget("text")
                     if "⚙" in txt or "Running" in txt:
-                        self.deploy_frame.update_step_status(k, "Failed", "red")
+                        self._set_step_status(k, "Failed", "red")
             self.log_message(f"[ERROR] Setup failed: {str(e)}")
             import traceback
             write_log(traceback.format_exc(), level="ERROR")
             err_msg = f"An error occurred during deployment:\n\n{str(e)}\n\nPlease check the logs for detailed information."
-            self.after(0, lambda: messagebox.showerror("Deployment Failed", err_msg))
+            self.after(0, lambda: self.show_deployment_failure_dialog(err_msg))
         finally:
             self.deployment_active = False
-            self.update_navigation_buttons()
+            cancel_was_requested = self.deployment_cancel_requested
+            self.deployment_cancel_requested = False
+            self.after(0, self.update_navigation_buttons)
             if hasattr(self, "deploy_frame"):
                 self.after(0, lambda: self.deploy_frame.btn_start_deploy.configure(state="normal", text="Deploy Stack Now"))
+                self.after(0, lambda: self.deploy_frame.show_cancel_button(False))
+            if cancel_was_requested:
+                self.after(0, lambda: messagebox.showwarning(
+                    "Deployment Cancelled",
+                    "Deployment was cancelled after completing the current step.\n\n"
+                    "Some containers or Docker stacks may have already been created and left running. "
+                    "Re-running the deployment is safe — the setup process is idempotent and will "
+                    "reconcile any partially-created state."
+                ))
+
+    def show_deployment_failure_dialog(self, err_msg: str):
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Deployment Failed")
+        dialog.resizable(False, False)
+        self.center_over_parent(dialog, 460, 220)
+
+        lbl_icon = ctk.CTkLabel(dialog, text="⚠ Deployment Failed", font=ctk.CTkFont(size=17, weight="bold"), text_color="red")
+        lbl_icon.pack(pady=(20, 10))
+
+        lbl_msg = ctk.CTkLabel(dialog, text=err_msg, wraplength=400, justify="left", font=ctk.CTkFont(size=12))
+        lbl_msg.pack(pady=(0, 15), padx=20)
+
+        btn_frame = ctk.CTkFrame(dialog, fg_color="transparent")
+        btn_frame.pack(pady=(0, 20))
+
+        def on_view_logs():
+            dialog.destroy()
+            self.show_logs_frame()
+
+        def on_retry():
+            dialog.destroy()
+            self.trigger_deployment_pipeline()
+
+        btn_logs = ctk.CTkButton(btn_frame, text="View Logs", width=120, command=on_view_logs)
+        btn_logs.pack(side="left", padx=(0, 10))
+
+        btn_retry = ctk.CTkButton(btn_frame, text="Retry", width=120, fg_color="green", hover_color="#006400", command=on_retry)
+        btn_retry.pack(side="left", padx=(10, 0))
+
+        btn_close = ctk.CTkButton(dialog, text="Close", width=100, fg_color="transparent", border_width=1, command=dialog.destroy)
+        btn_close.pack(pady=(0, 15))

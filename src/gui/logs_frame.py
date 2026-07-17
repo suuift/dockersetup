@@ -18,12 +18,15 @@ class LogsFrame(BaseFrame):
         lbl_desc = ctk.CTkLabel(self, text="View the comprehensive execution output from the background process in real-time.", font=ctk.CTkFont(size=13))
         lbl_desc.grid(row=1, column=0, pady=(0, 10), sticky="w")
         
-        # Verbose Log Checkbox
+        # Verbose Log Checkbox - shares one filter state with the Deploy tab
+        # via the controller (single source of truth).
         self.chk_verbose_logs = ctk.CTkCheckBox(
-            self, 
-            text="Enable Verbose (Debug) Logging", 
-            command=self.update_logs_view_content,
-            font=ctk.CTkFont(size=12, weight="bold")
+            self,
+            text="Enable Verbose (Debug) Logging",
+            variable=self.controller.verbose_logging_var,
+            command=self.on_verbose_toggle,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            corner_radius=6
         )
         self.chk_verbose_logs.grid(row=2, column=0, pady=5, sticky="w")
         
@@ -59,6 +62,11 @@ class LogsFrame(BaseFrame):
         btn_open = ctk.CTkButton(self, text="Open Log in Editor", width=180, command=self.open_log_in_editor)
         btn_open.grid(row=4, column=0, pady=(10, 0), sticky="e")
         
+    def on_verbose_toggle(self):
+        self.update_logs_view_content()
+        if hasattr(self.controller, "deploy_frame"):
+            self.controller.deploy_frame.refresh_deploy_logs()
+
     def on_text_scroll(self, first, last):
         if self.original_yscroll:
             try:

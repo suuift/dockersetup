@@ -10,7 +10,7 @@ import customtkinter as ctk
 from tkinter import messagebox
 from src.gui.base_frame import BaseFrame
 from src.utils.paths import get_deploy_dir, get_clean_env
-from src.utils.state import get_metadata
+from src.utils.state import get_metadata, set_metadata
 from src.utils.clipboard import copy_to_clipboard
 
 class SummaryFrame(BaseFrame):
@@ -33,8 +33,20 @@ class SummaryFrame(BaseFrame):
         self.tab_widgets = self.tabview.add("Widget Setup")
         self.tab_guide = self.tabview.add("Next Steps")
         
-        self.btn_exit = ctk.CTkButton(self, text="Done & Exit", width=150, height=35, command=self.controller.destroy)
+        self.btn_diagram = ctk.CTkButton(self, text="View Interactive Topology Map", height=35, corner_radius=8, command=self.show_topology)
+        self.btn_diagram.grid(row=3, column=0, pady=(10, 0), sticky="w")
+
+        self.btn_exit = ctk.CTkButton(self, text="Done & Exit", width=150, height=35, corner_radius=8, command=self.controller.destroy)
         self.btn_exit.grid(row=3, column=0, pady=(10, 0), sticky="e")
+
+    def show_topology(self):
+        from src.utils.diagram_generator import generate_and_show_diagram
+        from src.utils.state import get_metadata
+        from src.utils.paths import get_deploy_dir
+        metadata = get_metadata()
+        selected = metadata.get("selected_services", [])
+        deploy_dir = get_deploy_dir()
+        generate_and_show_diagram(selected, deploy_dir)
 
     def load_tabs_data(self):
         # Dynamically refresh all tabs when screen is shown
@@ -525,21 +537,42 @@ class SummaryFrame(BaseFrame):
             btn_auth = ctk.CTkButton(pts_frame, text="Authorize PlexTraktSync", command=authorize_pts)
             btn_auth.pack(anchor="w", padx=15, pady=(0, 15))
             
-        # 4. Next Steps Checklist
+        # 4. Next Steps Checklist - real tickable checkboxes, persisted to
+        # .metadata.json so progress survives closing/reopening the app.
         checklist_lbl = ctk.CTkLabel(scroll, text="📋 Recommended Next Steps Checklist", font=ctk.CTkFont(size=15, weight="bold"))
         checklist_lbl.pack(anchor="w", padx=10, pady=(15, 5))
-        
+
         chk_frame = ctk.CTkFrame(scroll, fg_color=["#F2F2F2", "#2B2B2B"], corner_radius=8)
         chk_frame.pack(fill="x", padx=10, pady=5)
-        
+
         checklist_items = [
-            "1. Access Dockge to confirm all compose stacks have successfully initialized and run.",
-            "2. Open Prowlarr and configure your Torrent/Usenet indexers (they will sync to Sonarr/Radarr automatically).",
-            "3. Verify download clients (SABnzbd or qBittorrent) are correctly linked to your PVR tools (Sonarr, Radarr, etc.).",
-            "4. Map your library folders in Sonarr and Radarr, ensuring they match the mounted media path (/tv, /movies).",
-            "5. Open Homepage Dashboard to view live health status widgets for all services."
+            ("dockge_verified", "Access Dockge to confirm all compose stacks have successfully initialized and run."),
+            ("indexers_configured", "Open Prowlarr and configure your Torrent/Usenet indexers (they will sync to Sonarr/Radarr automatically)."),
+            ("download_clients_linked", "Verify download clients (SABnzbd or qBittorrent) are correctly linked to your PVR tools (Sonarr, Radarr, etc.)."),
+            ("library_folders_mapped", "Map your library folders in Sonarr and Radarr, ensuring they match the mounted media path (/tv, /movies)."),
+            ("homepage_reviewed", "Open Homepage Dashboard to view live health status widgets for all services."),
         ]
-        
-        for item in checklist_items:
-            lbl_item = ctk.CTkLabel(chk_frame, text=item, wraplength=550, justify="left", font=ctk.CTkFont(size=12))
-            lbl_item.pack(anchor="w", padx=15, pady=6)
+
+        metadata = get_metadata()
+        checklist_state = metadata.get("next_steps_checklist", {})
+
+        def make_toggle_handler(item_key, var):
+            def on_toggle():
+                m = get_metadata()
+                cl = m.get("next_steps_checklist", {})
+                cl[item_key] = bool(var.get())
+                m["next_steps_checklist"] = cl
+                set_metadata(m)
+            return on_toggle
+
+        for item_key, text in checklist_items:
+            var = tk.BooleanVar(value=bool(checklist_state.get(item_key, False)))
+            chk = ctk.CTkCheckBox(
+                chk_frame,
+                text=text,
+                variable=var,
+                font=ctk.CTkFont(size=12),
+                corner_radius=6,
+                command=make_toggle_handler(item_key, var)
+            )
+            chk.pack(anchor="w", padx=15, pady=6, fill="x")

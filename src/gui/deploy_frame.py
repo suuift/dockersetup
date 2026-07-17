@@ -48,26 +48,49 @@ class DeployFrame(BaseFrame):
         self.progress_bar.grid(row=1, column=0, sticky="ew", pady=(5, 10))
         self.progress_bar.set(0.0)
         
-        # Verbose Toggle
-        self.var_verbose = tk.BooleanVar(value=False)
-        self.chk_verbose = ctk.CTkCheckBox(progress_control_frame, text="Enable Verbose (Debug) Logging", variable=self.var_verbose, command=self.refresh_deploy_logs)
+        # Verbose Toggle - shares one filter state with the Logs tab via the
+        # controller (single source of truth).
+        self.var_verbose = self.controller.verbose_logging_var
+        self.chk_verbose = ctk.CTkCheckBox(progress_control_frame, text="Enable Verbose (Debug) Logging", variable=self.var_verbose, command=self.on_verbose_toggle, corner_radius=6)
         self.chk_verbose.grid(row=2, column=0, sticky="w", pady=(0, 5))
-        
-        # Deployment Button
-        self.btn_start_deploy = ctk.CTkButton(self, text="Deploy Stack Now", height=45, fg_color="green", hover_color="#006400", font=ctk.CTkFont(size=15, weight="bold"), command=self.controller.trigger_deployment_pipeline)
-        self.btn_start_deploy.grid(row=3, column=0, pady=10, sticky="ew")
-        
-        # Real-time console log
-        self.log_text = tk.Text(self, wrap="word", height=12, bg="#1e1e1e", fg="#d4d4d4", font=("Courier", 11), borderwidth=0)
+
+        # Deploy / Cancel Buttons
+        action_frame = ctk.CTkFrame(self, fg_color="transparent")
+        action_frame.grid(row=3, column=0, pady=10, sticky="ew")
+        action_frame.grid_columnconfigure(0, weight=1)
+        action_frame.grid_columnconfigure(1, weight=0)
+
+        self.btn_start_deploy = ctk.CTkButton(action_frame, text="Deploy Stack Now", height=45, corner_radius=8, fg_color="green", hover_color="#006400", font=ctk.CTkFont(size=15, weight="bold"), command=self.controller.trigger_deployment_pipeline)
+        self.btn_start_deploy.grid(row=0, column=0, sticky="ew")
+
+        self.btn_cancel_deploy = ctk.CTkButton(action_frame, text="Cancel Deployment", height=45, width=170, corner_radius=8, fg_color="#B22222", hover_color="#7A1717", font=ctk.CTkFont(size=13, weight="bold"), command=self.controller.request_deployment_cancel)
+        # Hidden by default; shown only while a deployment is active.
+
+        # Real-time console log - CTkTextbox so it follows light/dark theme
+        self.log_text = ctk.CTkTextbox(self, wrap="word", height=220, font=ctk.CTkFont(family="Courier", size=11), corner_radius=8)
         self.log_text.grid(row=4, column=0, sticky="nsew", pady=(5, 10))
-        
+
         # Navigation
         self.deploy_nav_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.deploy_nav_frame.grid(row=5, column=0, sticky="ew", pady=(10, 0))
         self.deploy_nav_frame.grid_columnconfigure(0, weight=1)
-        
-        btn_back = ctk.CTkButton(self.deploy_nav_frame, text="Back", width=100, command=self.controller.show_env_frame)
+
+        btn_back = ctk.CTkButton(self.deploy_nav_frame, text="Back", width=100, corner_radius=8, command=self.controller.show_env_frame)
         btn_back.grid(row=0, column=0, sticky="w")
+
+    def show_cancel_button(self, visible: bool):
+        if visible:
+            self.btn_cancel_deploy.configure(state="normal", text="Cancel Deployment")
+            self.btn_cancel_deploy.grid(row=0, column=1, padx=(10, 0), sticky="ew")
+        else:
+            self.btn_cancel_deploy.grid_forget()
+
+    def on_verbose_toggle(self):
+        # Keep both the deploy tab log and the logs tab in sync with the
+        # single shared verbose-logging flag.
+        self.refresh_deploy_logs()
+        if hasattr(self.controller, "logs_view_frame"):
+            self.controller.logs_view_frame.update_logs_view_content()
 
     def update_deploy_summary(self):
         deploy_dir = get_deploy_dir()

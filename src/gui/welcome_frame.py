@@ -45,11 +45,11 @@ class WelcomeFrame(BaseFrame):
         self.entry_deploy_path.insert(0, initial_deploy)
         self.entry_deploy_path.grid(row=0, column=0, padx=(0, 10), sticky="ew")
         
-        btn_browse = ctk.CTkButton(dir_selector_frame, text="Browse...", width=100, command=self.controller.browse_deployment_directory)
+        btn_browse = ctk.CTkButton(dir_selector_frame, text="Browse...", width=100, corner_radius=8, command=self.controller.browse_deployment_directory)
         btn_browse.grid(row=0, column=1, sticky="e")
-        
+
         # Next Button
-        btn_next = ctk.CTkButton(self, text="Next: Select Services", width=180, height=40, command=self.validate_directory_and_proceed)
+        btn_next = ctk.CTkButton(self, text="Next: Select Services", width=180, height=40, corner_radius=8, command=self.validate_directory_and_proceed)
         btn_next.grid(row=6, column=0, pady=(20, 10), sticky="e")
 
     def run_preflight_checks(self):
