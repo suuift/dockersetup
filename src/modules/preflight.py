@@ -4,7 +4,7 @@ import shutil
 import platform
 import subprocess
 import ctypes
-from src.utils.logger import write_log, console, write_step
+from src.utils.logger import write_log, console, write_step, safe_confirm
 from src.utils.paths import get_clean_env
 
 def is_admin() -> bool:
@@ -15,6 +15,273 @@ def is_admin() -> bool:
             return False
     else:
         return os.geteuid() == 0
+
+def _is_headless() -> bool:
+    return os.getenv("DS_HEADLESS") == "true"
+
+def _parse_wsl_status(raw_bytes: bytes) -> str:
+    """
+    `wsl --status`/`wsl -l -v` emit UTF-16LE (with BOM) on most systems, but
+    occasionally UTF-8. Decode defensively rather than assuming either.
+    """
+    for encoding in ("utf-16", "utf-8", "utf-8-sig", "cp1252"):
+        try:
+            text = raw_bytes.decode(encoding)
+            if text.strip():
+                return text
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+    return raw_bytes.decode("utf-8", errors="ignore")
+
+def _check_wsl2_status() -> bool:
+    """
+    Returns True if WSL is installed and its default version is 2 (or no
+    distros are registered but the WSL platform itself is present/capable).
+    """
+    wsl_cmd = shutil.which("wsl") or shutil.which("wsl.exe")
+    if not wsl_cmd:
+        return False
+    try:
+        proc = subprocess.run(
+            ["wsl", "--status"],
+            capture_output=True,
+            env=get_clean_env()
+        )
+        if proc.returncode != 0:
+            return False
+        output = _parse_wsl_status(proc.stdout)
+        if "Default Version: 2" in output or "Default Version: 2".replace(" ", "") in output.replace(" ", ""):
+            return True
+        # Some builds phrase it without the colon spacing or use localized text;
+        # fall back to a loose check for a "2" following "Version"
+        if "Version" in output and "2" in output:
+            return True
+        return False
+    except Exception as e:
+        write_log(f"Failed to query WSL status: {e}", level="DEBUG")
+        return False
+
+def _ensure_wsl2_ready() -> None:
+    """
+    Windows-only: Docker Desktop's default backend depends on WSL2. Verify it
+    before touching Docker at all, since installing/starting Docker Desktop
+    without WSL2 present just produces a confusing downstream failure.
+    """
+    if platform.system() != "Windows":
+        return
+
+    write_log("Checking WSL2 availability...", level="DEBUG")
+    if _check_wsl2_status():
+        write_log("WSL2 is available", level="DEBUG")
+        return
+
+    if _is_headless():
+        raise RuntimeError(
+            "WSL2 is not installed or not the default version. Docker Desktop requires it. "
+            "Run 'wsl --install --no-distribution' and reboot, then re-run this setup."
+        )
+
+    write_log("WSL2 was not detected. Docker Desktop requires it to run on Windows.", level="WARN")
+    install = safe_confirm("Install WSL2 now (wsl --install --no-distribution)?", default=True)
+    if not install:
+        raise RuntimeError(
+            "WSL2 is required for Docker Desktop on Windows. Please install it manually "
+            "('wsl --install --no-distribution') and re-run this setup."
+        )
+
+    try:
+        ret = subprocess.run(
+            ["wsl", "--install", "--no-distribution"],
+            env=get_clean_env()
+        )
+    except FileNotFoundError:
+        raise RuntimeError(
+            "The 'wsl' command was not found. Please enable the Windows Subsystem for Linux "
+            "feature manually via 'Turn Windows features on or off', reboot, and re-run this setup."
+        )
+
+    if ret.returncode != 0:
+        raise RuntimeError(
+            "WSL2 installation command failed. Please run 'wsl --install --no-distribution' "
+            "manually as Administrator, reboot, and re-run this setup."
+        )
+
+    write_log(
+        "WSL2 installation was triggered. Your computer must be REBOOTED before continuing. "
+        "Please reboot now, then re-run this setup.",
+        level="WARN"
+    )
+    raise RuntimeError("A reboot is required to finish installing WSL2. Please reboot and re-run this setup.")
+
+def _offer_docker_install_windows() -> bool:
+    """
+    Offers to install Docker Desktop via winget, mirroring the winget
+    invocation pattern used for Git in src/utils/updater.py. Returns True if
+    Docker was newly installed (caller should re-check availability).
+    """
+    if _is_headless():
+        return False
+
+    if not shutil.which("winget"):
+        write_log(
+            "winget was not found, so Docker Desktop cannot be auto-installed. "
+            "Please install winget (App Installer) from the Microsoft Store, "
+            "or download Docker Desktop manually from https://www.docker.com/products/docker-desktop/",
+            level="WARN"
+        )
+        return False
+
+    install = safe_confirm("Docker was not found. Install Docker Desktop now via winget?", default=True)
+    if not install:
+        return False
+
+    console.print("Installing Docker Desktop via winget...", style="grey50")
+    ret = subprocess.run(
+        [
+            "winget", "install",
+            "-e", "--id", "Docker.DockerDesktop",
+            "--accept-source-agreements",
+            "--accept-package-agreements"
+        ],
+        env=get_clean_env()
+    )
+    if ret.returncode != 0:
+        write_log(
+            "Winget install of Docker Desktop failed. Please install it manually from "
+            "https://www.docker.com/products/docker-desktop/",
+            level="ERROR"
+        )
+        return False
+
+    write_log(
+        "Docker Desktop was installed. It requires a first-run/logout-login before its daemon "
+        "is available: please log out and back in (or reboot), start Docker Desktop once to "
+        "complete its setup, then re-run this setup.",
+        level="WARN"
+    )
+    return True
+
+def _detect_linux_distro() -> str:
+    try:
+        with open("/etc/os-release", "r", encoding="utf-8") as f:
+            content = f.read()
+        info = {}
+        for line in content.splitlines():
+            if "=" in line:
+                k, _, v = line.partition("=")
+                info[k.strip()] = v.strip().strip('"')
+        return info.get("ID", "").lower()
+    except Exception:
+        return ""
+
+def _offer_docker_install_linux() -> bool:
+    if _is_headless():
+        return False
+
+    distro = _detect_linux_distro()
+    downloader = None
+    if shutil.which("curl"):
+        downloader = "curl"
+    elif shutil.which("wget"):
+        downloader = "wget"
+
+    if not downloader:
+        write_log(
+            "Neither curl nor wget is available to fetch the Docker install script. "
+            "Please install Docker manually: see https://docs.docker.com/engine/install/"
+            + (f" ({distro})" if distro else ""),
+            level="WARN"
+        )
+        return False
+
+    install = safe_confirm(
+        "Docker was not found. Install it now via the official get.docker.com script?",
+        default=True
+    )
+    if not install:
+        return False
+
+    import tempfile
+    script_path = os.path.join(tempfile.gettempdir(), "get-docker.sh")
+
+    try:
+        console.print("Downloading Docker install script...", style="grey50")
+        if downloader == "curl":
+            subprocess.run(["curl", "-fsSL", "https://get.docker.com", "-o", script_path], check=True, env=get_clean_env())
+        else:
+            subprocess.run(["wget", "-qO", script_path, "https://get.docker.com"], check=True, env=get_clean_env())
+
+        console.print("Running Docker install script...", style="grey50")
+        sh_cmd = ["sh", script_path]
+        if os.geteuid() != 0:
+            sh_cmd = ["sudo"] + sh_cmd
+        ret = subprocess.run(sh_cmd, env=get_clean_env())
+        if ret.returncode != 0:
+            write_log("Docker install script failed. Please install Docker manually.", level="ERROR")
+            return False
+
+        user = os.getenv("SUDO_USER") or os.getenv("USER")
+        if user:
+            usermod_cmd = ["usermod", "-aG", "docker", user]
+            if os.geteuid() != 0:
+                usermod_cmd = ["sudo"] + usermod_cmd
+            subprocess.run(usermod_cmd, env=get_clean_env())
+            write_log(
+                f"Added '{user}' to the docker group. You must log out and back in "
+                "(or run 'newgrp docker') for this to take effect, then re-run this setup.",
+                level="WARN"
+            )
+        return True
+    except Exception as e:
+        write_log(f"Docker install script failed: {e}", level="ERROR")
+        return False
+    finally:
+        if os.path.exists(script_path):
+            try:
+                os.remove(script_path)
+            except OSError:
+                pass
+
+def _offer_compose_plugin_install_linux() -> bool:
+    if _is_headless():
+        return False
+
+    install = safe_confirm(
+        "Docker Compose V2 plugin was not found. Install it now via your package manager?",
+        default=True
+    )
+    if not install:
+        return False
+
+    pkg_cmd = None
+    if shutil.which("apt-get") or shutil.which("apt"):
+        apt_bin = shutil.which("apt-get") or "apt-get"
+        pkg_cmd = [["apt-get", "update"], [apt_bin, "install", "-y", "docker-compose-plugin"]]
+    elif shutil.which("dnf"):
+        pkg_cmd = [["dnf", "install", "-y", "docker-compose-plugin"]]
+    elif shutil.which("pacman"):
+        pkg_cmd = [["pacman", "-Sy", "--noconfirm", "docker-compose-plugin"]]
+
+    if not pkg_cmd:
+        write_log(
+            "No supported package manager (apt/dnf/pacman) was detected. Please install the "
+            "Docker Compose plugin manually: see https://docs.docker.com/compose/install/linux/",
+            level="WARN"
+        )
+        return False
+
+    try:
+        for cmd in pkg_cmd:
+            full_cmd = cmd if os.geteuid() == 0 else ["sudo"] + cmd
+            ret = subprocess.run(full_cmd, env=get_clean_env())
+            if ret.returncode != 0:
+                write_log("Package manager install of docker-compose-plugin failed.", level="ERROR")
+                return False
+        write_log("Docker Compose plugin installed.", level="DEBUG")
+        return True
+    except Exception as e:
+        write_log(f"Failed to install Docker Compose plugin: {e}", level="ERROR")
+        return False
 
 def run_system_preflight() -> bool:
     write_step("Running system preflight checks")
@@ -39,10 +306,27 @@ def run_system_preflight() -> bool:
     else:
         write_log("Privilege checks passed", level="DEBUG")
 
-    # 3. Docker Availability (Stage 1: Installed)
+    # 3. WSL2 Availability (Windows only, must precede Docker checks)
+    _ensure_wsl2_ready()
+
+    # 4. Docker Availability (Stage 1: Installed)
     docker_cmd = shutil.which("docker")
     if not docker_cmd:
-        raise FileNotFoundError("Docker not found. Please install Docker and ensure it is in your system PATH.")
+        installed = False
+        if platform.system() == "Windows":
+            installed = _offer_docker_install_windows()
+        else:
+            installed = _offer_docker_install_linux()
+
+        if not installed:
+            raise FileNotFoundError("Docker not found. Please install Docker and ensure it is in your system PATH.")
+
+        docker_cmd = shutil.which("docker")
+        if not docker_cmd:
+            raise FileNotFoundError(
+                "Docker was installed but is not yet available on PATH. Please log out and back in "
+                "(or reboot), then re-run this setup."
+            )
 
     try:
         docker_version = subprocess.check_output(
@@ -147,11 +431,27 @@ def run_system_preflight() -> bool:
             text=True,
             env=get_clean_env()
         )
-        if compose_proc.returncode != 0:
-            raise RuntimeError("Docker Compose V2 not found. Please ensure compose plugin is active.")
-        write_log("Docker Compose V2 active", level="DEBUG")
+        compose_ok = compose_proc.returncode == 0
     except Exception:
-         raise RuntimeError("Docker Compose V2 check failed. Make sure 'docker compose' is installed.")
+        compose_ok = False
+
+    if not compose_ok:
+        if platform.system() != "Windows" and _offer_compose_plugin_install_linux():
+            try:
+                compose_proc = subprocess.run(
+                    ["docker", "compose", "version"],
+                    capture_output=True,
+                    text=True,
+                    env=get_clean_env()
+                )
+                compose_ok = compose_proc.returncode == 0
+            except Exception:
+                compose_ok = False
+
+        if not compose_ok:
+            raise RuntimeError("Docker Compose V2 check failed. Make sure 'docker compose' is installed.")
+
+    write_log("Docker Compose V2 active", level="DEBUG")
 
     # 5. Security Utilities check
     if platform.system() == "Windows":
@@ -168,6 +468,7 @@ def run_system_preflight() -> bool:
             value, _ = winreg.QueryValueEx(key, "LongPathsEnabled")
             if value != 1:
                 try:
+                    winreg.SetValueEx(key, "LongPathsEnabled", 0, winreg.REG_DWORD, 1)
                     write_log("Long Path support enabled in registry", level="DEBUG")
                 except Exception:
                     write_log("Failed to enable Long Paths in Registry. Please enable manually if needed.", level="WARN")
