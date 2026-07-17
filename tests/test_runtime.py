@@ -1,6 +1,7 @@
 import os
 import sys
 import shutil
+import time
 import pytest
 from unittest.mock import MagicMock, patch
 
@@ -264,10 +265,11 @@ def test_uninstall_workflow(mock_confirm, mock_run):
     # Setup environment
     os.environ["DEPLOY_DIR"] = TEST_DEPLOY_DIR
     
-    # Write mock files to satisfy the validation checks in uninstall
+    # Write mock files to satisfy the validation checks in uninstall.
+    # .metadata.json must be written via set_metadata so it carries the
+    # managed_by marker uninstall now requires (see test_uninstall_refuses_unmanaged_directory).
     os.makedirs(os.path.join(TEST_DEPLOY_DIR, "stacks"), exist_ok=True)
-    with open(os.path.join(TEST_DEPLOY_DIR, ".metadata.json"), "w") as f:
-        f.write("{}")
+    set_metadata({})
     with open(os.path.join(TEST_DEPLOY_DIR, ".env"), "w") as f:
         f.write("HTTP_PASSWORD=test")
         
@@ -359,21 +361,21 @@ def test_port_conflict_resolution(tmp_path, monkeypatch):
     apps_dict = load_apps()
     
     env_file = tmp_path / ".env"
-    env_file.write_text("FLAME_PORT=5005\n")
-    
-    # Select two apps that share port (e.g. Flame and fileflows)
-    flame_app = apps_dict["flame"]
+    env_file.write_text("DASHY_PORT=8095\n")
+
+    # Select two apps that share port (e.g. Dashy and fileflows)
+    dashy_app = apps_dict["dashy"]
     fileflows_app = apps_dict["fileflows"]
-    
+
     # Manually align them to same port to force resolving
-    flame_app.port = 5001
+    dashy_app.port = 5001
     fileflows_app.port = 5001
-    
+
     # Mock socket check to always report port 5001 in use so resolver kicks in
     import src.utils.port_resolver
     monkeypatch.setattr(src.utils.port_resolver, "is_port_in_use", lambda p: p == 5001)
-    
-    notifs = resolve_port_conflicts([flame_app, fileflows_app], str(env_file))
+
+    notifs = resolve_port_conflicts([dashy_app, fileflows_app], str(env_file))
     assert len(notifs) > 0
     
     # Check that file was updated and ports changed
@@ -496,3 +498,550 @@ def test_exe_updater_integrity(tmp_path, monkeypatch):
 
 
 
+
+
+# --- Targeted regression tests for security/reliability fixes ---
+
+@patch("src.utils.logger.subprocess.Popen")
+def test_invoke_external_command_never_uses_shell(mock_popen):
+    """
+    invoke_external_command must always launch via an argument list with
+    shell=False, even for string-form commands, so no interpolated value
+    (stack name, container name) can be reinterpreted by cmd.exe/sh.
+    """
+    from src.utils.logger import invoke_external_command
+
+    mock_process = MagicMock()
+    mock_process.stdout.readline.side_effect = ["", ""]
+    mock_process.poll.return_value = 0
+    mock_process.wait.return_value = 0
+    mock_popen.return_value = mock_process
+
+    invoke_external_command("docker compose -p my-stack up -d --remove-orphans", description="test")
+
+    assert mock_popen.called
+    _, kwargs = mock_popen.call_args
+    args = mock_popen.call_args[0][0]
+    assert kwargs["shell"] is False
+    assert isinstance(args, list)
+    assert args == ["docker", "compose", "-p", "my-stack", "up", "-d", "--remove-orphans"]
+
+
+@patch("src.utils.logger.subprocess.Popen")
+def test_invoke_external_command_rejects_shell_metacharacters_safely(mock_popen):
+    """
+    A maliciously-crafted stack/container name embedded in a command string
+    must not be able to chain a second shell command, since there is no shell
+    involved at all - shlex.split treats it as a single literal argument.
+    """
+    from src.utils.logger import invoke_external_command
+
+    mock_process = MagicMock()
+    mock_process.stdout.readline.side_effect = [""]
+    mock_process.poll.return_value = 0
+    mock_process.wait.return_value = 0
+    mock_popen.return_value = mock_process
+
+    malicious_name = "evil; rm -rf /"
+    invoke_external_command(f'docker compose -p "{malicious_name}" ps', description="test")
+
+    args = mock_popen.call_args[0][0]
+    assert "rm" not in args  # the whole quoted string is one argument, not split into a second command
+    assert any("evil; rm -rf /" in a for a in args)
+
+
+def test_deployment_dir_rejects_project_root_and_system_paths(monkeypatch, tmp_path):
+    """
+    Enforces the Stateless Builder rule: the repo directory itself, and
+    well-known OS/system directories, must never be accepted as a deployment
+    target even on a simple typo/fat-finger path entry. Repo-containment is
+    only enforced outside TEST_MODE, since this suite's own convention
+    (TEST_DEPLOY_DIR) deliberately deploys into <repo>/testing_sandbox.
+    """
+    from dockersetup import is_unsafe_deployment_dir
+
+    project_root = TEST_PROJECT_ROOT
+    monkeypatch.setenv("TEST_MODE", "false")
+    assert is_unsafe_deployment_dir(project_root, project_root) is True
+    assert is_unsafe_deployment_dir(os.path.join(project_root, "src"), project_root) is True
+
+    if os.name == "nt":
+        assert is_unsafe_deployment_dir("C:\\", project_root) is True
+        assert is_unsafe_deployment_dir("C:\\Windows\\System32", project_root) is True
+    else:
+        assert is_unsafe_deployment_dir("/", project_root) is True
+        assert is_unsafe_deployment_dir("/etc", project_root) is True
+
+    # A legitimate deployment folder outside the repo must still be accepted
+    assert is_unsafe_deployment_dir(str(tmp_path), project_root) is False
+
+
+@patch("src.utils.uninstall.subprocess.run")
+@patch("src.utils.uninstall.safe_confirm")
+def test_uninstall_refuses_unmanaged_directory(mock_confirm, mock_run):
+    """
+    A directory that merely contains a stray .env/.metadata.json (but was never
+    written by state.set_metadata) must be refused by uninstall, even though
+    the old presence-only check would have accepted it.
+    """
+    from src.utils.uninstall import main as uninstall_main
+
+    os.environ["DEPLOY_DIR"] = TEST_DEPLOY_DIR
+    os.makedirs(os.path.join(TEST_DEPLOY_DIR, "stacks"), exist_ok=True)
+
+    # Unmanaged metadata: no "managed_by" marker, e.g. an unrelated/spoofed file
+    with open(os.path.join(TEST_DEPLOY_DIR, ".metadata.json"), "w") as f:
+        f.write("{}")
+
+    mock_confirm.return_value = True
+    mock_run.return_value = MagicMock(returncode=0)
+
+    with pytest.raises(SystemExit) as exc_info:
+        uninstall_main()
+    assert exc_info.value.code == 1
+
+    # Stack directory must be left untouched since validation failed
+    assert os.path.exists(os.path.join(TEST_DEPLOY_DIR, "stacks"))
+
+
+@patch("src.utils.uninstall.subprocess.run")
+@patch("src.utils.uninstall.safe_confirm")
+def test_uninstall_accepts_managed_directory(mock_confirm, mock_run):
+    """
+    A directory whose .metadata.json was written via state.set_metadata (and
+    therefore carries the managed_by marker) must still be uninstallable -
+    this guards against the fix being overly strict.
+    """
+    from src.utils.uninstall import main as uninstall_main
+
+    os.environ["DEPLOY_DIR"] = TEST_DEPLOY_DIR
+    os.makedirs(os.path.join(TEST_DEPLOY_DIR, "stacks"), exist_ok=True)
+
+    set_metadata({"generated_stacks": []})
+
+    mock_confirm.return_value = True
+    mock_run.return_value = MagicMock(returncode=0)
+
+    try:
+        uninstall_main()
+    except SystemExit as e:
+        assert e.code == 0
+
+    assert not os.path.exists(os.path.join(TEST_DEPLOY_DIR, "stacks"))
+
+
+def test_env_file_permissions_restricted_on_posix(tmp_path, monkeypatch):
+    """
+    .env stores plaintext secrets/tokens - on POSIX it must be written
+    owner-read/write only (0600). No-op on Windows, where chmod is meaningless.
+    """
+    import stat
+    env_path = tmp_path / ".env"
+    set_env_var("SOME_TOKEN", "supersecret", file_path=str(env_path))
+
+    if os.name != "nt":
+        mode = stat.S_IMODE(os.stat(env_path).st_mode)
+        assert mode == 0o600
+
+
+def test_pull_timeout_does_not_block_indefinitely(monkeypatch):
+    """
+    Regression test for the fake 600s timeout: a future that never completes
+    must be reported as a failed/timed-out pull within the configured budget,
+    not block deploy_stacks forever via an unbounded t.result() call.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from src.modules.deploy_start import wait_for_pull_tasks
+    import threading
+
+    never_finish = threading.Event()
+
+    def hang_forever():
+        never_finish.wait(timeout=30)  # bounded so the test itself can't hang
+        return {"name": "stuck-stack", "success": True, "error": None}
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(hang_forever)
+        start = time.time()
+        results = wait_for_pull_tasks([("stuck-stack", future)], overall_timeout=1)
+        elapsed = time.time() - start
+
+    never_finish.set()  # release the background thread so it doesn't leak past the test
+
+    assert elapsed < 5  # bounded by overall_timeout, not the 30s hang
+    assert results[0]["success"] is False
+    assert results[0]["name"] == "stuck-stack"
+
+
+# --- Prompt-then-install remediation tests (preflight.py) ---
+
+def test_docker_missing_headless_raises():
+    """
+    In headless mode, missing Docker must never prompt - it should log and
+    raise the existing FileNotFoundError immediately.
+    """
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"TEST_MODE": "false"}), \
+         patch("src.modules.preflight.shutil.which", return_value=None), \
+         patch("src.modules.preflight._ensure_wsl2_ready", return_value=None), \
+         patch("src.modules.preflight.is_admin", return_value=True), \
+         patch("src.modules.preflight.platform.system", return_value="Windows"):
+        with pytest.raises(FileNotFoundError):
+            preflight.run_system_preflight()
+
+
+@patch("src.modules.preflight.safe_confirm", return_value=False)
+def test_docker_missing_user_declines_raises(mock_confirm):
+    """
+    Outside headless mode, if the user declines the auto-install offer,
+    the original FileNotFoundError must still be raised.
+    """
+    from src.modules import preflight
+
+    def which_side_effect(name):
+        return "C:\\winget.exe" if name == "winget" else None
+
+    with patch.dict(os.environ, {"TEST_MODE": "false", "DS_HEADLESS": "false"}), \
+         patch("src.modules.preflight.shutil.which", side_effect=which_side_effect), \
+         patch("src.modules.preflight._ensure_wsl2_ready", return_value=None), \
+         patch("src.modules.preflight.is_admin", return_value=True), \
+         patch("src.modules.preflight.platform.system", return_value="Windows"):
+        with pytest.raises(FileNotFoundError):
+            preflight.run_system_preflight()
+    mock_confirm.assert_called()
+
+
+def test_offer_docker_install_windows_headless_noop():
+    """_offer_docker_install_windows must not prompt when headless."""
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"DS_HEADLESS": "true"}):
+        assert preflight._offer_docker_install_windows() is False
+
+
+@patch("src.modules.preflight.safe_confirm", return_value=True)
+def test_offer_docker_install_windows_invokes_winget(mock_confirm):
+    """
+    Docker Desktop install must mirror the Git winget invocation pattern:
+    winget install -e --id Docker.DockerDesktop --accept-source-agreements
+    --accept-package-agreements.
+    """
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"DS_HEADLESS": "false"}), \
+         patch("src.modules.preflight.shutil.which", return_value="C:\\winget.exe"), \
+         patch("src.modules.preflight.subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0)
+        result = preflight._offer_docker_install_windows()
+
+    assert result is True
+    args = mock_run.call_args[0][0]
+    assert args[0] == "winget"
+    assert "Docker.DockerDesktop" in args
+    assert "--accept-source-agreements" in args
+    assert "--accept-package-agreements" in args
+
+
+def test_offer_docker_install_windows_no_winget_warns():
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"DS_HEADLESS": "false"}), \
+         patch("src.modules.preflight.shutil.which", return_value=None):
+        assert preflight._offer_docker_install_windows() is False
+
+
+def test_wsl_status_parsing_utf16():
+    """wsl --status output is UTF-16 on many systems; must decode robustly."""
+    from src.modules import preflight
+
+    raw = "Default Distribution: Ubuntu\nDefault Version: 2\n".encode("utf-16")
+    parsed = preflight._parse_wsl_status(raw)
+    assert "Default Version: 2" in parsed
+
+
+def test_wsl_status_parsing_utf8_fallback():
+    from src.modules import preflight
+
+    raw = "Default Version: 2\n".encode("utf-8")
+    parsed = preflight._parse_wsl_status(raw)
+    assert "Default Version: 2" in parsed
+
+
+def test_check_wsl2_status_missing_binary():
+    from src.modules import preflight
+
+    with patch("src.modules.preflight.shutil.which", return_value=None):
+        assert preflight._check_wsl2_status() is False
+
+
+def test_ensure_wsl2_ready_headless_raises_when_missing():
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"DS_HEADLESS": "true"}), \
+         patch("src.modules.preflight.platform.system", return_value="Windows"), \
+         patch("src.modules.preflight._check_wsl2_status", return_value=False):
+        with pytest.raises(RuntimeError):
+            preflight._ensure_wsl2_ready()
+
+
+def test_ensure_wsl2_ready_noop_on_non_windows():
+    from src.modules import preflight
+
+    with patch("src.modules.preflight.platform.system", return_value="Linux"):
+        preflight._ensure_wsl2_ready()  # must not raise or prompt
+
+
+@patch("src.modules.preflight.safe_confirm", return_value=True)
+def test_ensure_wsl2_ready_install_requires_reboot(mock_confirm):
+    """
+    A successful `wsl --install --no-distribution` still requires a reboot;
+    the function must raise to halt setup rather than silently continuing.
+    """
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"DS_HEADLESS": "false"}), \
+         patch("src.modules.preflight.platform.system", return_value="Windows"), \
+         patch("src.modules.preflight._check_wsl2_status", return_value=False), \
+         patch("src.modules.preflight.subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0)
+        with pytest.raises(RuntimeError):
+            preflight._ensure_wsl2_ready()
+    args = mock_run.call_args[0][0]
+    assert args == ["wsl", "--install", "--no-distribution"]
+
+
+def test_offer_compose_plugin_install_linux_headless_noop():
+    from src.modules import preflight
+
+    with patch.dict(os.environ, {"DS_HEADLESS": "true"}):
+        assert preflight._offer_compose_plugin_install_linux() is False
+
+
+def test_detect_linux_distro(tmp_path, monkeypatch):
+    from src.modules import preflight
+
+    fake_os_release = tmp_path / "os-release"
+    fake_os_release.write_text('ID=ubuntu\nNAME="Ubuntu"\n')
+
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        if path == "/etc/os-release":
+            return real_open(str(fake_os_release), *args, **kwargs)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert preflight._detect_linux_distro() == "ubuntu"
+
+
+# --- stitch_helpers ---
+
+def test_stitch_helpers_resolve_port_env_override(monkeypatch):
+    from src.apps.stitch_helpers import resolve_port
+
+    monkeypatch.delenv("SONARR_PORT", raising=False)
+    assert resolve_port("sonarr", 8989) == 8989
+
+    monkeypatch.setenv("SONARR_PORT", "9999")
+    assert resolve_port("sonarr", 8989) == 9999
+
+    # Non-numeric override falls back to the default.
+    monkeypatch.setenv("SONARR_PORT", "not-a-port")
+    assert resolve_port("sonarr", 8989) == 8989
+
+
+def test_stitch_helpers_get_existing_names():
+    from src.apps.stitch_helpers import get_existing_names
+
+    def fake_invoker(url, method="GET", **kwargs):
+        return [{"name": "Sonarr"}, {"name": "RADARR"}, {"not_a_name": True}]
+
+    names = get_existing_names("http://x/api?apikey=abc", fake_invoker)
+    assert {"sonarr", "radarr"}.issubset(names)
+
+
+def test_stitch_helpers_get_existing_names_swallows_errors():
+    from src.apps.stitch_helpers import get_existing_names
+
+    def failing_invoker(url, method="GET", **kwargs):
+        raise RuntimeError("boom")
+
+    assert get_existing_names("http://x/api?apikey=abc", failing_invoker) == set()
+
+
+def test_stitch_helpers_record_and_pop_failures():
+    from src.apps import stitch_helpers
+
+    stitch_helpers.pop_failures()  # clear any prior state
+    stitch_helpers.record_failure("thing-a: broke")
+    stitch_helpers.record_failure("thing-b: also broke")
+
+    failures = stitch_helpers.pop_failures()
+    assert failures == ["thing-a: broke", "thing-b: also broke"]
+    # Popping again returns nothing further.
+    assert stitch_helpers.pop_failures() == []
+
+
+def test_stitch_helpers_seed_opt_in_headless_always_true(monkeypatch):
+    from src.apps import stitch_helpers
+
+    stitch_helpers._seed_opt_in_cache = None
+    monkeypatch.delenv("DS_SEED_OPT_IN", raising=False)
+    monkeypatch.setenv("DS_HEADLESS", "true")
+    assert stitch_helpers.get_seed_opt_in() is True
+    stitch_helpers._seed_opt_in_cache = None
+
+
+def test_stitch_helpers_link_download_client_idempotent_and_tests_link():
+    from src.apps import stitch_helpers
+
+    stitch_helpers.pop_failures()
+    calls = []
+
+    def fake_invoker(url, method="GET", json_payload=None, **kwargs):
+        calls.append((url, method))
+        if method == "GET":
+            return []  # nothing linked yet
+        return {"status": "ok"}
+
+    results = []
+    stitch_helpers.link_download_client_to_pvrs(
+        client_name="SABnzbd",
+        client_host="sabnzbd",
+        client_port=8080,
+        extra_fields=[{"name": "apiKey", "value": "abc"}],
+        implementation="Sabnzbd",
+        config_contract="SabnzbdSettings",
+        keys={"sonarr": "sonarr-key"},
+        rest_invoker=fake_invoker,
+        results=results,
+        pvr_apps=["sonarr"],
+    )
+
+    assert results == ["Connected SABnzbd to sonarr"]
+    methods_called = [m for _, m in calls]
+    assert "POST" in methods_called
+    # The /downloadclient/test endpoint should have been hit after linking.
+    assert any("/downloadclient/test" in url for url, m in calls if m == "POST")
+    assert stitch_helpers.pop_failures() == []
+
+
+def test_stitch_helpers_link_download_client_skips_existing():
+    from src.apps import stitch_helpers
+
+    def fake_invoker(url, method="GET", json_payload=None, **kwargs):
+        if method == "GET":
+            return [{"name": "SABnzbd"}]
+        raise AssertionError("POST should not be called when already linked")
+
+    results = []
+    stitch_helpers.link_download_client_to_pvrs(
+        client_name="SABnzbd",
+        client_host="sabnzbd",
+        client_port=8080,
+        extra_fields=[],
+        implementation="Sabnzbd",
+        config_contract="SabnzbdSettings",
+        keys={"sonarr": "sonarr-key"},
+        rest_invoker=fake_invoker,
+        results=results,
+        pvr_apps=["sonarr"],
+    )
+    assert results == []
+
+
+def test_stitch_helpers_link_download_client_records_failure_on_test_error():
+    from src.apps import stitch_helpers
+
+    stitch_helpers.pop_failures()
+
+    def fake_invoker(url, method="GET", json_payload=None, **kwargs):
+        if method == "GET":
+            return []
+        if "/downloadclient/test" in url:
+            raise RuntimeError("connection refused")
+        return {"status": "ok"}
+
+    results = []
+    stitch_helpers.link_download_client_to_pvrs(
+        client_name="SABnzbd",
+        client_host="sabnzbd",
+        client_port=8080,
+        extra_fields=[],
+        implementation="Sabnzbd",
+        config_contract="SabnzbdSettings",
+        keys={"sonarr": "sonarr-key"},
+        rest_invoker=fake_invoker,
+        results=results,
+        pvr_apps=["sonarr"],
+    )
+    assert results == ["Connected SABnzbd to sonarr"]
+    failures = stitch_helpers.pop_failures()
+    assert len(failures) == 1
+    assert "post-link connectivity test failed" in failures[0]
+
+
+def test_app_registry_unique_keys():
+    """Every loaded plugin must have a unique key."""
+    from src.apps.loader import load_apps
+    apps_dict = load_apps()
+
+    keys = [app.key for app in apps_dict.values()]
+    assert len(keys) == len(set(keys)), "Duplicate plugin keys detected"
+
+
+def test_new_plugins_have_unique_default_ports():
+    """
+    Newly added plugins must not collide with any other plugin's default
+    port. (A handful of pre-existing plugins intentionally share defaults
+    and rely on the runtime port_resolver to reassign one of them - those
+    are out of scope here; this only guards the ports assigned to the
+    catalog additions below.)
+    """
+    from src.apps.loader import load_apps
+    apps_dict = load_apps()
+
+    new_keys = [
+        "unpackerr", "cleanuparr", "autobrr", "cross-seed", "notifiarr",
+        "wizarr", "glance", "homarr", "pocket-id", "jellystat", "karakeep",
+    ]
+    for key in new_keys:
+        assert key in apps_dict, f"Expected new plugin '{key}' to be registered"
+
+    all_ports = {}
+    for key, app in apps_dict.items():
+        if app.port:
+            all_ports.setdefault(app.port, []).append(key)
+
+    for key in new_keys:
+        port = apps_dict[key].port
+        if not port:
+            continue
+        owners = all_ports.get(port, [])
+        assert owners == [key], f"Port {port} for '{key}' collides with {owners}"
+
+
+def test_get_api_key_retries_then_finds_config(monkeypatch, tmp_path):
+    from src.modules import auto_configure
+
+    monkeypatch.setenv("TEST_MODE", "true")  # avoids real sleeps between attempts
+    deploy_dir = str(tmp_path)
+    config_dir = os.path.join(deploy_dir, "appdata", "sonarr", "config")
+
+    attempts = {"n": 0}
+    real_once = auto_configure._get_api_key_once
+
+    def fake_once(app, dd):
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            return None
+        os.makedirs(config_dir, exist_ok=True)
+        with open(os.path.join(config_dir, "config.xml"), "w", encoding="utf-8") as f:
+            f.write("<Config><ApiKey>deadbeef</ApiKey></Config>")
+        return real_once(app, dd)
+
+    monkeypatch.setattr(auto_configure, "_get_api_key_once", fake_once)
+    key = auto_configure.get_api_key("sonarr", deploy_dir, max_attempts=5, retry_delay=0)
+    assert key == "deadbeef"
+    assert attempts["n"] == 3
