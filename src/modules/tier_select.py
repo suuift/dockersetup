@@ -5,6 +5,39 @@ from src.utils.logger import write_log, console, write_step, safe_confirm
 from src.utils.state import get_metadata, set_metadata
 from src.utils.yaml_parser import get_yaml_content, get_registry_list, YamlService
 
+# Shared minimal-tier key set. services_frame.py (GUI) imports this so the two
+# lists cannot drift out of sync.
+MINIMAL_KEYS = {
+    "sonarr", "radarr", "lidarr", "flaresolverr", "bazarr", "prowlarr",
+    "sabnzbd", "seerr", "recyclarr", "plex", "watchtower", "docker-prune",
+    "tautulli", "homepage"
+}
+
+
+def _matches_search(app, term: str) -> bool:
+    term = term.lower().strip()
+    if not term:
+        return True
+    return (
+        term in app.key.lower()
+        or term in (app.name or "").lower()
+        or term in (app.description or "").lower()
+    )
+
+
+def _checklist_for(apps, selected, title):
+    choices = [
+        questionary.Choice(
+            title=f"{svc.key} - {svc.description}" if svc.description else svc.key,
+            value=svc.key,
+            checked=(svc.key in selected)
+        )
+        for svc in apps
+    ]
+    result = questionary.checkbox(title, choices=choices).ask()
+    return result or []
+
+
 def select_services() -> list:
     write_step("Selecting Stack Services & Tier")
     project_root = get_project_root()
@@ -30,13 +63,6 @@ def select_services() -> list:
 
     selected = []
 
-    # Define minimal keys
-    MINIMAL_KEYS = {
-        "sonarr", "radarr", "lidarr", "flaresolverr", "bazarr", "prowlarr",
-        "sabnzbd", "seerr", "recyclarr", "plex", "watchtower", "docker-prune",
-        "tautulli", "homepage"
-    }
-
     # 2. Add minimal services
     write_log("Configuring MINIMAL services:", level="DEBUG")
     for app in apps:
@@ -55,27 +81,39 @@ def select_services() -> list:
                 categories[cat] = []
             categories[cat].append(app)
 
-        for cat in sorted(categories.keys()):
-            show_cat = safe_confirm(f"\nShow services in {cat}?", default=False)
-            if show_cat:
-                choices = [
-                    questionary.Choice(
-                        title=f"{svc.key} - {svc.description}" if svc.description else svc.key,
-                        value=svc.key,
-                        checked=(svc.key in selected)
-                    )
-                    for svc in categories[cat]
-                ]
-                cat_selection = questionary.checkbox(
-                    f"Select services in {cat}:",
-                    choices=choices
-                ).ask()
-                if cat_selection:
-                    for s in cat_selection:
-                        if s not in selected:
-                            selected.append(s)
-            else:
-                write_log(f"Skipping category: {cat}", level="DEBUG")
+        SEARCH_OPTION = "🔍 Search services..."
+        cat_names = sorted(categories.keys())
+        cat_choices = [
+            questionary.Choice(title=cat, value=cat)
+            for cat in cat_names
+        ]
+        chosen_cats = questionary.checkbox(
+            "Which categories do you want to configure? (space to select, enter to confirm)",
+            choices=cat_choices
+        ).ask() or []
+
+        for cat in chosen_cats:
+            cat_selection = _checklist_for(categories[cat], selected, f"Select services in {cat}:")
+            for s in cat_selection:
+                if s not in selected:
+                    selected.append(s)
+
+        # Optional search/filter pass, repeatable until the user is done
+        while True:
+            do_search = safe_confirm("\nSearch for a specific service to add?", default=False)
+            if not do_search:
+                break
+            term = questionary.text("Search term (matches key, name, or description):").ask()
+            if not term or not term.strip():
+                continue
+            matches = [app for app in apps if _matches_search(app, term)]
+            if not matches:
+                console.print(f"No services matched '{term}'.", style="yellow")
+                continue
+            search_selection = _checklist_for(matches, selected, f"Services matching '{term}':")
+            for s in search_selection:
+                if s not in selected:
+                    selected.append(s)
 
     # 4. Dependency Mapping & Auto-Inclusion (Edge Case 11)
     db_addons = {

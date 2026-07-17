@@ -14,6 +14,10 @@ from tzlocal import get_localzone_name
 from src.utils.paths import get_project_root, get_deploy_dir, resolve_path_slash
 from src.utils.logger import write_log, console, write_step, safe_confirm
 from src.utils.state import get_metadata, save_env_vars
+try:
+    from src.utils.validation import is_secret_field
+except ImportError:
+    is_secret_field = None
 
 def check_keyboard_locks():
     """
@@ -363,8 +367,14 @@ def configure_environment() -> bool:
     # Timezone detection
     detected_tz = detect_timezone()
     tz = select_timezone_interactive(detected_tz)
-    default_puid = os.environ.get("SUDO_UID", "1000")
-    default_pgid = os.environ.get("SUDO_GID", "1000")
+    if platform.system() != "Windows" and hasattr(os, "getuid"):
+        fallback_uid = str(os.getuid())
+        fallback_gid = str(os.getgid())
+    else:
+        fallback_uid = "1000"
+        fallback_gid = "1000"
+    default_puid = os.environ.get("SUDO_UID", fallback_uid)
+    default_pgid = os.environ.get("SUDO_GID", fallback_gid)
     puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric")
     pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric")
 
@@ -466,13 +476,15 @@ def configure_environment() -> bool:
         "KOPIA_PASSWORD": kopia_pass, "CROWDSEC_ENABLED": crowdsec_enabled, "CROWDSEC_API_KEY": crowdsec_key
     }
 
-    # Helper method for browser integration with failsafe
-    def launch_browser_safely(url: str):
+    # Passive help-URL affordance: print the URL dimmed instead of blocking on a
+    # confirm prompt every field. The user opens it themselves by typing '?'.
+    def show_help_url(url: str):
         if os.getenv("DS_HEADLESS") == "true":
             return
-        
-        launch = safe_confirm(f"Would you like to open '{url}' in your web browser now?", default=True)
-        if launch:
+        console.print(f"    help: {url}  (enter '?' at the prompt to open)", style="grey50")
+
+    def maybe_open_help(url: str, entered_value):
+        if entered_value == "?":
             try:
                 import webbrowser
                 webbrowser.open(url)
@@ -480,6 +492,8 @@ def configure_environment() -> bool:
             except Exception as e:
                 write_log(f"Failed to launch browser automatically: {str(e)}", level="WARN")
                 console.print(f"[!] Please open this URL manually: {url}", style="cyan")
+            return True
+        return False
 
     console.print("\n--- Service Secrets & Tokens ---", style="yellow")
 
@@ -500,10 +514,14 @@ def configure_environment() -> bool:
                     extra = field_info.json_schema_extra or {}
                     help_url = extra.get("help_url")
                     if help_url:
-                        launch_browser_safely(help_url)
-                        
-                    is_secret = extra.get("is_secret", False) or "pass" in field_name.lower() or "key" in field_name.lower() or "token" in field_name.lower()
-                    
+                        show_help_url(help_url)
+
+                    if is_secret_field is not None:
+                        is_secret = is_secret_field(field_name, extra)
+                    else:
+                        # Fallback heuristic (validation.is_secret_field not available)
+                        is_secret = bool(extra.get("is_secret", False)) or "pass" in field_name.lower() or "key" in field_name.lower() or "token" in field_name.lower()
+
                     if os.getenv("DS_HEADLESS") == "true":
                         val = default_val
                     else:
@@ -511,15 +529,22 @@ def configure_environment() -> bool:
                             val = questionary.password(f"{description} (default: [hidden]):").ask()
                         else:
                             val = questionary.text(f"{description} (default: {default_val}):").ask()
-                            
+
                         if val is None:
                             write_log("User aborted setup.", level="WARN")
                             sys.exit(1)
-                            
+
                         val = val.strip()
+                        if help_url and maybe_open_help(help_url, val):
+                            # Re-prompt for the actual value after opening help
+                            val = questionary.text(f"{description} (default: {default_val}):").ask()
+                            if val is None:
+                                write_log("User aborted setup.", level="WARN")
+                                sys.exit(1)
+                            val = val.strip()
                         if not val:
                             val = default_val
-                            
+
                     vars_dict[field_name] = str(val)
 
     # Inject dynamically resolved alternative ports

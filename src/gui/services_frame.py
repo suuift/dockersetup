@@ -4,6 +4,7 @@ import webbrowser
 from src.gui.base_frame import BaseFrame
 from src.utils.state import get_metadata
 from src.apps.loader import get_apps_list
+from src.modules.tier_select import MINIMAL_KEYS
 
 class ToolTip:
     def __init__(self, widget, text):
@@ -68,12 +69,6 @@ class ToolTip:
             tw.destroy()
 
 
-MINIMAL_KEYS = {
-    "sonarr", "radarr", "lidarr", "flaresolverr", "bazarr", "prowlarr",
-    "sabnzbd", "seerr", "recyclarr", "plex", "watchtower", "docker-prune",
-    "tautulli", "homepage"
-}
-
 DOC_URLS = {
     "sonarr": "https://github.com/linuxserver/docker-sonarr",
     "radarr": "https://github.com/linuxserver/docker-radarr",
@@ -108,8 +103,7 @@ DOC_URLS = {
     "navidrome": "https://github.com/navidrome/navidrome",
     "slskd": "https://github.com/slskd/slskd",
     "mylar": "https://github.com/linuxserver/docker-mylar3",
-    "readarr": "https://github.com/linuxserver/docker-readarr",
-    "hkserver": "https://github.com/hkmp-team/hkmp",
+    "hkserver": "https://hub.docker.com/r/maximalmax90/hkmpserver",
     "kopia": "https://github.com/kopia/kopia",
     "authelia": "https://github.com/authelia/authelia",
     "immich": "https://github.com/immich-app/immich",
@@ -183,6 +177,33 @@ class ServicesFrame(BaseFrame):
         btn_next = ctk.CTkButton(nav_buttons, text="Next: Configure Credentials", width=220, command=self.check_recommendations_and_proceed)
         btn_next.grid(row=0, column=1, sticky="e")
 
+    def build_tooltip_text(self, entry) -> str:
+        lines = []
+        if entry.description:
+            lines.append(entry.description)
+        if entry.port and entry.port != 0:
+            lines.append(f"Port: {entry.port}")
+        cat = entry.stack_group.upper() if entry.stack_group else (entry.category or "")
+        if cat:
+            lines.append(f"Category: {cat}")
+        if getattr(entry, "exclusivity_group", None):
+            lines.append(f"Exclusivity group: {entry.exclusivity_group}")
+        if entry.recommendations:
+            recs = [r for r in entry.recommendations if r and r.strip()]
+            if recs:
+                lines.append(f"Recommends: {', '.join(recs)}")
+        return "\n".join(lines) if lines else entry.name
+
+    def toggle_category(self, keys):
+        # If every service in the category is already selected, this click deselects all;
+        # otherwise it selects all (so a single click always makes progress).
+        all_selected = all(self.controller.chk_vars[k].get() for k in keys if k in self.controller.chk_vars)
+        new_state = not all_selected
+        for k in keys:
+            if k in self.controller.chk_vars:
+                self.controller.chk_vars[k].set(new_state)
+        self.on_checkbox_toggle()
+
     def build_services_checkboxes(self):
         metadata = get_metadata()
         active_selections = metadata.get("selected_services", [])
@@ -217,15 +238,14 @@ class ServicesFrame(BaseFrame):
                 if entry.key in MINIMAL_KEYS:
                     self.controller.chk_vars[entry.key].set(True)
                     chk = ctk.CTkCheckBox(
-                        self.minimal_scroll, 
+                        self.minimal_scroll,
                         text=f"{entry.name} (port {entry.port})" if entry.port and entry.port != 0 else entry.name,
-                        variable=self.controller.chk_vars[entry.key], 
+                        variable=self.controller.chk_vars[entry.key],
                         state="disabled"
                     )
                     chk.pack(anchor="w", padx=20, pady=6)
                     self.chk_buttons[entry.key] = chk
-                    if entry.description:
-                        ToolTip(chk, entry.description)
+                    ToolTip(chk, self.build_tooltip_text(entry))
 
         # Build Advanced Frame Layout once
         if not hasattr(self, "advanced_frame_layout"):
@@ -272,45 +292,67 @@ class ServicesFrame(BaseFrame):
             # Render left checkboxes in a single column
             current_row = 0
             for cat_name, entries in sorted(categories.items()):
-                lbl_cat = ctk.CTkLabel(self.services_scroll, text=cat_name, font=ctk.CTkFont(size=13, weight="bold"), text_color=["#1F6AA5", "#3B8ED0"])
-                lbl_cat.grid(row=current_row, column=0, pady=(12, 4), sticky="w")
-                
-                self.cat_headers[cat_name] = lbl_cat
+                header_frame = ctk.CTkFrame(self.services_scroll, fg_color="transparent")
+                header_frame.grid(row=current_row, column=0, pady=(16, 4), sticky="ew")
+
+                lbl_cat = ctk.CTkLabel(header_frame, text=cat_name, font=ctk.CTkFont(size=13, weight="bold"), text_color=["#1F6AA5", "#3B8ED0"])
+                lbl_cat.pack(side="left")
+
+                cat_keys = [entry.key for entry in entries]
+
+                def make_toggle_cat_cmd(keys=cat_keys):
+                    return lambda: self.toggle_category(keys)
+
+                btn_toggle_cat = ctk.CTkButton(
+                    header_frame,
+                    text="select all / none",
+                    width=90,
+                    height=20,
+                    font=ctk.CTkFont(size=10),
+                    fg_color="transparent",
+                    border_width=1,
+                    text_color=["#1F6AA5", "#3B8ED0"],
+                    hover_color=["#D6E8F5", "#274357"],
+                    command=make_toggle_cat_cmd(cat_keys)
+                )
+                btn_toggle_cat.pack(side="left", padx=(10, 0))
+
+                self.cat_headers[cat_name] = header_frame
                 self.grid_infos[cat_name] = {
                     "row": current_row,
                     "column": 0,
-                    "pady": (12, 4),
-                    "sticky": "w"
+                    "pady": (16, 4),
+                    "sticky": "ew"
                 }
                 current_row += 1
-                
+
                 self.cat_to_services[cat_name] = []
                 for entry in entries:
                     self.cat_to_services[cat_name].append(entry.key)
-                    
+
                     item_frame = ctk.CTkFrame(self.services_scroll, fg_color="transparent")
-                    item_frame.grid(row=current_row, column=0, padx=5, pady=5, sticky="w")
-                    
+                    item_frame.grid(row=current_row, column=0, padx=5, pady=3, sticky="w")
+
                     self.chk_frames[entry.key] = item_frame
                     self.grid_infos[entry.key] = {
                         "row": current_row,
                         "column": 0,
                         "padx": 5,
-                        "pady": 5,
+                        "pady": 3,
                         "sticky": "w"
                     }
-                    
+
                     chk = ctk.CTkCheckBox(
-                        item_frame, 
-                        text=f"{entry.name} (port {entry.port})" if entry.port and entry.port != 0 else entry.name, 
-                        variable=self.controller.chk_vars[entry.key], 
-                        command=self.on_checkbox_toggle
+                        item_frame,
+                        text=f"{entry.name} (port {entry.port})" if entry.port and entry.port != 0 else entry.name,
+                        variable=self.controller.chk_vars[entry.key],
+                        command=self.on_checkbox_toggle,
+                        hover_color=["#1B5F92", "#2C74AD"]
                     )
                     chk.pack(side="left", anchor="w")
                     self.chk_buttons[entry.key] = chk
-                    if entry.description:
-                        ToolTip(chk, entry.description)
-                    
+                    ToolTip(chk, self.build_tooltip_text(entry))
+
                     doc_url = DOC_URLS.get(entry.key.lower())
                     if doc_url:
                         btn_link = ctk.CTkLabel(
@@ -352,21 +394,35 @@ class ServicesFrame(BaseFrame):
             return
         query = self.search_entry.get().strip().lower() if hasattr(self, "search_entry") else ""
         
+        registry_by_key = {entry.key: entry for entry in self.controller.registry}
+
+        def matches(key):
+            if not query:
+                return True
+            entry = registry_by_key.get(key)
+            if not entry:
+                return query in key.lower()
+            return (
+                query in entry.key.lower()
+                or query in (entry.name or "").lower()
+                or query in (entry.description or "").lower()
+            )
+
         # If in Minimal Mode
         if not self.controller.var_advanced_mode.get():
             for entry in self.controller.registry:
                 if entry.key in MINIMAL_KEYS:
                     if entry.key in self.chk_buttons:
                         chk = self.chk_buttons[entry.key]
-                        if not query or query in entry.key.lower() or query in entry.name.lower():
+                        if matches(entry.key):
                             chk.pack(anchor="w", padx=20, pady=6)
                         else:
                             chk.pack_forget()
         else:
             # If in Advanced Mode
             for cat_name, services in self.cat_to_services.items():
-                matching_services = [s for s in services if not query or query in s.lower()]
-                
+                matching_services = [s for s in services if matches(s)]
+
                 # Show/hide category header
                 if matching_services:
                     if cat_name in self.cat_headers:
@@ -374,52 +430,61 @@ class ServicesFrame(BaseFrame):
                 else:
                     if cat_name in self.cat_headers:
                         self.cat_headers[cat_name].grid_forget()
-                
+
                 # Show/hide services
                 for s in services:
                     if s in self.chk_frames:
-                        if not query or query in s.lower():
+                        if matches(s):
                             self.chk_frames[s].grid(**self.grid_infos[s])
                         else:
                             self.chk_frames[s].grid_forget()
 
     def on_checkbox_toggle(self):
-        self.controller.selected_services = {key for key, var in self.controller.chk_vars.items() if var.get()}
-        
+        new_selection = {key for key, var in self.controller.chk_vars.items() if var.get()}
+        old_selection = getattr(self.controller, "selected_services", None)
+
+        # Nothing changed (e.g. redundant refresh calls) -- skip the rebuild entirely.
+        if old_selection is not None and new_selection == old_selection:
+            return
+        self.controller.selected_services = new_selection
+
         # Dynamically build Selected Summary if we are in Advanced Mode and self.selected_scroll exists
         if self.controller.var_advanced_mode.get() and hasattr(self, "selected_scroll") and self.selected_scroll.winfo_exists():
             if not hasattr(self, "selected_cards"):
                 self.selected_cards = {}
-                
+
+            removed = [k for k in self.selected_cards if k not in new_selection]
+            added = [k for k in sorted(new_selection) if k not in self.selected_cards]
+
             # Remove cards for services that are no longer selected
-            for key in list(self.selected_cards.keys()):
-                if key not in self.controller.selected_services:
-                    try:
-                        self.selected_cards[key].destroy()
-                    except Exception:
-                        pass
-                    del self.selected_cards[key]
-                    
-            # Add cards for new selections
-            for key in sorted(self.controller.selected_services):
-                if key not in self.selected_cards:
-                    card = ctk.CTkFrame(self.selected_scroll, fg_color=["#E5E5E5", "#2B2B2B"], height=32, corner_radius=6)
-                    
-                    lbl = ctk.CTkLabel(card, text=key, font=ctk.CTkFont(size=12))
-                    lbl.pack(side="left", padx=10)
-                    
-                    def make_delete_cmd(k=key):
-                        return lambda: self.uncheck_service(k)
-                    
-                    btn_del = ctk.CTkButton(card, text="✕", width=20, height=20, fg_color="transparent", text_color="red", hover_color=["#FFCCCC", "#552222"], command=make_delete_cmd(key))
-                    btn_del.pack(side="right", padx=10)
-                    
-                    self.selected_cards[key] = card
-            
-            # Repack in sorted order to preserve correct UI sequence
-            for key in sorted(self.controller.selected_services):
-                if key in self.selected_cards:
+            for key in removed:
+                try:
+                    self.selected_cards[key].destroy()
+                except Exception:
+                    pass
+                del self.selected_cards[key]
+
+            # Add cards for new selections only; existing cards keep their pack position
+            for key in added:
+                card = ctk.CTkFrame(self.selected_scroll, fg_color=["#E5E5E5", "#2B2B2B"], height=32, corner_radius=6)
+
+                lbl = ctk.CTkLabel(card, text=key, font=ctk.CTkFont(size=12))
+                lbl.pack(side="left", padx=10)
+
+                def make_delete_cmd(k=key):
+                    return lambda: self.uncheck_service(k)
+
+                btn_del = ctk.CTkButton(card, text="✕", width=20, height=20, fg_color="transparent", text_color="red", hover_color=["#FFCCCC", "#552222"], command=make_delete_cmd(key))
+                btn_del.pack(side="right", padx=10)
+
+                self.selected_cards[key] = card
+
+            # Only re-pack (in sorted order) when the set of keys actually changed,
+            # since pack ordering only needs fixing up on add/remove, not on every click.
+            if added or removed:
+                for key in sorted(self.selected_cards.keys()):
                     self.selected_cards[key].pack_forget()
+                for key in sorted(self.selected_cards.keys()):
                     self.selected_cards[key].pack(fill="x", padx=5, pady=3)
 
     def uncheck_service(self, key: str):
