@@ -34,7 +34,7 @@ All tasks for the non-destructive Python migration are successfully completed.
 ## 🛡️ Security & Architecture Hardening (June 2026)
 - [x] **Secret Isolation**: Moved hardcoded development tokens to project-level `.env`.
 - [x] **Smart SSL Verification**: Re-enabled SSL verification for public URLs while allowing bypassed local traffic.
-- [x] **Architectural Refactor**: Decomposed `auto_configure.py` into focused strategy modules (`modules/strategies/`).
+- [x] **Architectural Refactor**: Decomposed per-service stitching logic out of `auto_configure.py` into per-app `run_stitching` implementations on each `BaseApp` plugin (`src/apps/`), rather than a centralized `modules/strategies/` directory.
 - [x] **Dependency Hardening**: Pinned all dependencies to exact versions in `pyproject.toml`.
 - [x] **YAML Integrity**: Added protection headers to `templates.yml` to prevent parser breakage.
 

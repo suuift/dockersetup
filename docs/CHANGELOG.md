@@ -329,7 +329,7 @@ All notable changes to this project will be documented in this file.
 
 ## [1.4.2] - 2026-06-05
 ### Changed
-- **[Architectural Design]** Externalized metadata/arrays (`$recMap`, `$supportedWidgets`, `$configurableApps`, and `$arrApps`) from script modules into [services.yml](file:///c:/odysseus/projects/dockersetupscript/scripts/services.yml) under metadata blocks, parsed dynamically by the central YAML parser.
+- **[Architectural Design]** Externalized metadata/arrays (`$recMap`, `$supportedWidgets`, `$configurableApps`, and `$arrApps`) from script modules into [services.yml](../resources/services.yml) under metadata blocks, parsed dynamically by the central YAML parser.
 - **[Testing]** Updated `tests/test_runtime.py` to correctly load functions from their refactored utility modules (`utils/paths.py` and `utils/logger.py`) rather than from `dockersetup.py`.
 - **[Testing]** Expanded Pester unit tests in `tests/test_runtime.py` to cover the new metadata sections.
 - **[Configuration Management]** Audited `templates.yml` floating tags and reverted version pins back to `latest` per user instructions.
@@ -349,8 +349,8 @@ All notable changes to this project will be documented in this file.
 - **[Performance]** `modules/env_wizard.py`: Batched all `Set-EnvVar` calls using the new `Save-EnvVars` helper in `utils/state.py`, reducing .env disk writes from 25 separate write cycles to a single batched operation.
 - **[Code Quality]** Fully retired `.selected_services` flat file reads across the remaining components (`02a-port-check.ps1`, `modules/compose_build.py`, and setup routine).
 - **[Security]** `.gitignore`: Updated to use case-insensitive matching for `AGENTS.md` to guarantee it is ignored on case-sensitive filesystems like Linux.
-- **[Code Quality]** Unified path discovery: Introduced `Get-ProjectRoot` and `Get-DeployDir` in [utils/paths.py](file:///c:/odysseus/projects/dockersetupscript/scripts/utils/utils/paths.py) and replaced duplicated split-path inline calculations across all modules.
-- **[Code Quality]** Unified registry flattening: Created `Get-RegistryList` in [utils/yaml_parser.py](file:///c:/odysseus/projects/dockersetupscript/scripts/utils/utils/yaml_parser.py) and removed duplicate array mapping logic in setup, compose-build, and auto-configure scripts.
+- **[Code Quality]** Unified path discovery: Introduced `Get-ProjectRoot` and `Get-DeployDir` in [utils/paths.py](../src/utils/paths.py) and replaced duplicated split-path inline calculations across all modules.
+- **[Code Quality]** Unified registry flattening: Created `Get-RegistryList` in [utils/yaml_parser.py](../src/utils/yaml_parser.py) and removed duplicate array mapping logic in setup, compose-build, and auto-configure scripts.
 
 
 

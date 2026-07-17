@@ -69,3 +69,12 @@ AGENTS.md
 
 # Development Scratchpad
 scratch/
+
+# Repomix output
+repomix-*.md
+
+# Gemini config
+.gemini/
+
+# Windows thumbnail cache
+Thumbs.db
