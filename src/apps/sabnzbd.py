@@ -29,6 +29,7 @@ class SabnzbdApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log, write_step
         from src.utils.state import get_metadata
+        from src.apps.stitch_helpers import link_download_client_to_pvrs
         import os
         import re
         results = []
@@ -47,7 +48,7 @@ class SabnzbdApp(BaseApp):
             elif tier == "1":
                 write_log("Skipping SABnzbd credentials injection for minimal installation.", level="DEBUG")
                 results.append("SABnzbd configured unauthenticated")
-                
+
                 if not os.path.exists(sab_ini):
                     os.makedirs(os.path.dirname(sab_ini), exist_ok=True)
                     default_ini = "[misc]\nusername =\npassword =\n[servers]\n"
@@ -63,7 +64,7 @@ class SabnzbdApp(BaseApp):
                             port = questionary.text("Enter Port (e.g. 563 for SSL, 119 for non-SSL):", default="563").ask()
                             username = questionary.text("Enter Newsgroup Username:").ask()
                             password = questionary.password("Enter Newsgroup Password:").ask()
-                            
+
                             server_section = f"\n[[{host}]]\nname = {host}\nhost = {host}\nport = {port}\nusername = {username}\npassword = {password}\nconnections = 20\nssl = 1\nssl_verify = 2\nenable = 1\n"
                             try:
                                 with open(sab_ini, "r", encoding="utf-8") as f:
@@ -84,11 +85,23 @@ class SabnzbdApp(BaseApp):
                     try:
                         with open(sab_ini, "r", encoding="utf-8") as f:
                             ini_content = f.read()
-                        
+
                         new_ini = re.sub(r"^username\s*=.*", f"username = {http_user}", ini_content, flags=re.MULTILINE)
                         new_ini = re.sub(r"^password\s*=.*", f"password = {http_pass}", new_ini, flags=re.MULTILINE)
-                        
-                        whitelist_value = "host_whitelist = sabnzbd, localhost, 127.0.0.1, 192.168.90.11"
+
+                        whitelist_entries = ["sabnzbd", "localhost", "127.0.0.1"]
+                        lan_network = os.getenv("LAN_NETWORK", "").strip()
+                        if lan_network:
+                            try:
+                                import ipaddress
+                                net = ipaddress.ip_network(lan_network, strict=False)
+                                whitelist_entries.append(str(net.network_address))
+                            except ValueError:
+                                write_log(f"LAN_NETWORK '{lan_network}' is not a valid network; not added to SABnzbd host whitelist.", level="DEBUG")
+                        else:
+                            write_log("No LAN_NETWORK configured; SABnzbd host whitelist limited to local hostnames.", level="DEBUG")
+
+                        whitelist_value = f"host_whitelist = {', '.join(whitelist_entries)}"
                         if "host_whitelist" in new_ini:
                             new_ini = re.sub(r"^host_whitelist\s*=.*", whitelist_value, new_ini, flags=re.MULTILINE)
                         else:
@@ -96,40 +109,28 @@ class SabnzbdApp(BaseApp):
                                 new_ini = new_ini.replace("[misc]", f"[misc]\n{whitelist_value}")
                             else:
                                 new_ini += f"\n{whitelist_value}\n"
-                        
+
                         with open(sab_ini, "w", encoding="utf-8") as f:
                             f.write(new_ini)
                         results.append("Secured SABnzbd and configured host whitelist")
                     except Exception as e:
                         write_log(f"Failed to write SABnzbd configurations: {str(e)}", level="WARN")
 
-            # Link SABnzbd to PVRs
-            pvr_apps = ["sonarr", "radarr", "lidarr"]
-            for app in pvr_apps:
-                if app in keys:
-                    write_log(f"Linking SABnzbd to {app}...")
-                    pvr_port = 7878 if app == "radarr" else (8686 if app == "lidarr" else 8989)
-                    api_v = "v1" if app == "lidarr" else "v3"
-                    app_url = f"http://localhost:{pvr_port}/api/{api_v}/downloadclient?apikey={keys[app]}"
-                    
-                    sab_payload = {
-                        "enable": True, 
-                        "priority": 1, 
-                        "name": "SABnzbd", 
-                        "implementation": "Sabnzbd", 
-                        "configContract": "SabnzbdSettings",
-                        "fields": [
-                            {"name": "host", "value": "sabnzbd"}, 
-                            {"name": "port", "value": 8080},
-                            {"name": "apiKey", "value": keys["sabnzbd"]}, 
-                            {"name": "movieCategory", "value": "movies"},
-                            {"name": "tvCategory", "value": "tv"}
-                        ]
-                    }
-                    try:
-                        rest_invoker(app_url, method="POST", json_payload=sab_payload)
-                        results.append(f"Connected SABnzbd to {app}")
-                    except Exception as e:
-                        write_log(f"Failed to connect SABnzbd to {app}: {str(e)}", level="WARN")
+            # Link SABnzbd to PVRs (sonarr/radarr/lidarr; mylar excluded, see mylar.py)
+            link_download_client_to_pvrs(
+                client_name="SABnzbd",
+                client_host="sabnzbd",
+                client_port=8080,
+                extra_fields=[
+                    {"name": "apiKey", "value": keys["sabnzbd"]},
+                    {"name": "movieCategory", "value": "movies"},
+                    {"name": "tvCategory", "value": "tv"},
+                ],
+                implementation="Sabnzbd",
+                config_contract="SabnzbdSettings",
+                keys=keys,
+                rest_invoker=rest_invoker,
+                results=results,
+            )
 
         return results

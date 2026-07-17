@@ -29,40 +29,18 @@ class SonarrApp(BaseApp):
 """
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
-        from src.utils.logger import write_log, write_step
+        from src.utils.logger import write_log
+        from src.apps.stitch_helpers import stitch_arr_auth, ensure_root_folder, ensure_import_list, resolve_port, get_seed_opt_in
         import os
         results = []
         if self.key in keys:
             api_key = keys[self.key]
             headers = {"X-Api-Key": api_key}
-            env_port = os.getenv("SONARR_PORT")
-            port = int(env_port) if (env_port and env_port.isdigit()) else self.port
+            port = resolve_port(self.key, self.port)
             base_url = f"http://localhost:{port}/api/v3"
-            
-            write_step(f"Injecting Authentication for {self.name}...")
-            try:
-                current_config = rest_invoker(f"{base_url}/config/host", method="GET", headers=headers)
-                if current_config:
-                    current_config["authenticationMethod"] = "external"
-                    rest_invoker(f"{base_url}/config/host", method="PUT", json_payload=current_config, headers=headers)
-                    results.append(f"Configured {self.name} with external authentication")
-            except Exception as e:
-                write_log(f"Failed to inject auth for {self.name}: {str(e)}", level="WARN")
 
-            try:
-                naming_config = rest_invoker(f"{base_url}/config/naming", method="GET", headers=headers)
-                if naming_config:
-                    naming_config["renameEpisodes"] = True
-                    rest_invoker(f"{base_url}/config/naming", method="PUT", json_payload=naming_config, headers=headers)
-                    results.append(f"Enabled renaming rules for {self.name}")
-            except Exception as e:
-                write_log(f"Failed to enable renaming for {self.name}: {str(e)}", level="WARN")
-
-            try:
-                rest_invoker(f"{base_url}/rootfolder", method="POST", json_payload={"path": "/tv"}, headers=headers)
-                results.append(f"Configured default root path '/tv' for {self.name}")
-            except Exception:
-                pass
+            stitch_arr_auth(self.name, base_url, headers, rest_invoker, results, rename_field="renameEpisodes")
+            ensure_root_folder(base_url, headers, rest_invoker, "/tv", results, self.name)
 
             plex_token = os.getenv("PLEX_TOKEN")
             if plex_token and plex_token.strip():
@@ -77,15 +55,15 @@ class SonarrApp(BaseApp):
                         "configContract": "PlexWatchlistSettings",
                         "qualityProfileId": 1,
                         "rootFolderPath": "/tv",
-                        "searchOnAdd": True,
+                        "searchOnAdd": get_seed_opt_in(),
                         "fields": [
                             {"name": "plexToken", "value": plex_token.strip()},
                             {"name": "syncInterval", "value": 180}
                         ],
                         "tags": []
                     }
-                    rest_invoker(f"{base_url}/importlist", method="POST", json_payload=payload, headers=headers)
-                    results.append(f"Configured Plex Watchlist import list for {self.name}")
+                    ensure_import_list(base_url, headers, rest_invoker, payload, results, self.name,
+                                        success_msg=f"Configured Plex Watchlist import list for {self.name}")
                 except Exception as e:
                     write_log(f"Failed to configure Plex Watchlist for {self.name}: {str(e)}", level="WARN")
         return results

@@ -29,16 +29,25 @@ from src.utils.updater import invoke_self_update, VERSION
 console = Console()
 
 def sync_dot_env(source_env: str, target_dir: str):
+    """Refresh each stack's local .env from the master .env, filtered to only
+    the variables that stack's compose file references (same isolation rules
+    as build_compose_stacks) — never blanket-copy every secret everywhere."""
     write_log("Syncing environment variables to stack folders...", level="DEBUG")
+    from src.modules.compose_build import write_stack_env
     stacks_dir = resolve_path_slash(os.path.join(target_dir, "stacks"))
     if os.path.exists(stacks_dir):
         for name in os.listdir(stacks_dir):
             folder_path = resolve_path_slash(os.path.join(stacks_dir, name))
             if os.path.isdir(folder_path):
+                compose_file = resolve_path_slash(os.path.join(folder_path, "docker-compose.yml"))
+                if not os.path.exists(compose_file):
+                    continue
                 try:
-                    shutil.copy(source_env, resolve_path_slash(os.path.join(folder_path, ".env")))
+                    with open(compose_file, "r", encoding="utf-8") as f:
+                        compose_content = f.read()
+                    write_stack_env(folder_path, name, compose_content, source_env)
                 except Exception as e:
-                    write_log(f"Failed to copy .env to {folder_path}: {str(e)}", level="WARN")
+                    write_log(f"Failed to sync .env to {folder_path}: {str(e)}", level="WARN")
 
 def invoke_token_wizard(target_dir: str):
     metadata = get_metadata()
@@ -94,6 +103,36 @@ def invoke_token_wizard(target_dir: str):
                         console.print(f"1. Open: {cfg['Url']}", style="grey50")
                         console.print(f"2. {cfg['Hint']}", style="grey50")
                         token = questionary.password(f"Paste the Token/Key here (leave blank to skip):").ask()
+                elif s == "jellyfin":
+                    console.print("Attempting to auto-configure Jellyfin API key...", style="grey50")
+                    try:
+                        from src.modules.auto_configure import auto_link_jellyfin
+                        ok, msg = auto_link_jellyfin(target_dir, env_path)
+                        if ok:
+                            console.print(f"[OK] {msg}", style="green")
+                            continue
+                        else:
+                            console.print(f"[!] {msg}", style="yellow")
+                    except Exception as e:
+                        console.print(f"[!] Jellyfin auto-configure failed: {str(e)}", style="yellow")
+                    console.print(f"1. Open: {cfg['Url']}", style="grey50")
+                    console.print(f"2. {cfg['Hint']}", style="grey50")
+                    token = questionary.password(f"Paste the Token/Key here (leave blank to skip):").ask()
+                elif s == "portainer":
+                    console.print("Attempting to auto-configure Portainer API token...", style="grey50")
+                    try:
+                        from src.modules.auto_configure import auto_link_portainer
+                        ok, msg = auto_link_portainer(target_dir, env_path)
+                        if ok:
+                            console.print(f"[OK] {msg}", style="green")
+                            continue
+                        else:
+                            console.print(f"[!] {msg}", style="yellow")
+                    except Exception as e:
+                        console.print(f"[!] Portainer auto-configure failed: {str(e)}", style="yellow")
+                    console.print(f"1. Open: {cfg['Url']}", style="grey50")
+                    console.print(f"2. {cfg['Hint']}", style="grey50")
+                    token = questionary.password(f"Paste the Token/Key here (leave blank to skip):").ask()
                 else:
                     console.print(f"1. Open: {cfg['Url']}", style="grey50")
                     console.print(f"2. {cfg['Hint']}", style="grey50")
@@ -102,6 +141,18 @@ def invoke_token_wizard(target_dir: str):
                 if token and token.strip():
                     set_env_var(cfg["Var"], token.strip(), file_path=env_path)
                     console.print(f"[OK] Saved {cfg['Var']} to .env", style="green")
+
+                    if s == "plex":
+                        try:
+                            from src.utils.state import get_metadata as _get_metadata
+                            selected_now = _get_metadata().get("selected_services", [])
+                            if "tautulli" in selected_now:
+                                from src.modules.auto_configure import auto_link_tautulli
+                                t_ok, t_msg = auto_link_tautulli(target_dir, token.strip())
+                                style = "green" if t_ok else "yellow"
+                                console.print(f"[{'OK' if t_ok else '!'}] {t_msg}", style=style)
+                        except Exception as e:
+                            console.print(f"[!] Tautulli auto-link failed: {str(e)}", style="yellow")
 
             # Restart maintenance stack
             hp_path = resolve_path_slash(os.path.join(target_dir, "stacks", "maintenance"))
@@ -119,6 +170,42 @@ def get_default_deployment_dir() -> str:
         return "/opt/docker"
     return resolve_path_slash(os.path.expanduser("~/docker"))
 
+def is_unsafe_deployment_dir(norm_path: str, project_root: str) -> bool:
+    """
+    Guards the 'Stateless Builder' rule: generated configs/.env/compose files must
+    never land in the repo itself, and the chosen folder must not be a filesystem
+    root or well-known OS directory (fat-finger/typo protection, not a security
+    boundary against a malicious local user).
+    """
+    real_path = os.path.realpath(norm_path).rstrip("/\\")
+    real_root = os.path.realpath(project_root).rstrip("/\\")
+
+    # TEST_MODE deliberately deploys into <repo>/testing_sandbox (see the
+    # existing SECURITY FAULT check below) - don't fight that established
+    # convention, only enforce repo-containment for real deployments.
+    in_test_mode = os.getenv("TEST_MODE") == "true"
+    if not in_test_mode and (real_path == real_root or real_path.startswith(real_root + os.sep)):
+        return True
+
+    drive, tail = os.path.splitdrive(real_path)
+    if tail in ("", os.sep):
+        return True  # e.g. "C:\" or "/"
+
+    unsafe_prefixes = [
+        "/etc", "/usr", "/bin", "/sbin", "/lib", "/boot", "/sys", "/proc",
+    ]
+    lower_path = real_path.replace("\\", "/").lower()
+    if any(lower_path == p or lower_path.startswith(p + "/") for p in unsafe_prefixes):
+        return True
+
+    windows_unsafe = ["windows", "program files", "program files (x86)"]
+    if drive and tail:
+        tail_parts = [p.lower() for p in tail.replace("\\", "/").split("/") if p]
+        if tail_parts and tail_parts[0] in windows_unsafe:
+            return True
+
+    return False
+
 def get_deployment_dir_interactive(project_root: str, required: bool = True) -> str:
     console.print("\n--- Deployment Folder Selection ---", style="yellow")
     default_path = get_default_deployment_dir()
@@ -132,7 +219,13 @@ def get_deployment_dir_interactive(project_root: str, required: bool = True) -> 
             path = path.strip().replace("'", "").replace('"', "")
 
     norm_path = resolve_path_slash(path)
-    
+
+    if is_unsafe_deployment_dir(norm_path, project_root):
+        console.print(f"[!] '{norm_path}' is the project folder or a system/root directory and cannot be used as a deployment folder.", style="bold red")
+        if os.getenv("DS_HEADLESS") == "true":
+            raise RuntimeError(f"Unsafe deployment directory rejected: {norm_path}")
+        return get_deployment_dir_interactive(project_root, required)
+
     if not os.path.exists(norm_path) and required:
         if os.getenv("DS_HEADLESS") == "true":
             create = True
@@ -227,16 +320,11 @@ def main():
                 if metadata.get("selected_services"):
                     write_step(f"Existing Deployment Detected at {d_dir}", level="WARN")
                     
-                    # Check for template updates
+                    # Check for template updates (fingerprint of the dynamic plugin registry)
                     needs_upgrade = False
-                    template_path = get_resource_path("templates.yml")
-                    
-                    sha256 = hashlib.sha256()
-                    with open(template_path, "rb") as f:
-                        for chunk in iter(lambda: f.read(4096), b""):
-                            sha256.update(chunk)
-                    current_hash = sha256.hexdigest().upper()
-                    
+                    from src.apps.loader import get_templates_fingerprint
+                    current_hash = get_templates_fingerprint()
+
                     if metadata.get("template_hash") != current_hash:
                         needs_upgrade = True
 
@@ -349,6 +437,8 @@ def main():
                                             os.remove(file_p)
                                         except Exception:
                                             pass
+                                from src.utils.state import clear_metadata_cache
+                                clear_metadata_cache()
                                 console.print("Settings and configurations wiped. Starting fresh install...", style="green")
                             else:
                                 console.print("[i] Reset cancelled. No containers or configurations were modified.", style="yellow")
@@ -464,14 +554,36 @@ def main():
                     else:
                         console.print("   [!] No automated configurations were performed.", style="grey50")
 
+                    if metadata.get("auto_config_failures"):
+                        console.print("\n   Partially failed automations (finish these manually):", style="bold red")
+                        for r in metadata["auto_config_failures"]:
+                            console.print(f"   [x] {r}", style="red")
+
                     # Tautulli/Plex token note
                     selected_svcs = metadata.get("selected_services", [])
                     if "tautulli" in selected_svcs or "plex" in selected_svcs:
-                        console.print("\n5. Plex Token (Required for Tautulli):", style="yellow")
-                        console.print("   Tautulli needs your permanent Plex token (not the claim token).")
-                        console.print("   To get it: open Plex → Settings → Troubleshooting → 'Get Online Media Info'")
-                        console.print("   Copy the token from the URL (?X-Plex-Token=XXXXX) and paste it into")
-                        console.print("   Tautulli → Settings → Plex Media Server → Plex Auth Token.", style="grey50")
+                        env_content_check = ""
+                        if os.path.exists(env_file):
+                            with open(env_file, "r", encoding="utf-8") as f:
+                                env_content_check = f.read()
+                        plex_token_present = bool(re.search(r"^PLEX_TOKEN=.+$", env_content_check, re.MULTILINE))
+                        tautulli_auto_done = "tautulli" in selected_svcs and any(
+                            "Tautulli: Plex token injected" in r for r in metadata.get("auto_config_results", [])
+                        )
+                        if tautulli_auto_done:
+                            console.print("\n5. Plex Token (Tautulli):", style="yellow")
+                            console.print("   [OK] Your Plex token was already injected into Tautulli's config automatically.", style="green")
+                        elif "tautulli" in selected_svcs and plex_token_present:
+                            console.print("\n5. Plex Token (Tautulli):", style="yellow")
+                            console.print("   A Plex token is already available in .env but could not be auto-injected", style="grey50")
+                            console.print("   into Tautulli (container may not have started yet). Paste it manually into", style="grey50")
+                            console.print("   Tautulli → Settings → Plex Media Server → Plex Auth Token.", style="grey50")
+                        else:
+                            console.print("\n5. Plex Token (Required for Tautulli):", style="yellow")
+                            console.print("   Tautulli needs your permanent Plex token (not the claim token).")
+                            console.print("   To get it: open Plex → Settings → Troubleshooting → 'Get Online Media Info'")
+                            console.print("   Copy the token from the URL (?X-Plex-Token=XXXXX) and paste it into")
+                            console.print("   Tautulli → Settings → Plex Media Server → Plex Auth Token.", style="grey50")
                     if "bazarr" in selected_svcs:
                         console.print("\n6. Bazarr Subtitle Setup:", style="yellow")
                         console.print("   Bazarr is auto-linked to Radarr/Sonarr, but subtitles providers require configuration.")

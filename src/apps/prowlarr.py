@@ -27,28 +27,33 @@ class ProwlarrApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log, write_step
         from src.utils.state import get_metadata
+        from src.apps.stitch_helpers import get_existing_names, resolve_port, get_seed_opt_in, record_failure
         import os
         results = []
         if self.key in keys:
             p_key = keys[self.key]
-            env_port = os.getenv("PROWLARR_PORT")
-            port = int(env_port) if (env_port and env_port.isdigit()) else self.port
+            port = resolve_port(self.key, self.port)
             p_url = f"http://localhost:{port}/api/v1/applications?apikey={p_key}"
+            p_test_url = f"http://localhost:{port}/api/v1/applications/test?apikey={p_key}"
             prowlarr_indexers_url = f"http://localhost:{port}/api/v1/indexer?apikey={p_key}"
 
             metadata = get_metadata()
             selected = metadata.get("selected_services", [])
 
+            existing_apps = get_existing_names(p_url, rest_invoker)
+
             pvr_categories = {
                 "sonarr":  {"sync": [5000, 5010, 5020, 5030, 5040, 5045, 5050], "anime": [5070], "port": 8989},
                 "radarr":  {"sync": [2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060], "anime": [2070], "port": 7878},
                 "lidarr":  {"sync": [3000, 3010, 3020, 3030, 3040], "anime": [], "port": 8686},
-                "readarr": {"sync": [7000, 7010, 7020, 7030, 7040, 7050], "anime": [], "port": 8787},
                 "mylar":   {"sync": [7000, 7010, 7020, 7030, 7040, 7050], "anime": [], "port": 8090},
             }
 
             for app, cats in pvr_categories.items():
                 if app in selected and app in keys:
+                    if app.lower() in existing_apps:
+                        write_log(f"Prowlarr already linked to {app}; skipping.", level="DEBUG")
+                        continue
                     write_log(f"Stitching Prowlarr to {app}...")
                     fields = [
                         {"name": "prowlarrUrl", "value": "http://prowlarr:9696"},
@@ -73,10 +78,17 @@ class ProwlarrApp(BaseApp):
                         results.append(f"Linked Prowlarr to {app}")
                     except Exception as e:
                         write_log(f"Failed to link Prowlarr to {app}: {str(e)}", level="WARN")
+                        record_failure(f"Prowlarr -> {app}: link failed ({str(e)})")
+                        continue
 
-            if "flaresolverr" in selected:
+                    try:
+                        rest_invoker(p_test_url, method="POST", json_payload=payload)
+                    except Exception as e:
+                        record_failure(f"Prowlarr -> {app}: post-link connectivity test failed ({str(e)})")
+
+            proxy_url = f"http://localhost:{port}/api/v1/indexerproxy?apikey={p_key}"
+            if "flaresolverr" in selected and "flaresolverr" not in get_existing_names(proxy_url, rest_invoker):
                 write_log("Adding FlareSolverr proxy to Prowlarr...")
-                proxy_url = f"http://localhost:{port}/api/v1/indexerproxy?apikey={p_key}"
                 proxy_payload = {
                     "name": "FlareSolverr",
                     "implementation": "FlareSolverr",
@@ -92,60 +104,66 @@ class ProwlarrApp(BaseApp):
                 except Exception as e:
                     write_log(f"Failed to add FlareSolverr proxy to Prowlarr: {str(e)}", level="WARN")
 
-            nzb_indexers = [
-                {
-                    "name": "Sky-Of-Usenet (Free)",
-                    "implementation": "Newznab",
-                    "configContract": "NewznabSettings",
-                    "fields": [{"name": "baseUrl", "value": "https://skyofusenet.de"}]
-                },
-                {
-                    "name": "NZBFinder (Free Tier)",
-                    "implementation": "Newznab",
-                    "configContract": "NewznabSettings",
-                    "fields": [{"name": "baseUrl", "value": "https://nzbfinder.ws"}]
-                },
-                {
-                    "name": "Tabula-Rasa (Free Tier)",
-                    "implementation": "Newznab",
-                    "configContract": "NewznabSettings",
-                    "fields": [{"name": "baseUrl", "value": "https://www.nzb-rasa.com"}]
-                }
-            ]
-            
-            torrent_indexers = [
-                {
-                    "name": "1337x",
-                    "implementation": "Cardigann",
-                    "configContract": "CardigannSettings",
-                    "fields": [{"name": "baseUrl", "value": "https://1337x.to"}]
-                },
-                {
-                    "name": "EZTV",
-                    "implementation": "Cardigann",
-                    "configContract": "CardigannSettings",
-                    "fields": [{"name": "baseUrl", "value": "https://eztv.re"}]
-                }
-            ]
+            if get_seed_opt_in():
+                nzb_indexers = [
+                    {
+                        "name": "Sky-Of-Usenet (Free)",
+                        "implementation": "Newznab",
+                        "configContract": "NewznabSettings",
+                        "fields": [{"name": "baseUrl", "value": "https://skyofusenet.de"}]
+                    },
+                    {
+                        "name": "NZBFinder (Free Tier)",
+                        "implementation": "Newznab",
+                        "configContract": "NewznabSettings",
+                        "fields": [{"name": "baseUrl", "value": "https://nzbfinder.ws"}]
+                    },
+                    {
+                        "name": "Tabula-Rasa (Free Tier)",
+                        "implementation": "Newznab",
+                        "configContract": "NewznabSettings",
+                        "fields": [{"name": "baseUrl", "value": "https://www.nzb-rasa.com"}]
+                    }
+                ]
 
-            indexers_to_seed = list(nzb_indexers)
-            if "qbittorrent" in selected or "qbittorrent-vpn" in selected:
-                indexers_to_seed.extend(torrent_indexers)
+                torrent_indexers = [
+                    {
+                        "name": "1337x",
+                        "implementation": "Cardigann",
+                        "configContract": "CardigannSettings",
+                        "fields": [{"name": "baseUrl", "value": "https://1337x.to"}]
+                    },
+                    {
+                        "name": "EZTV",
+                        "implementation": "Cardigann",
+                        "configContract": "CardigannSettings",
+                        "fields": [{"name": "baseUrl", "value": "https://eztv.re"}]
+                    }
+                ]
 
-            write_log("Auto-seeding free Usenet and torrent indexers in Prowlarr...", level="INFO")
-            for indexer in indexers_to_seed:
-                payload = {
-                    "name": indexer["name"],
-                    "enable": True,
-                    "implementation": indexer["implementation"],
-                    "configContract": indexer["configContract"],
-                    "fields": indexer["fields"]
-                }
-                try:
-                    rest_invoker(prowlarr_indexers_url, method="POST", json_payload=payload)
-                    results.append(f"Auto-seeded indexer: {indexer['name']}")
-                except Exception:
-                    pass
+                indexers_to_seed = list(nzb_indexers)
+                if "qbittorrent" in selected or "qbittorrent-vpn" in selected:
+                    indexers_to_seed.extend(torrent_indexers)
+
+                write_log("Auto-seeding free Usenet and torrent indexers in Prowlarr...", level="INFO")
+                existing_indexers = get_existing_names(prowlarr_indexers_url, rest_invoker)
+                for indexer in indexers_to_seed:
+                    if indexer["name"].lower() in existing_indexers:
+                        continue
+                    payload = {
+                        "name": indexer["name"],
+                        "enable": True,
+                        "implementation": indexer["implementation"],
+                        "configContract": indexer["configContract"],
+                        "fields": indexer["fields"]
+                    }
+                    try:
+                        rest_invoker(prowlarr_indexers_url, method="POST", json_payload=payload)
+                        results.append(f"Auto-seeded indexer: {indexer['name']}")
+                    except Exception:
+                        pass
+            else:
+                write_log("Skipping free indexer seeding (opt-in declined).", level="DEBUG")
 
             if os.getenv("DS_HEADLESS") != "true":
                 from src.utils.logger import safe_confirm, console
@@ -154,22 +172,22 @@ class ProwlarrApp(BaseApp):
                 console.print("             PREMIUM USENET INDEXER SETUP", style="cyan")
                 console.print("----------------------------------------------------------", style="cyan")
                 console.print("For automated downloading, it is highly recommended to add one premium Usenet indexer.")
-                
+
                 if safe_confirm("Would you like to configure a premium Usenet indexer now?", default=True):
                     prov = questionary.select(
                         "Select USENET Indexer to add:",
                         choices=["NZBGeek", "NinjaCentral", "AltHub", "Other Newznab"]
                     ).ask()
-                    
+
                     if prov:
                         base_urls = {
                             "NZBGeek": "https://api.nzbgeek.info",
                             "NinjaCentral": "https://ninjacentral.co.za",
                             "AltHub": "https://althub.co.za"
                         }
-                        
+
                         b_url = questionary.text("Enter Indexer Base URL (e.g. https://custom-index.com):").ask() if prov == "Other Newznab" else base_urls.get(prov)
-                            
+
                         if b_url:
                             api_key = questionary.password(f"Enter your {prov} API Key:").ask()
                             if api_key and api_key.strip():

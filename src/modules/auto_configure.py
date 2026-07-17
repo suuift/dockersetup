@@ -97,7 +97,22 @@ def wait_for_service(name: str, port: int, max_timeout_seconds: int = 180) -> bo
     console.print("[TIMEOUT]", style="yellow")
     return False
 
-def get_api_key(app: str, deploy_dir: str) -> str:
+def get_api_key(app: str, deploy_dir: str, max_attempts: int = 5, retry_delay: int = 3) -> str:
+    """
+    Extract an app's API key from its config file, retrying briefly since the
+    HTTP service can come up (and pass wait_for_service) before its config
+    file is fully written to disk.
+    """
+    for attempt in range(1, max_attempts + 1):
+        key = _get_api_key_once(app, deploy_dir)
+        if key:
+            return key
+        if attempt < max_attempts and os.getenv("TEST_MODE") != "true":
+            time.sleep(retry_delay)
+    return None
+
+
+def _get_api_key_once(app: str, deploy_dir: str) -> str:
     config_path = os.path.join(deploy_dir, "appdata", app, "config", "config.xml")
     if app == "sabnzbd":
         config_path = os.path.join(deploy_dir, "appdata", "sabnzbd", "config", "sabnzbd.ini")
@@ -189,6 +204,192 @@ def invoke_robust_rest_method(url: str, method: str = "GET", json_payload: dict 
             else:
                 raise e
 
+def _read_env_content(env_path: str) -> str:
+    if not os.path.exists(env_path):
+        return ""
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+def auto_link_jellyfin(deploy_dir: str, env_path: str) -> tuple:
+    """
+    Attempts to script Jellyfin's Homepage API key creation, but only if the
+    first-run setup wizard has already been completed (otherwise the auth
+    endpoints reject requests). Returns (success: bool, message: str).
+    """
+    base_url = "http://localhost:8096"
+
+    username = os.getenv("JELLYFIN_USERNAME") or os.getenv("HTTP_USERNAME") or "admin"
+    password = os.getenv("JELLYFIN_PASSWORD") or os.getenv("HTTP_PASSWORD") or ""
+
+    if not password:
+        return False, "Jellyfin: no credentials available for automated auth"
+
+    auth_header = (
+        f'MediaBrowser Client="DockerSetup", Device="HomeServer", '
+        f'DeviceId="DockerSetup-MediaStack", Version="1.0"'
+    )
+
+    try:
+        auth_res = invoke_robust_rest_method(
+            f"{base_url}/Users/AuthenticateByName",
+            method="POST",
+            json_payload={"Username": username, "Pw": password},
+            headers={
+                "Content-Type": "application/json",
+                "X-Emby-Authorization": auth_header,
+            },
+            max_retries=1,
+        )
+    except Exception as e:
+        return False, f"Jellyfin: setup wizard not complete or auth failed ({str(e)})"
+
+    access_token = auth_res.get("AccessToken") if isinstance(auth_res, dict) else None
+    if not access_token:
+        return False, "Jellyfin: authentication did not return an access token"
+
+    key_auth_header = auth_header + f', Token="{access_token}"'
+
+    try:
+        invoke_robust_rest_method(
+            f"{base_url}/Auth/Keys?App=Homepage",
+            method="POST",
+            headers={"X-Emby-Authorization": key_auth_header},
+            max_retries=1,
+        )
+        keys_res = invoke_robust_rest_method(
+            f"{base_url}/Auth/Keys",
+            method="GET",
+            headers={"X-Emby-Authorization": key_auth_header},
+            max_retries=1,
+        )
+    except Exception as e:
+        return False, f"Jellyfin: API key creation failed ({str(e)})"
+
+    items = keys_res.get("Items") if isinstance(keys_res, dict) else None
+    if not items:
+        return False, "Jellyfin: no API keys found after creation"
+
+    homepage_key = None
+    for item in items:
+        if item.get("AppName") == "Homepage":
+            homepage_key = item.get("AccessToken")
+            break
+    if not homepage_key:
+        homepage_key = items[0].get("AccessToken")
+
+    if not homepage_key:
+        return False, "Jellyfin: could not extract API key value"
+
+    set_env_var("JELLYFIN_KEY", homepage_key, file_path=env_path)
+    return True, "Jellyfin: API key created and saved automatically"
+
+
+def auto_link_portainer(deploy_dir: str, env_path: str) -> tuple:
+    """
+    Attempts to script Portainer's first-run admin init + API token creation.
+    Only works within Portainer's ~5 minute first-start window before an
+    admin account exists. Returns (success: bool, message: str).
+    """
+    base_url = "https://localhost:9443"
+
+    username = os.getenv("PORTAINER_USERNAME") or os.getenv("HTTP_USERNAME") or "admin"
+    password = os.getenv("PORTAINER_PASSWORD") or os.getenv("HTTP_PASSWORD") or ""
+
+    if not password:
+        return False, "Portainer: no credentials available for automated init"
+
+    admin_existed = False
+    try:
+        invoke_robust_rest_method(
+            f"{base_url}/api/users/admin/init",
+            method="POST",
+            json_payload={"Username": username, "Password": password},
+            max_retries=1,
+        )
+    except Exception as e:
+        # Admin may already exist (outside the first-start window) - try to
+        # authenticate with the same credentials before giving up.
+        admin_existed = True
+        write_log(f"Portainer admin init skipped/failed (may already be initialized): {str(e)}", level="DEBUG")
+
+    try:
+        auth_res = invoke_robust_rest_method(
+            f"{base_url}/api/auth",
+            method="POST",
+            json_payload={"Username": username, "Password": password},
+            max_retries=1,
+        )
+    except Exception as e:
+        reason = "admin already initialized with different credentials" if admin_existed else str(e)
+        return False, f"Portainer: authentication failed ({reason})"
+
+    jwt = auth_res.get("jwt") if isinstance(auth_res, dict) else None
+    if not jwt:
+        return False, "Portainer: auth did not return a JWT"
+
+    try:
+        import base64
+        import json as _json
+        payload_b64 = jwt.split(".")[1]
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        payload = _json.loads(base64.urlsafe_b64decode(padded))
+        user_id = payload.get("id") or payload.get("Id")
+    except Exception:
+        user_id = None
+
+    if not user_id:
+        return False, "Portainer: could not determine user id from JWT"
+
+    try:
+        token_res = invoke_robust_rest_method(
+            f"{base_url}/api/users/{user_id}/tokens",
+            method="POST",
+            json_payload={"description": "Homepage"},
+            headers={"Authorization": f"Bearer {jwt}"},
+            max_retries=1,
+        )
+    except Exception as e:
+        return False, f"Portainer: access token creation failed ({str(e)})"
+
+    access_token = token_res.get("rawAPIKey") if isinstance(token_res, dict) else None
+    if not access_token:
+        return False, "Portainer: could not extract access token value"
+
+    set_env_var("PORTAINER_KEY", access_token, file_path=env_path)
+    return True, "Portainer: admin initialized and API token created automatically"
+
+
+def auto_link_tautulli(deploy_dir: str, plex_token: str) -> tuple:
+    """
+    Injects a known PLEX_TOKEN into Tautulli's config.ini ([PMS] pms_token)
+    so Tautulli doesn't need a separate manual token entry. Returns
+    (success: bool, message: str).
+    """
+    if not plex_token:
+        return False, "Tautulli: no Plex token available to inject"
+
+    config_path = os.path.join(deploy_dir, "appdata", "tautulli", "config.ini")
+    if not os.path.exists(config_path):
+        return False, "Tautulli: config.ini not found (container may not have started yet)"
+
+    try:
+        config = configparser.ConfigParser(strict=False, empty_lines_in_values=False)
+        config.read(config_path, encoding="utf-8")
+        if not config.has_section("PMS"):
+            config.add_section("PMS")
+        config.set("PMS", "pms_token", plex_token)
+        with open(config_path, "w", encoding="utf-8") as f:
+            config.write(f)
+    except Exception as e:
+        return False, f"Tautulli: failed to write pms_token to config.ini ({str(e)})"
+
+    return True, "Tautulli: Plex token injected into config.ini automatically"
+
+
 def auto_stitch_services() -> bool:
     write_step("Running automated service configuration and stitching")
 
@@ -209,6 +410,7 @@ def auto_stitch_services() -> bool:
     # --- 1. Service Readiness & Key Extraction ---
     keys = {}
     config_results = []
+    stitch_failures = []
 
     for app in apps_dict.values():
         svc = app.key
@@ -229,12 +431,10 @@ def auto_stitch_services() -> bool:
                     if key:
                         keys[svc] = key
                         write_log(f"Extracted {svc} API Key.", level="INFO")
-                        
-
-
-                    if key:
                         env_key = f"{svc}_API_KEY".upper().replace("-", "_")
                         set_env_var(env_key, key, file_path=env_path)
+                    else:
+                        stitch_failures.append(f"{svc}: could not extract API key after retries (config file may not have been written yet)")
 
     # --- 2. Load Management Credentials ---
     http_user = "admin"
@@ -263,6 +463,8 @@ def auto_stitch_services() -> bool:
     tier = metadata.get("tier", "1")
     os.environ["DEPLOY_TIER"] = tier
 
+    from src.apps.stitch_helpers import pop_failures
+
     for svc in selected:
         app = apps_dict.get(svc)
         if app:
@@ -272,6 +474,48 @@ def auto_stitch_services() -> bool:
                     config_results.extend(results)
             except Exception as e:
                 write_log(f"Stitching failed for service {svc}: {str(e)}", level="ERROR")
+                stitch_failures.append(f"{svc}: {str(e)}")
+            finally:
+                # Pick up any granular failures recorded by shared stitching
+                # helpers (e.g. link_download_client_to_pvrs test failures).
+                stitch_failures.extend(pop_failures())
+
+    # --- 3b. Token Automation: Jellyfin / Portainer / Tautulli ---
+    if os.getenv("TEST_MODE") != "true":
+        if "jellyfin" in selected and not re.search(r"^JELLYFIN_KEY=.+$", _read_env_content(env_path), re.MULTILINE):
+            try:
+                ok, msg = auto_link_jellyfin(deploy_dir, env_path)
+                if ok:
+                    config_results.append(msg)
+                else:
+                    stitch_failures.append(msg)
+            except Exception as e:
+                stitch_failures.append(f"Jellyfin: unexpected error ({str(e)})")
+
+        if "portainer" in selected and not re.search(r"^PORTAINER_KEY=.+$", _read_env_content(env_path), re.MULTILINE):
+            try:
+                ok, msg = auto_link_portainer(deploy_dir, env_path)
+                if ok:
+                    config_results.append(msg)
+                else:
+                    stitch_failures.append(msg)
+            except Exception as e:
+                stitch_failures.append(f"Portainer: unexpected error ({str(e)})")
+
+        if "tautulli" in selected:
+            plex_token = None
+            env_content = _read_env_content(env_path)
+            match = re.search(r"^PLEX_TOKEN=(.*)$", env_content, re.MULTILINE)
+            if match:
+                plex_token = match.group(1).strip()
+            try:
+                ok, msg = auto_link_tautulli(deploy_dir, plex_token)
+                if ok:
+                    config_results.append(msg)
+                else:
+                    stitch_failures.append(msg)
+            except Exception as e:
+                stitch_failures.append(f"Tautulli: unexpected error ({str(e)})")
 
     # --- 4. Stitching Summary Report ---
     console.print("\n--- Service Stitching Report ---", style="bold yellow")
@@ -281,8 +525,14 @@ def auto_stitch_services() -> bool:
     else:
         console.print(" No automated stitching actions were required or performed.", style="grey50")
 
+    if stitch_failures:
+        console.print("\n--- Partially Failed Automations ---", style="bold red")
+        for fail in stitch_failures:
+            console.print(f" [x] {fail}", style="red")
+
     # Update metadata
     metadata["auto_config_results"] = config_results
+    metadata["auto_config_failures"] = stitch_failures
     set_metadata(metadata)
 
     # --- 5. Sync and Restart Dependent Stacks ---
