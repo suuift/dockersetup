@@ -35,6 +35,23 @@ def load_apps() -> Dict[str, BaseApp]:
             
     return _loaded_apps
 
+def get_templates_fingerprint() -> str:
+    """SHA-256 over every plugin's compose template (sorted by key).
+
+    Replaces the legacy templates.yml file hash for upgrade detection now
+    that service templates live in the dynamic plugin registry.
+    """
+    import hashlib
+    apps = load_apps()
+    sha256 = hashlib.sha256()
+    for key in sorted(apps):
+        sha256.update(key.encode("utf-8"))
+        try:
+            sha256.update(apps[key].get_compose_template().encode("utf-8"))
+        except Exception:
+            pass
+    return sha256.hexdigest().upper()
+
 def get_apps_list() -> List[BaseApp]:
     apps_dict = load_apps()
     return sorted(apps_dict.values(), key=lambda x: x.key)

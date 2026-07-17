@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import platform
 from typing import Any, Dict
 from src.utils.paths import get_deploy_dir, resolve_path_slash
 from src.utils.logger import write_log
@@ -29,15 +30,36 @@ def get_metadata() -> Dict[str, Any]:
             return {}
     return {}
 
+MANAGED_BY_MARKER = "dockersetup"
+
+def clear_metadata_cache():
+    """Invalidate the in-process metadata cache after .metadata.json is
+    deleted or replaced outside of set_metadata() (e.g. Full Reset)."""
+    global _metadata_cache
+    _metadata_cache = None
+
 def set_metadata(data: Dict[str, Any]):
     global _metadata_cache
     path = get_metadata_path()
+    # Stamp every metadata write with an ownership marker so other tooling (e.g.
+    # uninstall) can distinguish a real DockerSetup deployment dir from a folder
+    # that merely happens to contain a same-named file.
+    data = dict(data)
+    data["managed_by"] = MANAGED_BY_MARKER
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=4)
         _metadata_cache = data
     except Exception as e:
         write_log(f"Failed to save .metadata.json: {str(e)}", level="ERROR")
+
+def _restrict_env_permissions(file_path: str):
+    """.env holds plaintext secrets/tokens; keep it owner-read/write only on POSIX."""
+    if platform.system() != "Windows":
+        try:
+            os.chmod(file_path, 0o600)
+        except Exception:
+            pass
 
 def set_env_var(key: str, value: str, file_path: str = None):
     if not file_path:
@@ -63,6 +85,7 @@ def set_env_var(key: str, value: str, file_path: str = None):
     if not os.path.exists(file_path):
         with open(file_path, "w", encoding="utf-8") as f:
             f.write(f"{key}={formatted_val}\n")
+        _restrict_env_permissions(file_path)
         return
 
     with open(file_path, "r", encoding="utf-8") as f:
@@ -84,6 +107,7 @@ def set_env_var(key: str, value: str, file_path: str = None):
 
     with open(file_path, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
+    _restrict_env_permissions(file_path)
 
 def save_env_vars(vars_dict: Dict[str, str], file_path: str = None):
     if not file_path:
@@ -127,3 +151,4 @@ def save_env_vars(vars_dict: Dict[str, str], file_path: str = None):
 
     with open(file_path, "w", encoding="utf-8") as f:
         f.writelines(new_lines)
+    _restrict_env_permissions(file_path)

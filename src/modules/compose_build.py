@@ -52,6 +52,45 @@ x-common-keys-apps: &common-keys-apps
 services:
 """
 
+def write_stack_env(stack_path: str, stack_name: str, compose_content: str, master_env_path: str):
+    """Write a stack-local .env containing only the variables that stack's
+    compose file references (plus global defaults). Keeps each stack folder
+    from receiving every secret in the master .env."""
+    master_env_lines = []
+    if os.path.exists(master_env_path):
+        with open(master_env_path, "r", encoding="utf-8") as f:
+            master_env_lines = f.readlines()
+
+    # Global defaults always included
+    required_vars = {"PUID", "PGID", "TZ", "DOCKERDIR", "DATADRIVE", "USERDIR"}
+
+    # Scan compose for variables using exact regex mapping (Edge Case 14)
+    var_matches = re.findall(r'\$\{?(\w+)(?:[:?#-][^}]*)?\}?', compose_content)
+    for var_name in var_matches:
+        required_vars.add(var_name)
+
+    # Special case for maintenance stack: Include all API keys and HTTP credentials for Homepage Widgets
+    if stack_name == "maintenance":
+        required_vars.update({"HTTP_USERNAME", "HTTP_PASSWORD"})
+        for line in master_env_lines:
+            match = re.match(r"^([A-Z0-9_]+_API_KEY|[A-Z0-9_]+_TOKEN|[A-Z0-9_]+_KEY)=", line)
+            if match:
+                required_vars.add(match.group(1))
+
+    # Filter and Write Stack-Local .env
+    filtered_env = []
+    for line in master_env_lines:
+        match = re.match(r"^([^=]+)=", line)
+        if match:
+            key = match.group(1).strip()
+            if key in required_vars:
+                filtered_env.append(line)
+        elif line.startswith("#") or not line.strip():
+            filtered_env.append(line)
+
+    with open(os.path.join(stack_path, ".env"), "w", encoding="utf-8") as f:
+        f.writelines(filtered_env)
+
 def build_compose_stacks() -> bool:
     write_step("Generating Docker Compose stack configurations")
 
@@ -75,8 +114,9 @@ def build_compose_stacks() -> bool:
         if db in selected_services and addon not in selected_services:
             selected_services.append(addon)
 
-    # Update Hash in Metadata
-    metadata["template_hash"] = "DYNAMIC"
+    # Update Hash in Metadata (fingerprint of all plugin templates, used for upgrade detection)
+    from src.apps.loader import get_templates_fingerprint
+    metadata["template_hash"] = get_templates_fingerprint()
     set_metadata(metadata)
 
     stacks_dir = resolve_path_slash(os.path.join(deploy_dir, "stacks"))
@@ -103,6 +143,26 @@ def build_compose_stacks() -> bool:
             # Windows drive parsing or Linux paths
             drive_letter = clean_m.replace(":/", "").replace(":\\", "").replace(":", "")
             dynamic_mounts_string += f"      - {clean_m}:/srv/{drive_letter}_Drive\n"
+
+    # Pre-parse Gluetun routed ports
+    gluetun_routed_svcs = []
+    gluetun_ports_to_inject = []
+    if "gluetun" in selected_services:
+        saved_routed = metadata.get("env_vars", {}).get("ROUTED_SERVICES", "")
+        if saved_routed:
+            gluetun_routed_svcs = [s.strip() for s in saved_routed.split(",") if s.strip()]
+        
+        for r_svc in gluetun_routed_svcs:
+            if r_svc in apps_dict:
+                tpl = apps_dict[r_svc].get_compose_template()
+                match_ports = re.search(r"\n\s+ports:\s*((?:\n\s+-\s+[^\n]+)+)", tpl)
+                if match_ports:
+                    ports_block = match_ports.group(1)
+                    for pline in ports_block.split("\n"):
+                        if pline.strip().startswith("-"):
+                            clean_port = pline.strip()
+                            if clean_port not in gluetun_ports_to_inject:
+                                gluetun_ports_to_inject.append(clean_port)
 
     # Group services by stack_group
     stack_groups_list = ["core", "media-pvr", "media-server", "downloaders", "maintenance", "personal-cloud", "games"]
@@ -137,6 +197,26 @@ def build_compose_stacks() -> bool:
                 if app:
                     svc_content = app.get_compose_template()
 
+                    if svc == "gluetun":
+                        if gluetun_ports_to_inject:
+                            ports_str = "\n".join(f"      {p}" for p in gluetun_ports_to_inject)
+                            svc_content = svc_content + ports_str + "\n"
+
+                    if svc in gluetun_routed_svcs:
+                        svc_content = re.sub(r"\n\s+ports:\s*(?:\n\s+-\s+[^\n]+)+", "", svc_content)
+                        svc_content = re.sub(r"\n\s+networks:\s*(?:\n\s+-\s+[^\n]+)+", "", svc_content)
+                        svc_content = svc_content.replace("<<: *common-keys-apps", "<<: *default-logging\n    security_opt:\n      - no-new-privileges:true\n    restart: unless-stopped")
+                        svc_content = svc_content.replace("<<: *common-keys-core", "<<: *default-logging\n    security_opt:\n      - no-new-privileges:true\n    restart: always")
+                        
+                        lines = svc_content.splitlines()
+                        for i, line in enumerate(lines):
+                            if "container_name:" in line:
+                                indent = line[:len(line) - len(line.lstrip())]
+                                lines.insert(i + 1, f"{indent}network_mode: container:gluetun")
+                                lines.insert(i + 2, f"{indent}depends_on:\n{indent}  - gluetun")
+                                break
+                        svc_content = "\n".join(lines) + "\n"
+
                     # Security warning for privileged containers
                     if "privileged: true" in svc_content or "cap_add:" in svc_content and "SYS_ADMIN" in svc_content:
                         write_step(f"Security Warning: Service '{svc}' in stack '{stack_name}' is privileged.", level="WARN")
@@ -167,40 +247,7 @@ def build_compose_stacks() -> bool:
 
             # --- PHASE 4: SECRET ISOLATION (FILTERED .ENV) ---
             write_log(f"Isolating secrets for stack: {stack_name}", level="DEBUG")
-            master_env_lines = []
-            if os.path.exists(env_path):
-                with open(env_path, "r", encoding="utf-8") as f:
-                    master_env_lines = f.readlines()
-
-            # Global defaults always included
-            required_vars = {"PUID", "PGID", "TZ", "DOCKERDIR", "DATADRIVE", "USERDIR"}
-
-            # Scan compose for variables using exact regex mapping (Edge Case 14)
-            var_matches = re.findall(r'\$\{?(\w+)(?:[:?#-][^}]*)?\}?', output)
-            for var_name in var_matches:
-                required_vars.add(var_name)
-
-            # Special case for maintenance stack: Include all API keys and HTTP credentials for Homepage Widgets
-            if stack_name == "maintenance":
-                required_vars.update({"HTTP_USERNAME", "HTTP_PASSWORD"})
-                for line in master_env_lines:
-                    match = re.match(r"^([A-Z0-9_]+_API_KEY|[A-Z0-9_]+_TOKEN|[A-Z0-9_]+_KEY)=", line)
-                    if match:
-                        required_vars.add(match.group(1))
-
-            # Filter and Write Stack-Local .env
-            filtered_env = []
-            for line in master_env_lines:
-                match = re.match(r"^([^=]+)=", line)
-                if match:
-                    key = match.group(1).strip()
-                    if key in required_vars:
-                        filtered_env.append(line)
-                elif line.startswith("#") or not line.strip():
-                    filtered_env.append(line)
-
-            with open(os.path.join(stack_path, ".env"), "w", encoding="utf-8") as f:
-                f.writelines(filtered_env)
+            write_stack_env(stack_path, stack_name, output, env_path)
 
             generated_stacks.append({
                 "Name": stack_name,
@@ -273,7 +320,6 @@ location @clean_auth_demanded {
             "sonarr": "sonarr",
             "radarr": "radarr",
             "lidarr": "lidarr",
-            "readarr": "readarr",
             "bazarr": "bazarr",
             "prowlarr": "prowlarr",
             "qbittorrent": "qbittorrent",
