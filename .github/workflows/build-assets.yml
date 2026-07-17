@@ -40,6 +40,7 @@ jobs:
         run: |
           $TagVer = "${{ github.ref_name }}".TrimStart("v")
           (Get-Content src/utils/updater.py) -replace 'VERSION = ".*"', "VERSION = `"$TagVer`"" | Set-Content src/utils/updater.py
+          (Get-Content resources/installer.iss) -replace 'AppVersion=.*', "AppVersion=$TagVer" | Set-Content resources/installer.iss
 
       - name: Build Binary (Linux)
         if: runner.os == 'Linux'
@@ -59,6 +60,21 @@ jobs:
         run: |
           iscc resources/installer.iss
 
+      - name: Compute SHA-256 Checksums (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cd dist
+          sha256sum dockersetup | awk '{print $1"  dockersetup"}' > dockersetup.sha256
+
+      - name: Compute SHA-256 Checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path dist/dockersetup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  dockersetup.exe" | Set-Content -Path dist/dockersetup.exe.sha256 -NoNewline
+          $installerHash = (Get-FileHash -Path dist/dockersetupinstaller.exe -Algorithm SHA256).Hash.ToLower()
+          "$installerHash  dockersetupinstaller.exe" | Set-Content -Path dist/dockersetupinstaller.exe.sha256 -NoNewline
+
       - name: Create Release and Upload Binary (Linux)
         if: runner.os == 'Linux'
         env:
@@ -67,6 +83,7 @@ jobs:
           # Create release if it doesn't exist, then upload binary
           gh release create ${{ github.ref_name }} --title "${{ github.ref_name }}" --generate-notes || true
           gh release upload ${{ github.ref_name }} dist/dockersetup --clobber
+          gh release upload ${{ github.ref_name }} dist/dockersetup.sha256 --clobber
 
       - name: Upload Binary to Release (Windows)
         if: runner.os == 'Windows'
@@ -76,4 +93,6 @@ jobs:
         run: |
           gh release create ${{ github.ref_name }} --title "${{ github.ref_name }}" --generate-notes || true
           gh release upload ${{ github.ref_name }} dist/dockersetup.exe --clobber
+          gh release upload ${{ github.ref_name }} dist/dockersetup.exe.sha256 --clobber
           gh release upload ${{ github.ref_name }} dist/dockersetupinstaller.exe --clobber
+          gh release upload ${{ github.ref_name }} dist/dockersetupinstaller.exe.sha256 --clobber

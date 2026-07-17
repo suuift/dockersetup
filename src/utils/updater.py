@@ -5,6 +5,7 @@ import shutil
 import urllib.request
 import json
 import ssl
+import hashlib
 import questionary
 from src.utils.paths import get_project_root, get_clean_env
 from src.utils.logger import write_log, console, safe_confirm
@@ -25,6 +26,35 @@ def parse_version(v_str: str):
         return [int(x) for x in v_str.lstrip("vV").split(".")]
     except ValueError:
         return [0, 0, 0]
+
+def fetch_expected_sha256(sha256_url: str) -> str | None:
+    """
+    Downloads a `<filename>.sha256` release asset and extracts the expected hex digest.
+    Returns None if the asset can't be fetched (e.g. older releases that predate checksums).
+    """
+    try:
+        req = urllib.request.Request(
+            sha256_url,
+            headers={"User-Agent": "DockerSetup-Updater"}
+        )
+        with urllib.request.urlopen(req, timeout=10, context=ssl_context) as response:
+            content = response.read().decode().strip()
+            # Format: "<hex>  <filename>"
+            hex_digest = content.split()[0].lower()
+            return hex_digest
+    except Exception as e:
+        write_log(f"Could not download checksum file: {str(e)}", level="DEBUG")
+        return None
+
+def verify_sha256(file_path: str, expected_hex: str) -> bool:
+    """
+    Computes the SHA-256 digest of file_path and compares it against expected_hex.
+    """
+    sha256 = hashlib.sha256()
+    with open(file_path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest().lower() == expected_hex.lower()
 
 def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
     # Check if running in a Git repository (Source Mode)
@@ -139,11 +169,14 @@ def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
                         expected_asset_name = "dockersetup"
                         
                     download_url = None
+                    sha256_url = None
+                    expected_sha256_name = f"{expected_asset_name}.sha256"
                     for asset in data.get("assets", []):
                         if asset.get("name") == expected_asset_name:
                             download_url = asset.get("browser_download_url")
-                            break
-                    
+                        elif asset.get("name") == expected_sha256_name:
+                            sha256_url = asset.get("browser_download_url")
+
                     if not download_url:
                         write_log(f"Could not find binary asset '{expected_asset_name}' in the latest release.", level="WARN")
                         return False
@@ -162,9 +195,9 @@ def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
                         apply = safe_confirm(f"Download and upgrade to {latest_tag} now?", default=True)
                     if apply:
                         if sys.platform == "win32" and is_installed:
-                            success = perform_installer_update(download_url, sys.executable)
+                            success = perform_installer_update(download_url, sys.executable, sha256_url)
                         else:
-                            success = perform_binary_swap(download_url, sys.executable)
+                            success = perform_binary_swap(download_url, sys.executable, sha256_url)
                         
                         if success:
                             return True
@@ -189,7 +222,7 @@ def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
         
     return False
 
-def perform_binary_swap(download_url: str, target_exe_path: str) -> bool:
+def perform_binary_swap(download_url: str, target_exe_path: str, sha256_url: str | None = None) -> bool:
     """
     Implements the rename-first binary swap strategy for frozen executables (Edge Case 6 & 15).
     """
@@ -227,7 +260,22 @@ def perform_binary_swap(download_url: str, target_exe_path: str) -> bool:
             if os.path.exists(temp_download_path):
                 os.remove(temp_download_path)
             return False
-            
+
+        # 1b. Verify SHA-256 checksum against the published .sha256 release asset
+        if sha256_url:
+            expected_hash = fetch_expected_sha256(sha256_url)
+            if expected_hash:
+                if not verify_sha256(temp_download_path, expected_hash):
+                    write_log("Download integrity check failed: SHA-256 checksum mismatch. Aborting update.", level="ERROR")
+                    if os.path.exists(temp_download_path):
+                        os.remove(temp_download_path)
+                    return False
+                write_log("SHA-256 checksum verified.", level="DEBUG")
+            else:
+                write_log("Checksum asset unavailable for this release; skipping SHA-256 verification.", level="WARN")
+        else:
+            write_log("No checksum asset found for this release; skipping SHA-256 verification.", level="WARN")
+
         # 2. Rename running binary to .old (Windows allows renaming running binaries)
         if os.path.exists(old_backup_path):
             try:
@@ -307,7 +355,7 @@ def perform_binary_swap(download_url: str, target_exe_path: str) -> bool:
                     pass
         return False
 
-def perform_installer_update(download_url: str, target_exe_path: str) -> bool:
+def perform_installer_update(download_url: str, target_exe_path: str, sha256_url: str | None = None) -> bool:
     """
     Downloads the new setup installer and executes it silently using a detached batch script
     to avoid file locks on the running dockersetup.exe binary.
@@ -350,7 +398,22 @@ def perform_installer_update(download_url: str, target_exe_path: str) -> bool:
             if os.path.exists(installer_path):
                 os.remove(installer_path)
             return False
-            
+
+        # Verify SHA-256 checksum against the published .sha256 release asset
+        if sha256_url:
+            expected_hash = fetch_expected_sha256(sha256_url)
+            if expected_hash:
+                if not verify_sha256(installer_path, expected_hash):
+                    write_log("Download integrity check failed: SHA-256 checksum mismatch. Aborting update.", level="ERROR")
+                    if os.path.exists(installer_path):
+                        os.remove(installer_path)
+                    return False
+                write_log("SHA-256 checksum verified.", level="DEBUG")
+            else:
+                write_log("Checksum asset unavailable for this release; skipping SHA-256 verification.", level="WARN")
+        else:
+            write_log("No checksum asset found for this release; skipping SHA-256 verification.", level="WARN")
+
         write_log("Download finished. Preparing background installation script...", level="INFO")
         
         # 3. Create the self-deleting batch script
