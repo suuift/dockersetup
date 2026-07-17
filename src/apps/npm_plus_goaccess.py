@@ -20,23 +20,23 @@ class NpmPlusGoaccessApp(BaseApp):
     def get_compose_template(self) -> str:
         return """  npm-plus:
     <<: *common-keys-core
-    container_name: nginx-proxy-manager-plus
-    image: 'zoeyvid/nginx-proxy-manager-plus:latest'
+    container_name: npmplus
+    image: 'zoeyvid/npmplus:latest'
     networks:
       npm_proxy:
         ipv4_address: 192.168.89.254
     ports:
       - '80:80'
-      - '443:443'
+      - '443:443/tcp'
+      - '443:443/udp'
       - '81:81'
     volumes:
-      - $DOCKERDIR/appdata/npm/config:/config 
-      - $DOCKERDIR/appdata/npm/letsencrypt:/etc/letsencrypt
       - $DOCKERDIR/appdata/npm/data:/data
+      - $DOCKERDIR/appdata/npm/letsencrypt:/etc/letsencrypt
     environment:
-      - DISABLE_IPV6=true
+      - TRUST_CLOUDFLARE=false
       - CROWDSEC_ENABLED=$CROWDSEC_ENABLED
-      - CROWDSEC_LAPI_URL=http://crowdsec:8080
+      - AUTH_REQUEST_CROWDSEC_UPSTREAM=http://crowdsec:8080
       - CROWDSEC_LAPI_KEY=$CROWDSEC_API_KEY
   goaccess:
     <<: *common-keys-apps

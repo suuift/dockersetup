@@ -123,7 +123,7 @@ def setup_directories() -> bool:
         media_folders.append("movies")
     if any(s in selected for s in ["lidarr", "navidrome", "slskd"]):
         media_folders.append("music")
-    if any(s in selected for s in ["readarr", "audiobookshelf"]):
+    if "audiobookshelf" in selected:
         media_folders.extend(["books", "audiobooks"])
     if "mylar" in selected:
         media_folders.append("comics")

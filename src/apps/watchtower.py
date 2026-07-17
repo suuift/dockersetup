@@ -13,7 +13,7 @@ class WatchtowerApp(BaseApp):
 
     def get_compose_template(self) -> str:
         return """  watchtower:
-    image: containrrr/watchtower:latest
+    image: nickfedor/watchtower:latest
     container_name: watchtower
     <<: *common-keys-core
     volumes:

@@ -2,10 +2,10 @@ from src.apps.base_app import BaseApp
 
 class TriliumApp(BaseApp):
     key = "trilium"
-    name = "Trilium Notes"
+    name = "TriliumNext Notes"
     port = 8091
     category = "tools"
-    description = "Hierarchical note-taking application designed for constructing large personal knowledge bases."
+    description = "Hierarchical note-taking application designed for constructing large personal knowledge bases (TriliumNext, the maintained fork of Trilium Notes)."
     stack_group = "maintenance"
     recommendations = []
     is_configurable = False
@@ -14,7 +14,7 @@ class TriliumApp(BaseApp):
 
     def get_compose_template(self) -> str:
         return f"""  trilium:
-    image: zadam/trilium:latest
+    image: triliumnext/trilium:latest
     container_name: trilium
     <<: *common-keys-apps
     volumes:

@@ -13,13 +13,13 @@ class PostgresqlCloudbeaverApp(BaseApp):
 
     def get_compose_template(self) -> str:
         return """  postgresql:
-    image: lscr.io/linuxserver/postgresql:latest
+    image: postgres:16
     container_name: postgres
     <<: *common-keys-core
     networks:
       - media-internal
     environment:
-      - POSTGRES_USER=mediauser
+      - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=$DB_PASS
       - POSTGRES_DB=mediadb
     volumes:
@@ -27,7 +27,7 @@ class PostgresqlCloudbeaverApp(BaseApp):
     ports:
       - 5432:5432
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mediauser -d mediadb"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mediadb"]
       interval: 10s
       timeout: 5s
       retries: 5

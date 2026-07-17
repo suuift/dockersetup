@@ -15,12 +15,22 @@ Invoke-WebRequest -Uri "https://github.com/suuift/dockersetup/releases/latest/do
 ```
 *(To force CLI mode: `.\dockersetup.exe --cli`)*
 
+*(Optional) Verify the download's integrity before running it:*
+```powershell
+Invoke-WebRequest -Uri "https://github.com/suuift/dockersetup/releases/latest/download/dockersetup.exe.sha256" -OutFile "dockersetup.exe.sha256"; (Get-FileHash dockersetup.exe -Algorithm SHA256).Hash -eq ((Get-Content dockersetup.exe.sha256).Split(" ")[0]).ToUpper()
+```
+
 ### Linux (Shell)
 Run this command in your terminal. For standard setups where your user is in the `docker` group, running without `sudo` is recommended.
 ```bash
 curl -L -o dockersetup https://github.com/suuift/dockersetup/releases/latest/download/dockersetup && chmod +x dockersetup && ./dockersetup
 ```
 *(To force CLI mode: `./dockersetup --cli`)*
+
+*(Optional) Verify the download's integrity before running it:*
+```bash
+curl -L -o dockersetup.sha256 https://github.com/suuift/dockersetup/releases/latest/download/dockersetup.sha256 && sha256sum -c dockersetup.sha256
+```
 *(Note: Use `sudo ./dockersetup` only if your user lacks docker group socket permissions or you are deploying to a system-protected path like `/opt`)*
 
 ---
@@ -116,18 +126,19 @@ Before starting, ensure your system meets the following criteria:
 Plex, Jellyfin, Tautulli, Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent, SABnzbd, Seerr, Recyclarr, Watchtower, Docker-Prune, Homepage.
 
 ### Advanced Add-ons
-*   **Security:** CrowdSec (LAPI + NPM Integration), Vaultwarden (Bitwarden), Authelia, Authentik.
-*   **Networking:** Nginx Proxy Manager Plus, Caddy, Tailscale VPN, Cloudflare DDNS, Cloudflare Tunnel, Home Assistant, Flame, Dashy.
-*   **Media & Music:** Navidrome (Music Server), Audiobookshelf (Books/Podcasts), Calibre-Web, Komga, FileFlows.
-*   **Management:** Portainer, Dockge, Uptime Kuma, Beszel, Netdata, Scrutiny (HDD Health).
-*   **Productivity:** Immich (Photos), Paperless-ngx, Syncthing, CloudCmd, FileBrowser, Stirling PDF, Mealie, IT-Tools, Code-Server, Dokploy, Docmost, SFTPGo, Firefly III, Changedetection.io, Trilium Notes, SearXNG.
-*   **Games:** Valheim, Satisfactory, Enshrouded, Modded Terraria.
+*   **Security:** CrowdSec (LAPI + NPM Integration), Vaultwarden (Bitwarden), Authelia, Authentik, Pocket ID.
+*   **Networking:** Nginx Proxy Manager Plus (NPMplus), Caddy, Tailscale VPN, Cloudflare DDNS, Cloudflare Tunnel, Home Assistant, Dashy, Glance, Homarr.
+*   **Media & Music:** Navidrome (Music Server), Audiobookshelf (Books/Podcasts), Calibre-Web, Komga, FileFlows, Jellystat, Wizarr.
+*   **Management:** Portainer, Dockge, Uptime Kuma, Beszel, Netdata, Scrutiny (HDD Health), Notifiarr.
+*   **Downloads:** Unpackerr, Cleanuparr, Autobrr, Cross-Seed.
+*   **Productivity:** Immich (Photos), Paperless-ngx, Syncthing, CloudCmd, FileBrowser, Stirling PDF, Mealie, IT-Tools, Code-Server, Dokploy, Docmost, SFTPGo, Firefly III, Changedetection.io, TriliumNext Notes, SearXNG, Karakeep.
+*   **Games:** Valheim, Satisfactory, Enshrouded, Modded Terraria, Hkserver (Hollow Knight Multiplayer).
 
 ---
 
 ## How to Add a New Service
 
-To add a new application to the DockerSetup stack, you only need to create a single Python file under [src/apps/](file:///C:/odysseus/projects/dockersetup/src/apps/). The application loader dynamically registers any class inheriting from `BaseApp`.
+To add a new application to the DockerSetup stack, you only need to create a single Python file under [src/apps/](./src/apps/). The application loader dynamically registers any class inheriting from `BaseApp`.
 
 ### Steps:
 1. Create a new python file in `src/apps/<service_key>.py`.

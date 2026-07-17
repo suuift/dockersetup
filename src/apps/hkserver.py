@@ -2,7 +2,7 @@ from src.apps.base_app import BaseApp
 class HkserverApp(BaseApp):
     key = "hkserver"
     name = "Hkserver"
-    port = 3838
+    port = 2222
     category = "none"
     description = "Dedicated server for Hollow Knight Multiplayer, allowing for cooperative play in a shared world."
     stack_group = "games"
@@ -12,10 +12,14 @@ class HkserverApp(BaseApp):
     config_model = None
 
     def get_compose_template(self) -> str:
-        return """  hkserver:
-    image: hollowknight/hkmp:latest
+        return f"""  hkserver:
+    image: maximalmax90/hkmpserver:latest
     container_name: hkserver
     <<: *common-keys-apps
+    environment:
+      - PORT=2222
+    volumes:
+      - {self.get_appdata_dir()}:/HKMP
     ports:
-      - 7777:7777/udp
+      - 2222:2222/udp
 """
