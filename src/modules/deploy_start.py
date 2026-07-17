@@ -75,6 +75,35 @@ def pull_stack_images(stack_name: str, stack_path: str) -> dict:
     except Exception as e:
         return {"name": stack_name, "success": False, "error": str(e)}
 
+def wait_for_pull_tasks(named_tasks: list, overall_timeout: int = 600, label: str = "Downloading images...") -> list:
+    """
+    Waits for a batch of (stack_name, future) pull tasks up to overall_timeout
+    seconds total, printing progress dots. Unlike a bare polling loop, the
+    timeout is actually enforced on the blocking t.result() calls below it - a
+    future still running when the budget expires is recorded as a failed/
+    timed-out pull instead of silently blocking deployment indefinitely.
+    """
+    console.print(f"    | {label} ", end="", style="white")
+    start_pull = time.time()
+    tasks = [t for _, t in named_tasks]
+    while not all(t.done() for t in tasks):
+        remaining = overall_timeout - (time.time() - start_pull)
+        if remaining <= 0:
+            break
+        console.print(".", end="")
+        sys.stdout.flush()
+        time.sleep(min(5, remaining))
+    console.print("[DONE]", style="green")
+
+    results = []
+    for name, t in named_tasks:
+        remaining = max(0, overall_timeout - (time.time() - start_pull))
+        try:
+            results.append(t.result(timeout=remaining))
+        except Exception as e:
+            results.append({"name": name, "success": False, "error": f"Timed out or failed waiting for pull: {e}"})
+    return results
+
 def deploy_stacks() -> bool:
     write_step("Deploying container stacks to Docker")
 
@@ -127,24 +156,15 @@ def deploy_stacks() -> bool:
             path = resolve_path_slash(os.path.join(stacks_dir, name))
             if os.path.exists(path):
                 write_log(f"Queuing image pull for stack: {name}", level="DEBUG")
-                pull_tasks.append(executor.submit(pull_stack_images, name, path))
+                pull_tasks.append((name, executor.submit(pull_stack_images, name, path)))
 
         # Show status spinner/dots while executing pulls
         if pull_tasks:
-            console.print("    | Downloading images... ", end="", style="white")
-            start_pull = time.time()
-            while not all(t.done() for t in pull_tasks):
-                if (time.time() - start_pull) > 600:
-                    break
-                console.print(".", end="")
-                sys.stdout.flush()
-                time.sleep(5)
-            console.print("[DONE]", style="green")
+            results = wait_for_pull_tasks(pull_tasks, overall_timeout=600)
 
             # Report any failures and decide next steps
             failed_pulls = []
-            for t in pull_tasks:
-                res = t.result()
+            for res in results:
                 if not res["success"]:
                     write_log(f"WARN: Pull failed or timed out for {res['name']} - {res['error']}", level="WARN")
                     failed_pulls.append(res["name"])
@@ -176,22 +196,13 @@ def deploy_stacks() -> bool:
                             path = resolve_path_slash(os.path.join(stacks_dir, name))
                             if os.path.exists(path):
                                 write_log(f"Queuing retry image pull for stack: {name}", level="INFO")
-                                retry_tasks.append(executor.submit(pull_stack_images, name, path))
-                    
+                                retry_tasks.append((name, executor.submit(pull_stack_images, name, path)))
+
                     if retry_tasks:
-                        console.print("    | Retrying downloads... ", end="", style="white")
-                        start_pull = time.time()
-                        while not all(t.done() for t in retry_tasks):
-                            if (time.time() - start_pull) > 600:
-                                break
-                            console.print(".", end="")
-                            sys.stdout.flush()
-                            time.sleep(5)
-                        console.print("[DONE]", style="green")
-                        
+                        retry_results = wait_for_pull_tasks(retry_tasks, overall_timeout=600, label="Retrying downloads...")
+
                         second_failed_pulls = []
-                        for t in retry_tasks:
-                            res = t.result()
+                        for res in retry_results:
                             if not res["success"]:
                                 write_log(f"ERROR: Pull retry failed for {res['name']} - {res['error']}", level="ERROR")
                                 second_failed_pulls.append(res["name"])

@@ -77,12 +77,13 @@ def run_migration():
             
         app_class_name = "".join([part.title() for part in safe_name.split("_")]) + "App"
         
+        escaped_desc = entry.description.replace('"', '\\"')
         code += f"""class {app_class_name}(BaseApp):
     key = "{key}"
     name = "{key.title()}"
     port = {entry.port or 0}
     category = "{entry.type}"
-    description = "{entry.description.replace('"', '\\"')}"
+    description = "{escaped_desc}"
     stack_group = "{group}"
     recommendations = {recs}
     is_configurable = {key in conf_apps}

@@ -1,13 +1,32 @@
 import os
 import sys
+import json
 import shutil
 import subprocess
 import questionary
 from rich.console import Console
 from src.utils.paths import get_clean_env
 from src.utils.logger import safe_confirm
+from src.utils.state import MANAGED_BY_MARKER
 
 console = Console()
+
+def _is_managed_deployment(metadata_path: str) -> bool:
+    """
+    A folder is only treated as a real DockerSetup deployment if its
+    .metadata.json carries the marker stamped by state.set_metadata(). Mere
+    presence of a .metadata.json/.env file is not sufficient, since either could
+    be an unrelated file an attacker or accident placed there ahead of a
+    docker compose down -v / rmtree run.
+    """
+    if not os.path.exists(metadata_path):
+        return False
+    try:
+        with open(metadata_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data.get("managed_by") == MANAGED_BY_MARKER
+    except Exception:
+        return False
 
 def main():
     deploy_dir = os.getenv("DEPLOY_DIR")
@@ -21,8 +40,8 @@ def main():
     # 1. Validation check
     metadata_path = os.path.join(deploy_dir, ".metadata.json")
     env_path = os.path.join(deploy_dir, ".env")
-    
-    if not os.path.exists(stacks_dir) or not (os.path.exists(metadata_path) or os.path.exists(env_path)):
+
+    if not os.path.exists(stacks_dir) or not _is_managed_deployment(metadata_path):
         console.print(f"[!] Security Fault: '{deploy_dir}' does not appear to be a valid DockerSetup directory.", style="bold red")
         sys.exit(1)
 
@@ -107,7 +126,6 @@ def main():
     # 5. Directory cleanup
     if proceed_with_cleanup:
         import stat
-        import sys
         def force_delete_fallback(func, path, exc_info):
             try:
                 os.chmod(path, stat.S_IWRITE)

@@ -138,36 +138,26 @@ def write_step(message: str, level: str = "INFO"):
 
 def invoke_external_command(command, description: str = "Executing command", cwd: str = None):
     import shlex
-    import platform
-    
-    # Secure command execution: support both list-based command representation and strings
+
+    # Secure command execution: always run as an argument list, never via a shell,
+    # so no interpolated value (stack/container name, path) can be reinterpreted by
+    # cmd.exe/sh. shlex.split's POSIX quoting rules are fine here since these are
+    # plain "docker compose ..." commands with no backslash-heavy paths embedded.
     if isinstance(command, list):
         cmd_list = command
         cmd_str_for_log = " ".join(command)
-        use_shell = False
     else:
         cmd_str_for_log = command
-        # shlex.split on POSIX systems safely handles string parameters/quoting
-        if platform.system() != "Windows":
-            try:
-                cmd_list = shlex.split(command)
-                use_shell = False
-            except Exception:
-                cmd_list = command
-                use_shell = True
-        else:
-            # On Windows, list split is less reliable for cmd/powershell execution. Use shell for raw strings.
-            cmd_list = command
-            use_shell = True
+        cmd_list = shlex.split(command)
 
     write_log(f"{description}: {cmd_str_for_log}", level="TRACE")
     prefix = "    | "
-    
+
     try:
         # Stream output line-by-line to prevent subprocess pipe deadlock
         process = subprocess.Popen(
             cmd_list,
-            shell=use_shell,
+            shell=False,
             cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
