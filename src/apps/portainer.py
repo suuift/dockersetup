@@ -17,7 +17,7 @@ class PortainerApp(BaseApp):
     image: portainer/portainer-ce:latest
     command: -H unix:///var/run/docker.sock
     ports:
-      - 9443:9443
+      - ${PORTAINER_PORT:-9443}:9443
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - $DOCKERDIR/appdata/portainer/data:/data

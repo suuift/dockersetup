@@ -20,5 +20,5 @@ class CalibreWebApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/config
     ports:
-      - 8084:8083
+      - ${{CALIBRE_WEB_PORT:-8084}}:8083
 """

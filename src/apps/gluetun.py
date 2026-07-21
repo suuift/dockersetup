@@ -45,5 +45,5 @@ class GluetunApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/gluetun:/gluetun
     ports:
-      - 8000:8000
+      - ${GLUETUN_PORT:-8000}:8000
 """

@@ -26,5 +26,5 @@ class NextcloudApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/var/var/html
     ports:
-      - 8082:80
+      - ${{NEXTCLOUD_PORT:-8082}}:80
 """

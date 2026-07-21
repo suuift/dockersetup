@@ -26,7 +26,7 @@ class MariadbAdminerApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/mariadb/config:/config
     ports:
-      - 3306:3306
+      - ${MARIADB_ADMINER_PORT:-3306}:3306
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s

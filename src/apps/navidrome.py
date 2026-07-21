@@ -25,5 +25,5 @@ class NavidromeApp(BaseApp):
       - $DOCKERDIR/appdata/navidrome/data:/data
       - $DATADRIVE/music:/music:ro
     ports:
-      - 4533:4533
+      - ${NAVIDROME_PORT:-4533}:4533
 """

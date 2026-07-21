@@ -27,5 +27,5 @@ class AudiobookshelfApp(BaseApp):
       - $DATADRIVE/books:/books
       - $DATADRIVE/podcasts:/podcasts
     ports:
-      - 13378:80
+      - ${AUDIOBOOKSHELF_PORT:-13378}:80
 """

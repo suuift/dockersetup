@@ -28,5 +28,5 @@ class ScrutinyApp(BaseApp):
       - $DOCKERDIR/appdata/scrutiny/config:/opt/scrutiny/config
       - $DOCKERDIR/appdata/scrutiny/influxdb:/opt/scrutiny/influxdb
     ports:
-      - 8086:8080
+      - ${SCRUTINY_PORT:-8086}:8080
 """

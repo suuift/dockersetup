@@ -20,5 +20,5 @@ class SearxngApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/etc/searxng
     ports:
-      - 8087:8080
+      - ${{SEARXNG_PORT:-8087}}:8080
 """

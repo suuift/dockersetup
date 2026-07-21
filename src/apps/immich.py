@@ -20,5 +20,5 @@ class ImmichApp(BaseApp):
       - $DOCKERDIR/appdata/immich/data:/config
       - $DATADRIVE/photos:/photos
     ports:
-      - 2283:3001
+      - ${IMMICH_PORT:-2283}:3001
 """

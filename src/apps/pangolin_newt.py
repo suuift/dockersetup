@@ -25,7 +25,7 @@ class PangolinNewtApp(BaseApp):
     <<: *common-keys-apps
     ports:
       - 80:80/tcp
-      - 443:443/tcp
+      - ${PANGOLIN_NEWT_PORT:-443}:443/tcp
     volumes:
       - ${DEPLOY_DIR}/appdata/pangolin:/data
 

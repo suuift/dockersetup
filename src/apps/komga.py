@@ -20,5 +20,5 @@ class KomgaApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/config
     ports:
-      - 8088:8080
+      - ${{KOMGA_PORT:-8088}}:8080
 """

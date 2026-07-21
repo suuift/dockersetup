@@ -24,5 +24,5 @@ class DocmostApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/app/data
     ports:
-      - 3006:3000
+      - ${{DOCMOST_PORT:-3006}}:3000
 """

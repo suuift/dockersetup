@@ -20,5 +20,5 @@ class MealieApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/app/data
     ports:
-      - 9005:9000
+      - ${{MEALIE_PORT:-9005}}:9000
 """

@@ -18,5 +18,5 @@ class ItToolsApp(BaseApp):
     container_name: it-tools
     <<: *common-keys-apps
     ports:
-      - 8086:80
+      - ${{IT_TOOLS_PORT:-8086}}:80
 """

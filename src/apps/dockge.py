@@ -17,7 +17,7 @@ class DockgeApp(BaseApp):
     container_name: dockge
     restart: unless-stopped
     ports:
-      - 5001:5001
+      - ${DOCKGE_PORT:-5001}:5001
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - $DOCKERDIR/appdata/dockge/data:/app/data

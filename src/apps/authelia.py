@@ -20,5 +20,5 @@ class AutheliaApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/config
     ports:
-      - 9091:9090
+      - ${{AUTHELIA_PORT:-9091}}:9090
 """

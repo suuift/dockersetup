@@ -23,5 +23,5 @@ class FireflyIiiApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/var/www/html/storage
     ports:
-      - 8089:8080
+      - ${{FIREFLY_III_PORT:-8089}}:8080
 """

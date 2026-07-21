@@ -22,7 +22,7 @@ class SyncthingApp(BaseApp):
       - $DOCKERDIR/appdata/syncthing/config:/config
       - $DATADRIVE/music:/data
     ports:
-      - 8384:8384
+      - ${SYNCTHING_PORT:-8384}:8384
       - 22000:22000/tcp
       - 22000:22000/udp
       - 21027:21027/udp

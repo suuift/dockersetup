@@ -21,7 +21,7 @@ class SabnzbdApp(BaseApp):
       - $DATADRIVE/downloads:/downloads
       - $DATADRIVE/downloads/incomplete:/incompletedownloads
     ports:
-      - 8080:8080
+      - ${SABNZBD_PORT:-8080}:8080
     environment:
       <<: *default-tz-puid-pgid
 """
@@ -81,13 +81,18 @@ class SabnzbdApp(BaseApp):
 
             if not sso_enabled and http_pass:
                 write_step("Injecting Authentication for SABnzbd...")
-                if os.path.exists(sab_ini):
+                # Configure via SABnzbd's own set_config API: editing
+                # sabnzbd.ini on disk does NOT affect the running process,
+                # and SAB rewrites the file from memory on shutdown, silently
+                # discarding file edits (found in real-world validation - the
+                # *arr link tests were 403ing against the stale whitelist).
+                if keys.get(self.key):
                     try:
-                        with open(sab_ini, "r", encoding="utf-8") as f:
-                            ini_content = f.read()
-
-                        new_ini = re.sub(r"^username\s*=.*", f"username = {http_user}", ini_content, flags=re.MULTILINE)
-                        new_ini = re.sub(r"^password\s*=.*", f"password = {http_pass}", new_ini, flags=re.MULTILINE)
+                        from src.apps.stitch_helpers import resolve_port
+                        from urllib.parse import quote
+                        sab_key = keys[self.key]
+                        sab_port = resolve_port(self.key, self.port)
+                        sab_api = f"http://localhost:{sab_port}/api"
 
                         whitelist_entries = ["sabnzbd", "localhost", "127.0.0.1"]
                         lan_network = os.getenv("LAN_NETWORK", "").strip()
@@ -98,20 +103,29 @@ class SabnzbdApp(BaseApp):
                                 whitelist_entries.append(str(net.network_address))
                             except ValueError:
                                 write_log(f"LAN_NETWORK '{lan_network}' is not a valid network; not added to SABnzbd host whitelist.", level="DEBUG")
-                        else:
-                            write_log("No LAN_NETWORK configured; SABnzbd host whitelist limited to local hostnames.", level="DEBUG")
 
-                        whitelist_value = f"host_whitelist = {', '.join(whitelist_entries)}"
-                        if "host_whitelist" in new_ini:
-                            new_ini = re.sub(r"^host_whitelist\s*=.*", whitelist_value, new_ini, flags=re.MULTILINE)
-                        else:
-                            if "[misc]" in new_ini:
-                                new_ini = new_ini.replace("[misc]", f"[misc]\n{whitelist_value}")
-                            else:
-                                new_ini += f"\n{whitelist_value}\n"
-
-                        with open(sab_ini, "w", encoding="utf-8") as f:
-                            f.write(new_ini)
+                        settings = {
+                            "username": http_user,
+                            "password": http_pass,
+                            "host_whitelist": ",".join(whitelist_entries),
+                        }
+                        for keyword, value in settings.items():
+                            res = rest_invoker(
+                                f"{sab_api}?mode=set_config&section=misc&keyword={keyword}&value={quote(str(value))}&apikey={sab_key}&output=json",
+                                method="GET"
+                            )
+                            # A wrong URL yields an HTML redirect that would
+                            # otherwise masquerade as success - require real
+                            # JSON confirmation from SAB.
+                            if not (isinstance(res, dict) and "config" in res):
+                                raise RuntimeError(f"SABnzbd set_config for '{keyword}' did not return JSON confirmation")
+                        # The *arr download-client link validates its category
+                        # against SABnzbd - ensure the standard ones exist.
+                        for cat in ("tv", "movies", "music"):
+                            rest_invoker(
+                                f"{sab_api}?mode=set_config&section=categories&name={cat}&dir={cat}&apikey={sab_key}&output=json",
+                                method="GET"
+                            )
                         results.append("Secured SABnzbd and configured host whitelist")
                     except Exception as e:
                         write_log(f"Failed to write SABnzbd configurations: {str(e)}", level="WARN")

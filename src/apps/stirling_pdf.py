@@ -20,5 +20,5 @@ class StirlingPdfApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/usr/share/tessdata
     ports:
-      - 8085:8080
+      - ${{STIRLING_PDF_PORT:-8085}}:8080
 """

@@ -24,5 +24,5 @@ class SeafileApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/shared
     ports:
-      - 8083:80
+      - ${{SEAFILE_PORT:-8083}}:80
 """

@@ -24,5 +24,5 @@ class MongodbMongoExpressApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/mongodb/data:/data/db
     ports:
-      - 27017:27017
+      - ${MONGODB_MONGO_EXPRESS_PORT:-27017}:27017
 """

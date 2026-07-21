@@ -29,6 +29,6 @@ class AuthentikApp(BaseApp):
       - {self.get_appdata_dir()}/media:/media
       - {self.get_appdata_dir()}/templates:/templates
     ports:
-      - 9002:9000
+      - ${{AUTHENTIK_PORT:-9002}}:9000
       - 9443:9443
 """

@@ -20,5 +20,5 @@ class UptimeKumaApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/app/data
     ports:
-      - 3001:3001
+      - ${{UPTIME_KUMA_PORT:-3001}}:3001
 """

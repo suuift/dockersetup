@@ -27,5 +27,5 @@ class SlskdApp(BaseApp):
       - $DATADRIVE/downloads/slskd:/app/downloads
     ports:
       - 50300:50300
-      - 5030:5030
+      - ${SLSKD_PORT:-5030}:5030
 """

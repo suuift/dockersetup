@@ -20,5 +20,5 @@ class TriliumApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/home/node/trilium-data
     ports:
-      - 8091:8080
+      - ${{TRILIUM_PORT:-8091}}:8080
 """

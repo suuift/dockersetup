@@ -24,6 +24,6 @@ class KasmApp(BaseApp):
       - $DOCKERDIR/appdata/kasm/config:/config
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
-      - 6901:6901
+      - ${KASM_PORT:-6901}:6901
       - 4430:443
 """

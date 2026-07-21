@@ -21,5 +21,5 @@ class HkserverApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/HKMP
     ports:
-      - 2222:2222/udp
+      - ${{HKSERVER_PORT:-2222}}:2222/udp
 """

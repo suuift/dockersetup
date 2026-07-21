@@ -21,5 +21,5 @@ class DashyApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/app/public
     ports:
-      - 8095:80
+      - ${{DASHY_PORT:-8095}}:80
 """

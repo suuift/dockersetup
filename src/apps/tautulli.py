@@ -19,7 +19,7 @@ class TautulliApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/tautulli/config:/config
     ports:
-      - 8181:8181
+      - ${TAUTULLI_PORT:-8181}:8181
     environment:
       <<: *default-tz-puid-pgid
 """

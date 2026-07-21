@@ -21,5 +21,5 @@ class FileflowsApp(BaseApp):
       - {self.get_appdata_dir()}/Data:/app/Data
       - {self.get_appdata_dir()}/Logs:/app/Logs
     ports:
-      - 5001:5000
+      - ${{FILEFLOWS_PORT:-5001}}:5000
 """

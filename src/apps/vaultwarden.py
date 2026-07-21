@@ -22,5 +22,5 @@ class VaultwardenApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/vaultwarden/data:/data
     ports:
-      - 8083:80
+      - ${VAULTWARDEN_PORT:-8083}:80
 """

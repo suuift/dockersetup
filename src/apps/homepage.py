@@ -17,7 +17,7 @@ class HomepageApp(BaseApp):
     container_name: homepage
     <<: *common-keys-apps
     ports:
-      - 3000:3000
+      - ${HOMEPAGE_PORT:-3000}:3000
     volumes:
       - $DOCKERDIR/appdata/homepage/config:/app/config
       - /var/run/docker.sock:/var/run/docker.sock

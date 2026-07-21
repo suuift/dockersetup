@@ -20,5 +20,5 @@ class ChangedetectionApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/datastore
     ports:
-      - 5002:5000
+      - ${{CHANGEDETECTION_PORT:-5002}}:5000
 """

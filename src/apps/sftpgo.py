@@ -21,6 +21,6 @@ class SftpgoApp(BaseApp):
       - {self.get_appdata_dir()}/data:/srv/sftpgo
       - {self.get_appdata_dir()}/config:/var/lib/sftpgo
     ports:
-      - 8092:8080
+      - ${{SFTPGO_PORT:-8092}}:8080
       - 2022:2022
 """

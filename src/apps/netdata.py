@@ -29,5 +29,5 @@ class NetdataApp(BaseApp):
       - /sys:/host/sys:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     ports:
-      - 19999:19999
+      - ${{NETDATA_PORT:-19999}}:19999
 """

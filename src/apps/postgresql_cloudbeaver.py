@@ -25,7 +25,7 @@ class PostgresqlCloudbeaverApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/postgres/data:/var/lib/postgresql/data
     ports:
-      - 5432:5432
+      - ${POSTGRESQL_CLOUDBEAVER_PORT:-5432}:5432
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d mediadb"]
       interval: 10s

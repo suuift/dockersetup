@@ -21,5 +21,5 @@ class HomeAssistantApp(BaseApp):
       - {self.get_appdata_dir()}:/config
       - /run/dbus:/run/dbus:ro
     ports:
-      - 8123:8123
+      - ${{HOME_ASSISTANT_PORT:-8123}}:8123
 """

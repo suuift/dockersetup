@@ -21,5 +21,5 @@ class DokployApp(BaseApp):
       - {self.get_appdata_dir()}:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
     ports:
-      - 3005:3000
+      - ${{DOKPLOY_PORT:-3005}}:3000
 """

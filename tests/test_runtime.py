@@ -257,7 +257,7 @@ def test_deploy_stacks_pull_failure(mock_conflict, mock_run, mock_invoke):
     with pytest.raises(RuntimeError):
         deploy_stacks()
 
-@patch("src.utils.uninstall.subprocess.run")
+@patch("src.utils.stack_ops.subprocess.run")
 @patch("src.utils.uninstall.safe_confirm")
 def test_uninstall_workflow(mock_confirm, mock_run):
     from src.utils.uninstall import main as uninstall_main
@@ -576,7 +576,7 @@ def test_deployment_dir_rejects_project_root_and_system_paths(monkeypatch, tmp_p
     assert is_unsafe_deployment_dir(str(tmp_path), project_root) is False
 
 
-@patch("src.utils.uninstall.subprocess.run")
+@patch("src.utils.stack_ops.subprocess.run")
 @patch("src.utils.uninstall.safe_confirm")
 def test_uninstall_refuses_unmanaged_directory(mock_confirm, mock_run):
     """
@@ -604,7 +604,7 @@ def test_uninstall_refuses_unmanaged_directory(mock_confirm, mock_run):
     assert os.path.exists(os.path.join(TEST_DEPLOY_DIR, "stacks"))
 
 
-@patch("src.utils.uninstall.subprocess.run")
+@patch("src.utils.stack_ops.subprocess.run")
 @patch("src.utils.uninstall.safe_confirm")
 def test_uninstall_accepts_managed_directory(mock_confirm, mock_run):
     """

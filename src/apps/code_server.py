@@ -20,5 +20,5 @@ class CodeServerApp(BaseApp):
     volumes:
       - {self.get_appdata_dir()}:/config
     ports:
-      - 8443:8443
+      - ${{CODE_SERVER_PORT:-8443}}:8443
 """

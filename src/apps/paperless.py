@@ -20,5 +20,5 @@ class PaperlessApp(BaseApp):
       - $DOCKERDIR/appdata/paperless/data:/data
       - $DATADRIVE/documents:/documents
     ports:
-      - 8010:8000
+      - ${PAPERLESS_PORT:-8010}:8000
 """

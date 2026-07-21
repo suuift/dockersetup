@@ -21,5 +21,5 @@ class BeszelApp(BaseApp):
       - {self.get_appdata_dir()}:/beszel_data
       - /var/run/docker.sock:/var/run/docker.sock:ro
     ports:
-      - 8090:8090
+      - ${{BESZEL_PORT:-8090}}:8090
 """
