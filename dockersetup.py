@@ -242,6 +242,111 @@ def get_deployment_dir_interactive(project_root: str, required: bool = True) -> 
 
     return norm_path
 
+def _get_cli_arg(flag: str):
+    """Minimal flag-value parser (`--flag value` or `--flag=value`), matching
+    the existing lightweight sys.argv checks in this file rather than
+    introducing a new argparse dependency mid-flow."""
+    for i, arg in enumerate(sys.argv):
+        if arg == flag and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def run_unattended(config_path: str, project_root: str) -> int:
+    """Answer-file (--config) unattended install path: validates the config,
+    feeds it into metadata/env, then runs the standard pipeline with zero
+    prompts. Returns a process exit code (0 = PASS, 1 = PARTIAL/FAIL/error)."""
+    from src.modules.answer_file import load_answer_file, apply_answer_file
+    from src.utils.state import get_metadata
+
+    try:
+        answer = load_answer_file(config_path)
+    except ValueError as e:
+        console.print(f"[!] {str(e)}", style="bold red")
+        return 1
+
+    try:
+        d_dir = apply_answer_file(answer)
+    except ValueError as e:
+        console.print(f"[!] {str(e)}", style="bold red")
+        return 1
+
+    set_log_path(d_dir)
+    write_log(f"Initializing unattended install at {d_dir}...", level="INFO", clear=True)
+
+    try:
+        from src.modules.preflight import run_system_preflight
+        from src.modules.deploy_preflight import run_deploy_preflight
+        from src.modules.env_wizard import configure_environment
+        from src.modules.directories import setup_directories
+        from src.modules.network import setup_networks
+        from src.modules.compose_build import build_compose_stacks
+        from src.modules.deploy_start import deploy_stacks
+        from src.modules.auto_configure import auto_stitch_services
+        from src.modules.verify_deploy import run_verification
+
+        run_system_preflight()
+        if not run_deploy_preflight():
+            console.print("[!] SETUP FAILED: deploy preflight declined (e.g. unresolved port conflicts).", style="bold red")
+            return 1
+        configure_environment()
+        setup_directories()
+        setup_networks()
+        build_compose_stacks()
+        deploy_stacks()
+        auto_stitch_services()
+
+        report = run_verification()
+
+        # Apply env-var secret generation the answer file requested via
+        # its "generate" sentinel, then re-sync so stacks pick it up (the
+        # HTTP password generation is already handled inside
+        # configure_environment for headless runs).
+
+        console.print(f"\nUnattended install finished at {d_dir}", style="cyan")
+        console.print(f"Verification result: {report['summary']}", style="cyan")
+        return 0 if report["summary"] == "PASS" else 1
+    except Exception as e:
+        import traceback
+        err_msg = traceback.format_exc()
+        write_log(f"Fatal error in unattended setup execution: {err_msg}", level="ERROR")
+        console.print(f"\n[!] SETUP FAILED\nReason: {str(e)}", style="bold red")
+        console.print(f"Please check the log for details: {get_log_path()}", style="grey50")
+        return 1
+
+
+def run_generate_config(project_root: str) -> int:
+    """--generate-config: dumps a commented sample YAML capturing the
+    current deployment's selections (if any) for reuse."""
+    from src.modules.answer_file import generate_sample_config
+    from src.utils.state import get_metadata
+
+    output_path = _get_cli_arg("--generate-config")
+    if not output_path or output_path.startswith("--"):
+        output_path = "dockersetup-answers.yml"
+
+    deploy_dir = os.environ.get("DEPLOY_DIR")
+    metadata = {}
+    env_vars = {}
+    if deploy_dir:
+        os.environ["DEPLOY_DIR"] = deploy_dir
+        metadata = get_metadata()
+        env_path = resolve_path_slash(os.path.join(deploy_dir, ".env"))
+        if os.path.exists(env_path):
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    m = re.match(r"^([^#=]+)=(.*)$", line.strip())
+                    if m:
+                        env_vars[m.group(1).strip()] = m.group(2).strip()
+
+    written = generate_sample_config(output_path, metadata=metadata, env_vars=env_vars)
+    console.print(f"[✓] Sample answer file written to {written}", style="green")
+    console.print("[!] This file may contain secrets. Do not commit it to version control.", style="yellow")
+    return 0
+
+
 def main():
     try:
         # UTF-8 Console encoding
@@ -251,6 +356,15 @@ def main():
             pass
 
         project_root = get_project_root()
+
+        if any(a == "--generate-config" or a.startswith("--generate-config=") for a in sys.argv):
+            os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
+            sys.exit(run_generate_config(project_root))
+
+        config_path = _get_cli_arg("--config")
+        if config_path:
+            os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
+            sys.exit(run_unattended(config_path, project_root))
 
         # Check if we should route to GUI mode
         use_cli = "--cli" in sys.argv
@@ -281,6 +395,7 @@ def main():
             console.print("[1] Install / Reconfigure / Upgrade Stack")
             console.print("[2] Force Update All Containers (Existing Setup)")
             console.print("[3] Uninstall Stack")
+            console.print("[5] Verify Deployment")
             debug_label = "[ENABLED]" if debug_logging_enabled else "[DISABLED]"
             console.print(f"[4] Toggle Verbose (Debug) Logging {debug_label}")
             console.print("[Q] Exit")
@@ -399,37 +514,28 @@ def main():
                                                     write_log(f"Failed to compose down stack {stack}: {str(e)}", level="WARN")
 
                                 if proceed_cleanup:
-                                    import stat
-                                    def force_delete_fallback(func, path, exc_info):
-                                        try:
-                                            os.chmod(path, stat.S_IWRITE)
-                                            func(path)
-                                        except Exception:
-                                            pass
-
-                                    rmtree_opts = {}
-                                    if sys.version_info >= (3, 12):
-                                        rmtree_opts["onexc"] = force_delete_fallback
-                                    else:
-                                        rmtree_opts["onerror"] = force_delete_fallback
+                                    from src.utils.stack_ops import delete_stack_directories
 
                                     # Remove directories
                                     write_step("Deleting configuration and stack directories")
-                                    shutil.rmtree(stacks_dir, **rmtree_opts)
-                                    shutil.rmtree(resolve_path_slash(os.path.join(d_dir, "appdata")), **rmtree_opts)
-                                    
+                                    appdata_dir = resolve_path_slash(os.path.join(d_dir, "appdata"))
+                                    delete_stack_directories(d_dir, extra_dirs=[appdata_dir])
+
                                     # Double check residual files
                                     if os.path.exists(stacks_dir) or os.path.exists(os.path.join(d_dir, "appdata")):
                                         console.print("[!] Notice: Some locked or root-owned files could not be removed automatically. Please check permissions.", style="yellow")
                                 else:
                                     continue
-                                
+
                                 # Remove metadata and environment files
+                                from src.utils.state import restrict_file_permissions
                                 for file in [".metadata.json", ".env"]:
                                     file_p = resolve_path_slash(os.path.join(d_dir, file))
                                     if os.path.exists(file_p):
                                         try:
-                                            shutil.copy2(file_p, file_p + ".bak")
+                                            backup_p = file_p + ".bak"
+                                            shutil.copy2(file_p, backup_p)
+                                            restrict_file_permissions(backup_p)
                                             console.print(f"[Backup] Saved backup to {file}.bak", style="grey50")
                                         except Exception:
                                             pass
@@ -463,6 +569,7 @@ def main():
                     from src.modules.compose_build import build_compose_stacks
                     from src.modules.deploy_start import deploy_stacks
                     from src.modules.auto_configure import auto_stitch_services
+                    from src.modules.verify_deploy import run_verification
 
                     run_system_preflight()
                     select_services()
@@ -475,6 +582,7 @@ def main():
                     build_compose_stacks()
                     deploy_stacks()
                     auto_stitch_services()
+                    run_verification()
                 except Exception as e:
                     import traceback
                     err_msg = traceback.format_exc()
@@ -655,16 +763,13 @@ def main():
                 d_dir = get_deployment_dir_interactive(project_root)
                 if d_dir and os.path.exists(resolve_path_slash(os.path.join(d_dir, "stacks"))):
                     os.environ["DEPLOY_DIR"] = d_dir
-                    stacks_dir = resolve_path_slash(os.path.join(d_dir, "stacks"))
-                    for stack in os.listdir(stacks_dir):
-                        full_path = resolve_path_slash(os.path.join(stacks_dir, stack))
-                        if os.path.isdir(full_path):
-                            write_step(f"Updating Stack: {stack}")
-                            # Execute docker compose pull and up
-                            try:
-                                subprocess.run(["docker", "compose", "up", "-d", "--pull", "always", "--remove-orphans"], cwd=full_path, check=True)
-                            except Exception as e:
-                                write_log(f"Failed to update stack {stack}: {str(e)}", level="ERROR")
+                    from src.utils.stack_ops import force_update_all_stacks
+
+                    def _progress(msg):
+                        level = "ERROR" if msg.startswith("[ERROR]") else "INFO"
+                        write_log(msg, level=level)
+
+                    force_update_all_stacks(d_dir, progress_cb=_progress)
                     exit_script = True
                 else:
                     console.print("[!] Error: Deployment stacks not found.", style="red")
@@ -683,16 +788,23 @@ def main():
                         console.print("\n--- Uninstalling Stack ---", style="bold red")
                         confirm = safe_confirm("Are you sure you want to completely uninstall all services and docker stacks?", default=False)
                         if confirm:
-                            stacks_dir = resolve_path_slash(os.path.join(d_dir, "stacks"))
-                            for stack in os.listdir(stacks_dir):
-                                full_path = resolve_path_slash(os.path.join(stacks_dir, stack))
-                                if os.path.isdir(full_path):
-                                    subprocess.run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=full_path)
-                            shutil.rmtree(stacks_dir, ignore_errors=True)
+                            from src.utils.stack_ops import teardown_all_stacks, delete_stack_directories
+                            teardown_all_stacks(d_dir, remove_volumes=True, progress_cb=lambda msg: write_log(msg, level="INFO"))
+                            delete_stack_directories(d_dir)
                             console.print("Stacks and services successfully removed.", style="green")
                     exit_script = True
                 else:
                     console.print("[!] Error: Invalid deployment folder.", style="red")
+
+            elif choice == "5":
+                d_dir = get_deployment_dir_interactive(project_root, required=False)
+                if d_dir and os.path.exists(resolve_path_slash(os.path.join(d_dir, "stacks"))):
+                    os.environ["DEPLOY_DIR"] = d_dir
+                    from src.modules.verify_deploy import run_verification
+                    run_verification()
+                    exit_script = True
+                else:
+                    console.print("[!] Error: No deployment found at that folder to verify.", style="red")
 
     except Exception as e:
         import traceback

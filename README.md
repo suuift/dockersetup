@@ -120,6 +120,51 @@ Before starting, ensure your system meets the following criteria:
 
 ---
 
+## Unattended Install
+
+DockerSetup can run non-interactively from an "answer file" instead of the wizard - useful for scripted provisioning or repeat deployments.
+
+```bash
+# Capture the current deployment's selections as a starting point
+dockersetup.exe --generate-config my-answers.yml
+
+# Edit my-answers.yml, then run it
+dockersetup.exe --config my-answers.yml
+```
+
+**Answer file schema** (YAML):
+
+```yaml
+deploy_dir: C:/docker
+selected_services:
+  - sonarr
+  - radarr
+  - prowlarr
+env:
+  tz: UTC
+  puid: "1000"
+  pgid: "1000"
+  datadrive: D:/Media
+  http_username: admin
+  http_password: generate   # "generate" produces a random password, or set one directly
+flags:
+  seed_opt_in: false
+  skip_sections: []
+  auto_install: false       # if true, Docker/WSL2 installs proceed without prompting
+```
+
+Notes:
+
+*   `selected_services` keys are validated against the live plugin registry - an unknown key fails fast with the list of valid keys.
+*   Unknown top-level or `flags` keys are rejected outright, so a typo in a hand-edited file surfaces immediately instead of silently doing nothing.
+*   **This file can contain plaintext secrets.** `--generate-config` writes it with restrictive permissions (owner-only), but treat it like any other credentials file: don't commit it to version control.
+*   `--config` runs the full pipeline (preflight -> service selection -> environment -> directories -> networks -> compose build -> deploy -> stitching -> verification) with console output but zero prompts, then prints a `PASS` / `PARTIAL` / `FAIL` summary and exits with a matching status code (0 for `PASS`, 1 otherwise).
+*   If a Windows WSL2 install requires a reboot mid-setup, DockerSetup can register a one-time Windows `RunOnce` entry (under `auto_install: true`, or by confirming the interactive prompt) that automatically relaunches the same setup - with the same `--config` argument, if any - after your next login. The entry is cleared automatically on the next successful preflight.
+
+You can also verify an existing deployment at any time from the main menu (`Verify Deployment`), which checks each selected service's container status, HTTP responsiveness, and any auto-stitch results, and prints a color-coded report.
+
+---
+
 ## Service Catalog
 
 ### Minimal Setup (Core Media)

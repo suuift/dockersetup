@@ -55,7 +55,12 @@ def new_random_password(length: int = 24) -> str:
     chars = string.ascii_letters + string.digits + "!@#_-"
     return "".join(secrets.choice(chars) for _ in range(length))
 
-def get_validated_input(prompt: str, default: str, regex: str = None, error_msg: str = "") -> str:
+def get_validated_input(prompt: str, default: str, regex: str = None, error_msg: str = "", env_override_key: str = None) -> str:
+    if os.getenv("ANSWER_FILE_MODE") == "true" and env_override_key:
+        override = os.environ.get(env_override_key)
+        if override:
+            return override
+
     if os.getenv("DS_HEADLESS") == "true":
         return default
 
@@ -241,6 +246,11 @@ def select_timezone_interactive(detected_tz: str) -> str:
     if not detected_tz or detected_tz == "None":
         detected_tz = "UTC"
 
+    if os.getenv("ANSWER_FILE_MODE") == "true":
+        tz_override = os.environ.get("ANSWER_ENV_TZ")
+        if tz_override:
+            return tz_override
+
     if os.getenv("DS_HEADLESS") == "true":
         if detected_tz == "UTC":
             try:
@@ -375,14 +385,15 @@ def configure_environment() -> bool:
         fallback_gid = "1000"
     default_puid = os.environ.get("SUDO_UID", fallback_uid)
     default_pgid = os.environ.get("SUDO_GID", fallback_gid)
-    puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric")
-    pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric")
+    puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
+    pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
 
     # Management Credentials
-    http_user = get_validated_input("Management Username", "admin")
-    
+    http_user = get_validated_input("Management Username", "admin", env_override_key="ANSWER_ENV_HTTP_USERNAME")
+
     if os.getenv("DS_HEADLESS") == "true":
-        http_pass = new_random_password()
+        answer_pass = os.environ.get("ANSWER_ENV_HTTP_PASSWORD") if os.getenv("ANSWER_FILE_MODE") == "true" else None
+        http_pass = answer_pass if answer_pass else new_random_password()
     else:
         while True:
             check_keyboard_locks()
@@ -416,7 +427,7 @@ def configure_environment() -> bool:
     docker_dir = resolve_path_slash(deploy_dir)
     write_log(f"Docker Directory: {docker_dir}")
     default_drive_pool = "D:/Media" if platform.system() == "Windows" else resolve_path_slash(os.path.expanduser("~/media"))
-    drive_pool = resolve_path_slash(get_validated_input("Media folder directory", default_drive_pool))
+    drive_pool = resolve_path_slash(get_validated_input("Media folder directory", default_drive_pool, env_override_key="ANSWER_ENV_DATADRIVE"))
 
     # File browser extra mounts (Edge Case 16)
     extra_mounts = ""
@@ -562,23 +573,13 @@ def configure_environment() -> bool:
     write_log("Writing environment variables...", level="DEBUG")
     save_env_vars(vars_dict, file_path=env_file)
 
-    # Restrict permissions (Edge Case 7 - Windows NTFS icacls, Linux POSIX chmod)
-    if platform.system() == "Windows":
-        try:
-            # Query username
-            import getpass
-            username = getpass.getuser()
-            # Windows icacls hardening
-            subprocess.run(f'icacls "{env_file}" /inheritance:r /grant "{username}:F" /grant "*S-1-5-32-544:F"', shell=True, capture_output=True)
-            write_log("Restricted permissions on .env (NTFS icacls).", level="DEBUG")
-        except Exception as e:
-            write_log(f"Failed to set .env permissions via icacls: {str(e)}", level="WARN")
-    else:
-        try:
-            os.chmod(env_file, 0o600)
-            write_log("Restricted permissions on .env (POSIX chmod 600).", level="DEBUG")
-        except Exception as e:
-            write_log(f"Failed to set .env permissions via chmod: {str(e)}", level="WARN")
+    # Restrict permissions (Edge Case 7 - Windows NTFS icacls, Linux POSIX chmod).
+    # save_env_vars() already applies this via state.restrict_file_permissions(),
+    # but call it again explicitly here so this remains the documented,
+    # canonical place callers can point to for "how .env gets hardened".
+    from src.utils.state import restrict_file_permissions
+    restrict_file_permissions(env_file)
+    write_log("Restricted permissions on .env.", level="DEBUG")
 
     write_log(f".env file successfully synchronized in {docker_dir}", level="DEBUG")
     console.print("[✓] Environment configuration synchronized", style="green")

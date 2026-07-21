@@ -1,0 +1,261 @@
+"""Answer-file (unattended) install mode.
+
+Lets a deployment be driven entirely from a YAML config file instead of the
+interactive wizard: ``--config <path>`` feeds selections into the same
+metadata/env mechanisms the interactive flow uses, so the rest of the
+pipeline (preflight -> ... -> stitching) runs unchanged with zero prompts.
+
+The config file necessarily holds secrets (passwords, API keys) in plain
+text, so treat it like any other credentials file: keep it out of version
+control and restrict its permissions. ``--generate-config`` writes a
+commented sample capturing the *current* deployment's selections for reuse,
+and hardens the file's permissions on write.
+"""
+
+import os
+import platform
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, ValidationError, ConfigDict, field_validator
+from ruamel.yaml import YAML
+
+from src.utils.logger import write_log, console
+from src.utils.paths import resolve_path_slash
+
+yaml_rt = YAML()
+yaml_rt.preserve_quotes = True
+
+GENERATE_SENTINEL = "generate"
+
+
+class AnswerFileEnv(BaseModel):
+    """Environment-variable selections. Values are free-form strings; the
+    literal string "generate" is a sentinel meaning "generate a random
+    secret" (mirrors the interactive wizard's blank-password behavior)."""
+    model_config = ConfigDict(extra="allow")
+
+    tz: Optional[str] = None
+    puid: Optional[str] = None
+    pgid: Optional[str] = None
+    datadrive: Optional[str] = None
+    http_username: Optional[str] = None
+    http_password: Optional[str] = None
+
+
+class AnswerFileFlags(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    seed_opt_in: bool = False
+    skip_sections: List[str] = []
+    auto_install: bool = False
+
+
+class AnswerFile(BaseModel):
+    """Top-level schema for --config. Unknown keys raise a validation error
+    (extra="forbid") so typos in a hand-edited file fail loudly instead of
+    silently no-op'ing."""
+    model_config = ConfigDict(extra="forbid")
+
+    deploy_dir: str
+    selected_services: List[str]
+    env: AnswerFileEnv = AnswerFileEnv()
+    flags: AnswerFileFlags = AnswerFileFlags()
+
+    @field_validator("selected_services")
+    @classmethod
+    def _non_empty_services(cls, v):
+        if not v:
+            raise ValueError("selected_services must contain at least one service key")
+        return v
+
+
+def load_answer_file(path: str) -> AnswerFile:
+    """Parse and validate a --config YAML file. Raises ValueError with a
+    human-readable message on any schema/parse problem."""
+    if not os.path.exists(path):
+        raise ValueError(f"Config file not found: {path}")
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = yaml_rt.load(f)
+    except Exception as e:
+        raise ValueError(f"Failed to parse config file '{path}': {str(e)}")
+
+    if not raw:
+        raise ValueError(f"Config file '{path}' is empty")
+
+    try:
+        return AnswerFile.model_validate(dict(raw))
+    except ValidationError as e:
+        raise ValueError(f"Invalid config file '{path}':\n{str(e)}")
+
+
+def validate_selected_services(answer: AnswerFile) -> List[str]:
+    """Cross-checks selected_services against the live plugin registry.
+    Raises ValueError listing any unknown keys."""
+    from src.apps.loader import load_apps
+    apps = load_apps()
+    unknown = [s for s in answer.selected_services if s not in apps]
+    if unknown:
+        raise ValueError(
+            f"Unknown service key(s) in config: {', '.join(unknown)}. "
+            f"Valid keys: {', '.join(sorted(apps.keys()))}"
+        )
+    return answer.selected_services
+
+
+def apply_answer_file(answer: AnswerFile) -> str:
+    """Feeds an AnswerFile's selections into the existing metadata/env
+    mechanisms so the standard pipeline runs with zero prompts. Returns the
+    resolved deploy_dir. Sets DS_HEADLESS-equivalent env flags but leaves
+    normal console output (write_log/console.print) intact - this is
+    "non-interactive", not "silent"."""
+    from src.utils.state import get_metadata, set_metadata
+
+    deploy_dir = resolve_path_slash(answer.deploy_dir)
+    selected_services = validate_selected_services(answer)
+
+    os.environ["DEPLOY_DIR"] = deploy_dir
+    # Reuse the existing non-interactive code paths (they all gate on
+    # DS_HEADLESS) while keeping console output on, per the spec.
+    os.environ["DS_HEADLESS"] = "true"
+    os.environ["ANSWER_FILE_MODE"] = "true"
+    os.environ["SKIP_SELECTION"] = "false"
+    if answer.flags.auto_install:
+        os.environ["AUTO_INSTALL"] = "true"
+    else:
+        os.environ["AUTO_INSTALL"] = "false"
+
+    # Persist env.* values so headless env_wizard.configure_environment() can
+    # prefer them over its computed defaults (ANSWER_FILE_MODE-gated lookup).
+    # The "generate" sentinel is resolved to a concrete random secret now, so
+    # a stable value is available to env_wizard rather than the literal string.
+    from src.modules.env_wizard import new_random_password
+
+    env_overrides = {
+        "ANSWER_ENV_TZ": answer.env.tz,
+        "ANSWER_ENV_PUID": answer.env.puid,
+        "ANSWER_ENV_PGID": answer.env.pgid,
+        "ANSWER_ENV_DATADRIVE": answer.env.datadrive,
+        "ANSWER_ENV_HTTP_USERNAME": answer.env.http_username,
+        "ANSWER_ENV_HTTP_PASSWORD": answer.env.http_password,
+    }
+    for env_key, val in env_overrides.items():
+        if val is None:
+            continue
+        resolved = resolve_generated_value(str(val), new_random_password)
+        if resolved:
+            os.environ[env_key] = resolved
+
+    # set_metadata writes into deploy_dir, which setup_directories hasn't
+    # created yet at this point in the pipeline - create it now or the write
+    # fails silently and the whole run deploys zero services.
+    os.makedirs(deploy_dir, exist_ok=True)
+
+    metadata = get_metadata()
+    metadata["selected_services"] = selected_services
+    metadata["tier"] = "config"
+    metadata["seed_opt_in"] = bool(answer.flags.seed_opt_in)
+    set_metadata(metadata)
+
+    from src.utils.state import clear_metadata_cache
+    clear_metadata_cache()
+    persisted = get_metadata()
+    if persisted.get("selected_services") != selected_services:
+        raise RuntimeError(
+            f"Failed to persist service selections to {deploy_dir}/.metadata.json - "
+            "check directory permissions."
+        )
+
+    write_log(f"Answer file applied: {len(selected_services)} service(s) selected for {deploy_dir}", level="INFO")
+    console.print(f"[✓] Loaded config: {len(selected_services)} service(s) -> {deploy_dir}", style="green")
+
+    return deploy_dir
+
+
+def resolve_generated_value(value: Optional[str], generator) -> Optional[str]:
+    """Resolves the "generate" sentinel to a freshly generated secret,
+    otherwise passes the value through unchanged."""
+    if value is not None and value.strip().lower() == GENERATE_SENTINEL:
+        return generator()
+    return value
+
+
+def _restrict_file_permissions(file_path: str):
+    """Config files may hold plaintext secrets - lock them down like .env."""
+    if platform.system() != "Windows":
+        try:
+            os.chmod(file_path, 0o600)
+        except Exception:
+            pass
+    else:
+        try:
+            import getpass
+            import subprocess
+            username = getpass.getuser()
+            subprocess.run(
+                [
+                    "icacls", file_path,
+                    "/inheritance:r",
+                    "/grant", f"{username}:F",
+                    "/grant", "*S-1-5-32-544:F",
+                ],
+                capture_output=True
+            )
+        except Exception:
+            pass
+
+
+SAMPLE_CONFIG_HEADER = """\
+# DockerSetup answer file (unattended install config).
+#
+# WARNING: This file can contain PLAINTEXT SECRETS (passwords, API keys).
+# Treat it like a credentials file - do not commit it to version control,
+# and keep its file permissions restrictive.
+#
+# Usage: dockersetup.py --config this-file.yml
+#
+# Use the special value "generate" for any secret field to have DockerSetup
+# generate a fresh random value at install time (same behavior as leaving a
+# password blank in the interactive wizard).
+"""
+
+
+def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, env_vars: Dict[str, str] = None) -> str:
+    """Dumps a commented sample YAML capturing the *current* deployment's
+    selections (if any) for reuse, or a generic template if there is no
+    current deployment. Sets restrictive permissions on the written file
+    since it documents/holds secrets."""
+    metadata = metadata or {}
+    env_vars = env_vars or {}
+
+    selected_services = metadata.get("selected_services") or ["sonarr", "radarr", "prowlarr"]
+    deploy_dir = os.environ.get("DEPLOY_DIR") or ("C:/docker" if platform.system() == "Windows" else "/opt/docker")
+
+    def env_or(key, fallback):
+        return env_vars.get(key, fallback)
+
+    lines = [SAMPLE_CONFIG_HEADER]
+    lines.append(f"deploy_dir: {deploy_dir}")
+    lines.append("selected_services:")
+    for s in selected_services:
+        lines.append(f"  - {s}")
+    lines.append("env:")
+    lines.append(f"  tz: {env_or('TZ', 'UTC')}")
+    lines.append(f"  puid: \"{env_or('PUID', '1000')}\"")
+    lines.append(f"  pgid: \"{env_or('PGID', '1000')}\"")
+    lines.append(f"  datadrive: {env_or('DATADRIVE', 'D:/Media' if platform.system() == 'Windows' else '/media')}")
+    lines.append(f"  http_username: {env_or('HTTP_USERNAME', 'admin')}")
+    lines.append("  http_password: generate  # or set a plaintext password here")
+    lines.append("flags:")
+    lines.append(f"  seed_opt_in: {str(bool(metadata.get('seed_opt_in', False))).lower()}")
+    lines.append("  skip_sections: []")
+    lines.append("  auto_install: false  # if true, auto-installs Docker/WSL2 without prompting")
+    lines.append("")
+
+    content = "\n".join(lines)
+    output_path = resolve_path_slash(output_path)
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(content)
+    _restrict_file_permissions(output_path)
+    return output_path

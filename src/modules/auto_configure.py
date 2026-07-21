@@ -97,6 +97,85 @@ def wait_for_service(name: str, port: int, max_timeout_seconds: int = 180) -> bo
     console.print("[TIMEOUT]", style="yellow")
     return False
 
+# Apps that are is_configurable but have no extractable config-file API key
+# (FlareSolverr is keyless; qBittorrent auths with user/pass in its own
+# stitching) - attempting extraction for these only produces noise failures.
+KEYLESS_APPS = {"flaresolverr", "qbittorrent", "qbittorrent-vpn"}
+
+_KEY_CHECK_PATHS = {
+    "sonarr": "/api/v3/system/status",
+    "radarr": "/api/v3/system/status",
+    "lidarr": "/api/v1/system/status",
+    "prowlarr": "/api/v1/system/status",
+}
+
+def validate_or_refresh_key(svc: str, port: int, key: str, deploy_dir: str) -> str:
+    """Validates an extracted API key against the live service and returns a
+    WORKING key (possibly different from the input), or None.
+
+    Real-world finding: on first boot the *arr apps rewrite the seeded
+    config.xml with a freshly generated key, so a key extracted early can be
+    stale even though the file on disk is (by then) correct again. On 401,
+    re-read the key from disk and retry; restart the container only as a
+    last resort."""
+    path = _KEY_CHECK_PATHS.get(svc)
+    if not path:
+        return key
+
+    url = f"http://localhost:{port}{path}"
+
+    def _works(k: str) -> bool:
+        try:
+            invoke_robust_rest_method(url, method="GET", headers={"X-Api-Key": k}, max_retries=1)
+            return True
+        except Exception:
+            return False
+
+    if _works(key):
+        return key
+
+    # The app may still be rewriting its config on first boot - poll the
+    # on-disk key until it becomes valid (fresh reads pick up rotations).
+    deadline = time.time() + (5 if os.getenv("TEST_MODE") == "true" else 90)
+    while time.time() < deadline:
+        fresh = _get_api_key_once(svc, deploy_dir)
+        if fresh and _works(fresh):
+            if fresh != key:
+                write_log(f"{svc} rotated its API key on first boot; using the refreshed key.", level="INFO")
+            return fresh
+        if os.getenv("TEST_MODE") == "true":
+            return None
+        time.sleep(5)
+
+    # Last resort: restart so in-memory and on-disk state reconcile.
+    container = svc
+    try:
+        from src.apps.loader import load_apps
+        from src.apps.infra_helpers import get_container_name
+        app_obj = load_apps().get(svc)
+        if app_obj:
+            container = get_container_name(app_obj)
+    except Exception:
+        pass
+
+    write_log(f"{svc} still rejecting keys; restarting '{container}' to reconcile...", level="WARN")
+    try:
+        import subprocess
+        from src.utils.paths import get_clean_env
+        subprocess.run(["docker", "restart", container], check=True, capture_output=True, timeout=120, env=get_clean_env())
+    except Exception as e:
+        write_log(f"Failed to restart {container}: {str(e)}", level="WARN")
+        return None
+
+    wait_for_service(svc, port)
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        fresh = _get_api_key_once(svc, deploy_dir) or key
+        if _works(fresh):
+            return fresh
+        time.sleep(5)
+    return None
+
 def get_api_key(app: str, deploy_dir: str, max_attempts: int = 5, retry_delay: int = 3) -> str:
     """
     Extract an app's API key from its config file, retrying briefly since the
@@ -117,7 +196,12 @@ def _get_api_key_once(app: str, deploy_dir: str) -> str:
     if app == "sabnzbd":
         config_path = os.path.join(deploy_dir, "appdata", "sabnzbd", "config", "sabnzbd.ini")
     elif app == "tautulli":
-        config_path = os.path.join(deploy_dir, "appdata", "tautulli", "config.ini")
+        config_path = os.path.join(deploy_dir, "appdata", "tautulli", "config", "config.ini")
+        if not os.path.exists(config_path):
+            config_path = os.path.join(deploy_dir, "appdata", "tautulli", "config.ini")
+    elif app == "bazarr":
+        # Bazarr stores its key in YAML (config/config/config.yaml), not XML.
+        config_path = os.path.join(deploy_dir, "appdata", "bazarr", "config", "config", "config.yaml")
 
     if not os.path.exists(config_path):
         return None
@@ -137,6 +221,12 @@ def _get_api_key_once(app: str, deploy_dir: str) -> str:
             with open(config_path, "r", encoding="utf-8") as f:
                 for line in f:
                     match = re.match(r"^api_key\s*=\s*(.*)", line)
+                    if match:
+                        return match.group(1).strip()
+        elif app == "bazarr":
+            with open(config_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    match = re.match(r"^\s*apikey:\s*['\"]?([A-Za-z0-9]+)", line)
                     if match:
                         return match.group(1).strip()
         elif app == "tautulli":
@@ -220,7 +310,8 @@ def auto_link_jellyfin(deploy_dir: str, env_path: str) -> tuple:
     first-run setup wizard has already been completed (otherwise the auth
     endpoints reject requests). Returns (success: bool, message: str).
     """
-    base_url = "http://localhost:8096"
+    jf_port = os.getenv("JELLYFIN_PORT", "8096")
+    base_url = f"http://localhost:{jf_port}"
 
     username = os.getenv("JELLYFIN_USERNAME") or os.getenv("HTTP_USERNAME") or "admin"
     password = os.getenv("JELLYFIN_PASSWORD") or os.getenv("HTTP_PASSWORD") or ""
@@ -232,6 +323,31 @@ def auto_link_jellyfin(deploy_dir: str, env_path: str) -> tuple:
         f'MediaBrowser Client="DockerSetup", Device="HomeServer", '
         f'DeviceId="DockerSetup-MediaStack", Version="1.0"'
     )
+    startup_headers = {"Content-Type": "application/json", "X-Emby-Authorization": auth_header}
+
+    # Complete the first-run wizard programmatically if it hasn't been done -
+    # the /Startup/* endpoints are public only while the wizard is pending,
+    # so a 401/404 here just means it was already completed.
+    try:
+        invoke_robust_rest_method(f"{base_url}/Startup/Configuration", method="POST",
+                                  json_payload={"UICulture": "en-US", "MetadataCountryCode": "US",
+                                                "PreferredMetadataLanguage": "en"},
+                                  headers=startup_headers, max_retries=1)
+        invoke_robust_rest_method(f"{base_url}/Startup/User", method="GET",
+                                  headers=startup_headers, max_retries=1)
+        invoke_robust_rest_method(f"{base_url}/Startup/User", method="POST",
+                                  json_payload={"Name": username, "Password": password},
+                                  headers=startup_headers, max_retries=1)
+        invoke_robust_rest_method(f"{base_url}/Startup/RemoteAccess", method="POST",
+                                  json_payload={"EnableRemoteAccess": True,
+                                                "EnableAutomaticPortMapping": False},
+                                  headers=startup_headers, max_retries=1)
+        invoke_robust_rest_method(f"{base_url}/Startup/Complete", method="POST",
+                                  headers=startup_headers, max_retries=1)
+        write_log("Jellyfin first-run wizard completed automatically.", level="INFO")
+        time.sleep(3)
+    except Exception as e:
+        write_log(f"Jellyfin startup wizard skipped (likely already completed): {str(e)}", level="DEBUG")
 
     try:
         auth_res = invoke_robust_rest_method(
@@ -393,6 +509,9 @@ def auto_link_tautulli(deploy_dir: str, plex_token: str) -> tuple:
 def auto_stitch_services() -> bool:
     write_step("Running automated service configuration and stitching")
 
+    from src.utils.state import export_port_overrides
+    export_port_overrides()
+
     project_root = get_project_root()
     deploy_dir = get_deploy_dir()
     env_path = os.path.join(deploy_dir, ".env")
@@ -415,7 +534,8 @@ def auto_stitch_services() -> bool:
     for app in apps_dict.values():
         svc = app.key
         try:
-            env_port = os.getenv(f"{svc.replace('-', '_').replace(' (+goaccess)', '').upper()}_PORT")
+            from src.apps.stitch_helpers import port_env_key
+            env_port = os.getenv(port_env_key(svc))
             if env_port and env_port.isdigit():
                 port = int(env_port)
             else:
@@ -424,17 +544,24 @@ def auto_stitch_services() -> bool:
             port = 0
 
         if svc in selected and port > 0:
-            if svc in configurable_apps:
+            if svc in configurable_apps and svc not in KEYLESS_APPS:
                 write_step(f"Checking Service Availability: {svc}")
                 if wait_for_service(svc, port):
-                    key = get_api_key(svc, deploy_dir)
-                    if key:
-                        keys[svc] = key
-                        write_log(f"Extracted {svc} API Key.", level="INFO")
-                        env_key = f"{svc}_API_KEY".upper().replace("-", "_")
-                        set_env_var(env_key, key, file_path=env_path)
-                    else:
+                    # Slow first-boot writers (config.ini-based apps) need a
+                    # longer extraction window than the *arr config.xml seeds.
+                    attempts = 10 if svc in ("bazarr", "tautulli", "sabnzbd") else 5
+                    key = get_api_key(svc, deploy_dir, max_attempts=attempts)
+                    if not key:
                         stitch_failures.append(f"{svc}: could not extract API key after retries (config file may not have been written yet)")
+                    else:
+                        key = validate_or_refresh_key(svc, port, key, deploy_dir)
+                        if not key:
+                            stitch_failures.append(f"{svc}: live service rejected its API key even after refresh and restart")
+                        else:
+                            keys[svc] = key
+                            write_log(f"Extracted {svc} API Key.", level="INFO")
+                            env_key = f"{svc}_API_KEY".upper().replace("-", "_")
+                            set_env_var(env_key, key, file_path=env_path)
 
     # --- 2. Load Management Credentials ---
     http_user = "admin"

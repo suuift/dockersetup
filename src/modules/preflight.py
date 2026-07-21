@@ -19,6 +19,62 @@ def is_admin() -> bool:
 def _is_headless() -> bool:
     return os.getenv("DS_HEADLESS") == "true"
 
+def _should_auto_install() -> bool:
+    """Answer-file mode's `auto_install: true` flag: allows headless runs to
+    proceed through Docker/WSL2 install prompts instead of failing fast."""
+    return os.getenv("AUTO_INSTALL") == "true"
+
+RUNONCE_KEY = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+RUNONCE_VALUE_NAME = "DockerSetupResume"
+
+def _build_relaunch_command() -> str:
+    """Builds the command line to relaunch this setup (frozen exe or python
+    script) with the same --config argument, if one was passed."""
+    exe = sys.executable
+    parts = [f'"{exe}"']
+    if not getattr(sys, "frozen", False):
+        script = os.path.abspath(sys.argv[0])
+        parts.append(f'"{script}"')
+    if "--config" in sys.argv:
+        idx = sys.argv.index("--config")
+        if idx + 1 < len(sys.argv):
+            parts += ["--config", f'"{sys.argv[idx + 1]}"']
+    return " ".join(parts)
+
+def register_runonce_resume() -> bool:
+    """Registers a Windows RunOnce entry to relaunch this setup after the
+    next logon, for use when a WSL2 install requires a reboot mid-setup."""
+    if platform.system() != "Windows":
+        return False
+    try:
+        import winreg
+        cmd = _build_relaunch_command()
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY, 0, winreg.KEY_WRITE)
+        winreg.SetValueEx(key, RUNONCE_VALUE_NAME, 0, winreg.REG_SZ, cmd)
+        winreg.CloseKey(key)
+        write_log(f"Registered RunOnce resume entry: {cmd}", level="INFO")
+        return True
+    except Exception as e:
+        write_log(f"Failed to register RunOnce resume entry: {e}", level="WARN")
+        return False
+
+def clear_runonce_resume() -> None:
+    """Removes the RunOnce resume entry, if present. Called on every
+    successful preflight so a stale relaunch doesn't linger after setup
+    completes normally."""
+    if platform.system() != "Windows":
+        return
+    try:
+        import winreg
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY, 0, winreg.KEY_WRITE)
+        try:
+            winreg.DeleteValue(key, RUNONCE_VALUE_NAME)
+        except FileNotFoundError:
+            pass
+        winreg.CloseKey(key)
+    except Exception as e:
+        write_log(f"Failed to clear RunOnce resume entry: {e}", level="DEBUG")
+
 def _parse_wsl_status(raw_bytes: bytes) -> str:
     """
     `wsl --status`/`wsl -l -v` emit UTF-16LE (with BOM) on most systems, but
@@ -75,14 +131,18 @@ def _ensure_wsl2_ready() -> None:
         write_log("WSL2 is available", level="DEBUG")
         return
 
-    if _is_headless():
+    if _is_headless() and not _should_auto_install():
         raise RuntimeError(
             "WSL2 is not installed or not the default version. Docker Desktop requires it. "
-            "Run 'wsl --install --no-distribution' and reboot, then re-run this setup."
+            "Run 'wsl --install --no-distribution' and reboot, then re-run this setup. "
+            "(Set 'auto_install: true' in your answer file to allow this automatically.)"
         )
 
     write_log("WSL2 was not detected. Docker Desktop requires it to run on Windows.", level="WARN")
-    install = safe_confirm("Install WSL2 now (wsl --install --no-distribution)?", default=True)
+    if _is_headless():
+        install = True  # auto_install mode: proceed without prompting
+    else:
+        install = safe_confirm("Install WSL2 now (wsl --install --no-distribution)?", default=True)
     if not install:
         raise RuntimeError(
             "WSL2 is required for Docker Desktop on Windows. Please install it manually "
@@ -111,6 +171,23 @@ def _ensure_wsl2_ready() -> None:
         "Please reboot now, then re-run this setup.",
         level="WARN"
     )
+
+    do_resume = False
+    if _is_headless():
+        do_resume = _should_auto_install()
+    else:
+        do_resume = safe_confirm(
+            "Register this setup to automatically resume after your next reboot/login?",
+            default=True
+        )
+    if do_resume:
+        if register_runonce_resume():
+            write_log(
+                "Resume entry registered under HKCU RunOnce. Setup will automatically "
+                "relaunch after your next login.",
+                level="INFO"
+            )
+
     raise RuntimeError("A reboot is required to finish installing WSL2. Please reboot and re-run this setup.")
 
 def _offer_docker_install_windows() -> bool:
@@ -119,7 +196,7 @@ def _offer_docker_install_windows() -> bool:
     invocation pattern used for Git in src/utils/updater.py. Returns True if
     Docker was newly installed (caller should re-check availability).
     """
-    if _is_headless():
+    if _is_headless() and not _should_auto_install():
         return False
 
     if not shutil.which("winget"):
@@ -131,7 +208,10 @@ def _offer_docker_install_windows() -> bool:
         )
         return False
 
-    install = safe_confirm("Docker was not found. Install Docker Desktop now via winget?", default=True)
+    if _is_headless():
+        install = True
+    else:
+        install = safe_confirm("Docker was not found. Install Docker Desktop now via winget?", default=True)
     if not install:
         return False
 
@@ -175,7 +255,7 @@ def _detect_linux_distro() -> str:
         return ""
 
 def _offer_docker_install_linux() -> bool:
-    if _is_headless():
+    if _is_headless() and not _should_auto_install():
         return False
 
     distro = _detect_linux_distro()
@@ -194,10 +274,13 @@ def _offer_docker_install_linux() -> bool:
         )
         return False
 
-    install = safe_confirm(
-        "Docker was not found. Install it now via the official get.docker.com script?",
-        default=True
-    )
+    if _is_headless():
+        install = True
+    else:
+        install = safe_confirm(
+            "Docker was not found. Install it now via the official get.docker.com script?",
+            default=True
+        )
     if not install:
         return False
 
@@ -243,13 +326,16 @@ def _offer_docker_install_linux() -> bool:
                 pass
 
 def _offer_compose_plugin_install_linux() -> bool:
-    if _is_headless():
+    if _is_headless() and not _should_auto_install():
         return False
 
-    install = safe_confirm(
-        "Docker Compose V2 plugin was not found. Install it now via your package manager?",
-        default=True
-    )
+    if _is_headless():
+        install = True
+    else:
+        install = safe_confirm(
+            "Docker Compose V2 plugin was not found. Install it now via your package manager?",
+            default=True
+        )
     if not install:
         return False
 
@@ -357,7 +443,7 @@ def run_system_preflight() -> bool:
 
     # Auto-start logic if installed but not running
     if not daemon_running:
-        if os.getenv("TEST_MODE") == "true" or os.getenv("DS_HEADLESS") == "true":
+        if os.getenv("TEST_MODE") == "true" or (_is_headless() and not _should_auto_install()):
             raise RuntimeError("Docker daemon is offline. (Auto-start disabled in test/headless mode).")
 
         write_log("Docker daemon is offline. Attempting to start it...", level="WARN")
@@ -478,5 +564,6 @@ def run_system_preflight() -> bool:
         except Exception as e:
             write_log(f"Failed to query/write Long Paths Registry settings: {str(e)}", level="WARN")
 
+    clear_runonce_resume()
     console.print("[✓] System preflight checks completed", style="green")
     return True
