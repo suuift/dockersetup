@@ -389,6 +389,34 @@ class EnvFrame(BaseFrame):
                         row_idx += 1
 
         self._update_next_button_state()
+        self._bind_enter_key_navigation()
+
+    def _bind_enter_key_navigation(self):
+        """Keyboard-navigation parity: pressing Enter in any text-entry field
+        moves focus to the next field (in the same top-to-bottom order the
+        fields were built in), and pressing it in the last field submits
+        the page (same as clicking Next), provided the form currently
+        validates."""
+        focusable_widgets = [
+            w for w in self.env_entries.values()
+            if hasattr(w, "bind") and hasattr(w, "focus_set")
+        ]
+
+        def make_advance(index):
+            def _advance(event=None):
+                if index + 1 < len(focusable_widgets):
+                    focusable_widgets[index + 1].focus_set()
+                else:
+                    if all(self.field_validity.values()):
+                        self.controller.show_deploy_frame(from_next=True)
+                return "break"
+            return _advance
+
+        for i, widget in enumerate(focusable_widgets):
+            try:
+                widget.bind("<Return>", make_advance(i))
+            except Exception:
+                pass
 
     def _build_extra_mounts_section(self, row_idx, saved_env):
         """FileBrowser/CloudCmd GUI parity with the CLI wizard's EXTRA_MOUNTS

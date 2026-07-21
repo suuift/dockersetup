@@ -6,7 +6,7 @@ import subprocess
 import tkinter as tk
 import customtkinter as ctk
 from tkinter import messagebox
-from src.gui.base_frame import BaseFrame
+from src.gui.base_frame import BaseFrame, bind_escape_to_close
 from src.utils.paths import get_deploy_dir
 from src.utils.logger import set_log_path, write_log
 
@@ -148,7 +148,9 @@ class WelcomeFrame(BaseFrame):
                 
             def on_cancel():
                 dialog.destroy()
-                
+
+            bind_escape_to_close(dialog, on_close=on_cancel)
+
             btn_modify = ctk.CTkButton(dialog, text="Modify Selections (Re-run Wizard)", width=320, command=on_modify)
             btn_modify.pack(pady=5)
             

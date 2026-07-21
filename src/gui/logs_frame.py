@@ -151,11 +151,12 @@ class LogsFrame(BaseFrame):
         except Exception as e:
             lines = [f"[ERROR] Failed to read log file: {str(e)}\n"]
             
+        from src.utils.logger import is_verbose_log_line
+
         filtered_lines = []
         for line in lines:
-            if not show_verbose:
-                if "[DEBUG]" in line or "[TRACE]" in line:
-                    continue
+            if not show_verbose and is_verbose_log_line(line):
+                continue
             filtered_lines.append(line)
             
         self.logs_textbox.configure(state="normal")

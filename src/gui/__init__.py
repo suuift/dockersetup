@@ -61,6 +61,7 @@ from src.gui.env_frame import EnvFrame
 from src.gui.deploy_frame import DeployFrame
 from src.gui.logs_frame import LogsFrame
 from src.gui.summary_frame import SummaryFrame
+from src.gui.base_frame import bind_escape_to_close
 
 class DockerSetupGUI(ctk.CTk):
     def get_linux_dpi_scale(self) -> float:
@@ -854,3 +855,5 @@ class DockerSetupGUI(ctk.CTk):
 
         btn_close = ctk.CTkButton(dialog, text="Close", width=100, fg_color="transparent", border_width=1, command=dialog.destroy)
         btn_close.pack(pady=(0, 15))
+
+        bind_escape_to_close(dialog)

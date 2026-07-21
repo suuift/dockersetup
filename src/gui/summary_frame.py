@@ -8,10 +8,11 @@ import threading
 import tkinter as tk
 import customtkinter as ctk
 from tkinter import messagebox
-from src.gui.base_frame import BaseFrame
+from src.gui.base_frame import BaseFrame, bind_escape_to_close
 from src.utils.paths import get_deploy_dir, get_clean_env
 from src.utils.state import get_metadata, set_metadata
 from src.utils.clipboard import copy_to_clipboard
+from src.gui import actions as gui_actions
 
 class SummaryFrame(BaseFrame):
     def __init__(self, parent, controller):
@@ -33,11 +34,101 @@ class SummaryFrame(BaseFrame):
         self.tab_widgets = self.tabview.add("Widget Setup")
         self.tab_guide = self.tabview.add("Next Steps")
         
-        self.btn_diagram = ctk.CTkButton(self, text="View Interactive Topology Map", height=35, corner_radius=8, command=self.show_topology)
-        self.btn_diagram.grid(row=3, column=0, pady=(10, 0), sticky="w")
+        left_actions = ctk.CTkFrame(self, fg_color="transparent")
+        left_actions.grid(row=3, column=0, pady=(10, 0), sticky="w")
+
+        self.btn_diagram = ctk.CTkButton(left_actions, text="View Interactive Topology Map", height=35, corner_radius=8, command=self.show_topology)
+        self.btn_diagram.pack(side="left")
+
+        self.btn_force_update = ctk.CTkButton(left_actions, text="Force Update All Containers", height=35, corner_radius=8, fg_color="gray", hover_color="dimgray", command=self.confirm_force_update)
+        self.btn_force_update.pack(side="left", padx=(10, 0))
+
+        self.btn_uninstall = ctk.CTkButton(left_actions, text="Uninstall Stack", height=35, corner_radius=8, fg_color="#B33A3A", hover_color="#8B2A2A", command=self.confirm_uninstall)
+        self.btn_uninstall.pack(side="left", padx=(10, 0))
 
         self.btn_exit = ctk.CTkButton(self, text="Done & Exit", width=150, height=35, corner_radius=8, command=self.controller.destroy)
         self.btn_exit.grid(row=3, column=0, pady=(10, 0), sticky="e")
+
+    # ------------------------------------------------------------------
+    # Force Update / Uninstall - GUI-native equivalents of the CLI's
+    # "Force Update All Containers" and "Uninstall Stack" menu actions.
+    # See src/gui/actions.py for why these shell docker compose directly
+    # instead of importing dockersetup.py/uninstall.py.
+    # ------------------------------------------------------------------
+
+    def _make_progress_dialog(self, title, message):
+        dialog = ctk.CTkToplevel(self.controller)
+        dialog.title(title)
+        dialog.resizable(False, False)
+        self.controller.center_over_parent(dialog, 420, 150)
+
+        lbl_msg = ctk.CTkLabel(dialog, text=message, font=ctk.CTkFont(size=13), wraplength=380)
+        lbl_msg.pack(pady=(20, 10))
+
+        prog_bar = ctk.CTkProgressBar(dialog, width=320)
+        prog_bar.pack(pady=10)
+        prog_bar.configure(mode="indefinite")
+        prog_bar.start()
+        return dialog
+
+    def confirm_force_update(self):
+        deploy_dir = get_deploy_dir()
+        if not messagebox.askyesno(
+            "Force Update All Containers",
+            f"This will pull the latest images and recreate all containers in:\n{deploy_dir}\n\nContinue?"
+        ):
+            return
+
+        dialog = self._make_progress_dialog("Force Updating", "Pulling latest images and recreating containers...")
+        bind_escape_to_close(dialog)
+
+        def worker():
+            ok, failed = gui_actions.force_update_all(deploy_dir, log=lambda m: None)
+            def finish():
+                dialog.destroy()
+                if ok:
+                    messagebox.showinfo("Force Update Complete", "All stacks were updated and recreated successfully.")
+                else:
+                    messagebox.showwarning(
+                        "Force Update Finished With Errors",
+                        f"The following stacks failed to update: {', '.join(failed)}\n\nSee logs for details."
+                    )
+            self.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def confirm_uninstall(self):
+        deploy_dir = get_deploy_dir()
+        if not messagebox.askyesno(
+            "Uninstall Stack",
+            f"This will stop and remove all containers and delete stack configuration for:\n{deploy_dir}\n\n"
+            "This action cannot be undone (a .env backup will be kept). Continue?",
+            icon="warning"
+        ):
+            return
+
+        remove_volumes = messagebox.askyesno(
+            "Remove Docker Volumes?",
+            "Also permanently delete Docker named volumes?\n\n"
+            "This destroys any database/application state that was not saved to a host mount folder.",
+            icon="warning"
+        )
+
+        dialog = self._make_progress_dialog("Uninstalling", "Stopping containers and removing configuration...")
+        bind_escape_to_close(dialog)
+
+        def worker():
+            ok, msg = gui_actions.uninstall_all(deploy_dir, remove_volumes, log=lambda m: None)
+            def finish():
+                dialog.destroy()
+                if ok:
+                    messagebox.showinfo("Uninstall Complete", msg)
+                    self.controller.show_welcome_frame()
+                else:
+                    messagebox.showerror("Uninstall Failed", msg)
+            self.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def show_topology(self):
         from src.utils.diagram_generator import generate_and_show_diagram
@@ -64,10 +155,12 @@ class SummaryFrame(BaseFrame):
         scroll.grid_columnconfigure(0, weight=2)
         scroll.grid_columnconfigure(1, weight=1)
         scroll.grid_columnconfigure(2, weight=2)
-        
+
         from src.modules.auto_configure import test_port
         metadata = get_metadata()
         selected = metadata.get("selected_services", [])
+
+        self.build_last_verification_section(scroll, metadata)
         
         container_name_mapping = {
             "npm plus (+goaccess)": "nginx-proxy-manager-plus",
@@ -111,16 +204,18 @@ class SummaryFrame(BaseFrame):
             except Exception:
                 return False, default_p
                 
+        header_row = 1 if self._has_last_verification else 0
+
         lbl_header_svc = ctk.CTkLabel(scroll, text="Service Name", font=ctk.CTkFont(size=12, weight="bold"))
-        lbl_header_svc.grid(row=0, column=0, padx=10, pady=5, sticky="w")
-        
+        lbl_header_svc.grid(row=header_row, column=0, padx=10, pady=5, sticky="w")
+
         lbl_header_status = ctk.CTkLabel(scroll, text="Status", font=ctk.CTkFont(size=12, weight="bold"))
-        lbl_header_status.grid(row=0, column=1, padx=10, pady=5, sticky="w")
-        
+        lbl_header_status.grid(row=header_row, column=1, padx=10, pady=5, sticky="w")
+
         lbl_header_action = ctk.CTkLabel(scroll, text="Actions", font=ctk.CTkFont(size=12, weight="bold"))
-        lbl_header_action.grid(row=0, column=2, padx=10, pady=5, sticky="w")
-        
-        row_idx = 1
+        lbl_header_action.grid(row=header_row, column=2, padx=10, pady=5, sticky="w")
+
+        row_idx = header_row + 1
         for entry in self.controller.registry:
             if entry.key in selected:
                 default_port = int(entry.port) if entry.port and entry.port.isdigit() else 0
@@ -174,6 +269,102 @@ class SummaryFrame(BaseFrame):
                     
                 row_idx += 1
 
+    def build_last_verification_section(self, scroll, metadata):
+        """Renders metadata["last_verification"] - the structured smoke-test
+        report written by src.modules.verify_deploy.run_verification(), shaped
+        as {"summary": "PASS"/"PARTIAL"/"FAIL", "counts": {...}, "services":
+        [{"service", "status", "reason", ...}, ...]} - as a status table at
+        the top of the Service Status tab. Absent/malformed data is handled
+        gracefully - the section is simply skipped, and the normal
+        per-service status table below still renders."""
+        self._has_last_verification = False
+
+        last_verification = metadata.get("last_verification")
+        if not last_verification or not isinstance(last_verification, dict):
+            return
+
+        raw_services = last_verification.get("services")
+        entries = []
+        try:
+            if isinstance(raw_services, list):
+                for item in raw_services:
+                    if isinstance(item, dict) and item.get("service"):
+                        entries.append({
+                            "service": item.get("service"),
+                            "status": item.get("status", "unknown"),
+                            "reason": item.get("reason", ""),
+                        })
+        except Exception:
+            entries = []
+
+        if not entries:
+            return
+
+        self._has_last_verification = True
+
+        summary = str(last_verification.get("summary") or "").upper()
+        counts = last_verification.get("counts") if isinstance(last_verification.get("counts"), dict) else {}
+
+        section = ctk.CTkFrame(scroll, fg_color=["#F2F2F2", "#2B2B2B"], corner_radius=8)
+        section.grid(row=0, column=0, columnspan=3, padx=5, pady=(0, 15), sticky="ew")
+        section.grid_columnconfigure(0, weight=2)
+        section.grid_columnconfigure(1, weight=1)
+        section.grid_columnconfigure(2, weight=3)
+
+        summary_colors = {"PASS": "green", "PARTIAL": "yellow", "FAIL": "red"}
+        summary_color = summary_colors.get(summary, "gray")
+
+        counts_text = ""
+        if counts:
+            parts = []
+            for label in ("ok", "warn", "info", "fail"):
+                if label in counts:
+                    parts.append(f"{counts[label]} {label}")
+            if parts:
+                counts_text = " (" + ", ".join(parts) + ")"
+
+        lbl_title = ctk.CTkLabel(
+            section,
+            text=f"Last Smoke-Test Verification: {summary or 'UNKNOWN'}{counts_text}",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            text_color=summary_color,
+        )
+        lbl_title.grid(row=0, column=0, columnspan=3, padx=15, pady=(12, 8), sticky="w")
+
+        lbl_svc = ctk.CTkLabel(section, text="Service", font=ctk.CTkFont(size=11, weight="bold"))
+        lbl_svc.grid(row=1, column=0, padx=15, pady=2, sticky="w")
+        lbl_stat = ctk.CTkLabel(section, text="Result", font=ctk.CTkFont(size=11, weight="bold"))
+        lbl_stat.grid(row=1, column=1, padx=15, pady=2, sticky="w")
+        lbl_reason = ctk.CTkLabel(section, text="Reason", font=ctk.CTkFont(size=11, weight="bold"))
+        lbl_reason.grid(row=1, column=2, padx=15, pady=2, sticky="w")
+
+        status_colors = {
+            "ok": "green", "pass": "green", "passed": "green", "success": "green", "online": "green", "healthy": "green",
+            "warn": "orange", "warning": "orange",
+            "info": "#3B8ED0",
+            "fail": "red", "failed": "red", "error": "red",
+        }
+
+        r = 2
+        for entry in entries:
+            status_val = str(entry.get("status", "unknown"))
+            color = status_colors.get(status_val.strip().lower(), "red")
+
+            lbl_s = ctk.CTkLabel(section, text=str(entry.get("service", "")))
+            lbl_s.grid(row=r, column=0, padx=15, pady=3, sticky="w")
+
+            lbl_st = ctk.CTkLabel(section, text=status_val.upper(), text_color=color, font=ctk.CTkFont(weight="bold"))
+            lbl_st.grid(row=r, column=1, padx=15, pady=3, sticky="w")
+
+            lbl_rs = ctk.CTkLabel(section, text=str(entry.get("reason", "") or "-"), wraplength=320, justify="left")
+            lbl_rs.grid(row=r, column=2, padx=15, pady=3, sticky="w")
+
+            r += 1
+
+        # Bottom padding row inside the section
+        pad = ctk.CTkLabel(section, text="")
+        pad.grid(row=r, column=0, pady=(0, 6))
+
     def build_widgets_tab(self, tab):
         for w in tab.winfo_children():
             w.destroy()
@@ -190,16 +381,25 @@ class SummaryFrame(BaseFrame):
         if "plex" in selected:
             manual_services.append(("PLEX_TOKEN", "Plex API Token", "Open Plex -> Settings -> Web Client (General) -> 'Show Advanced' -> Scroll for Token."))
         if "jellyfin" in selected:
-            manual_services.append(("JELLYFIN_KEY", "Jellyfin API Key", "Open Jellyfin -> Dashboard -> API Keys -> Create key named 'Homepage'."))
+            manual_services.append(("JELLYFIN_KEY", "Jellyfin API Key", "Auto-provisioned during deployment. Fallback only: Open Jellyfin -> Dashboard -> API Keys -> Create key named 'Homepage'."))
         if "portainer" in selected:
-            manual_services.append(("PORTAINER_KEY", "Portainer API Token", "Open Portainer -> User Settings -> Access Tokens -> Create token."))
-            
+            manual_services.append(("PORTAINER_KEY", "Portainer API Token", "Auto-provisioned during deployment. Fallback only: Open Portainer -> User Settings -> Access Tokens -> Create token."))
+
         if not manual_services:
             lbl_no = ctk.CTkLabel(scroll, text="No services require manual API tokens for widget setup.", font=ctk.CTkFont(size=14, slant="italic"))
             lbl_no.pack(pady=50)
             return
-            
-        lbl_info = ctk.CTkLabel(scroll, text="Paste tokens below to display rich container widgets in your Homepage dashboard.", justify="left", font=ctk.CTkFont(size=12))
+
+        lbl_info = ctk.CTkLabel(
+            scroll,
+            text=(
+                "Jellyfin, Portainer, and Tautulli API tokens are now auto-provisioned during deployment "
+                "whenever possible. The fields below only need to be filled in manually if automatic "
+                "linking failed (e.g. the setup wizard wasn't complete, or the token creation window "
+                "expired) - use them to display rich container widgets in your Homepage dashboard."
+            ),
+            justify="left", wraplength=420, font=ctk.CTkFont(size=12)
+        )
         lbl_info.grid(row=0, column=0, columnspan=2, padx=10, pady=(5, 15), sticky="w")
         
         row_idx = 1

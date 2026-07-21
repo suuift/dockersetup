@@ -116,11 +116,12 @@ class DeployFrame(BaseFrame):
         except Exception as e:
             lines = [f"[ERROR] Failed to read log file: {str(e)}\n"]
             
+        from src.utils.logger import is_verbose_log_line
+
         filtered_lines = []
         for line in lines:
-            if not show_verbose:
-                if "[DEBUG]" in line or "[TRACE]" in line or ">>" in line:
-                    continue
+            if not show_verbose and is_verbose_log_line(line):
+                continue
             filtered_lines.append(line.rstrip())
             
         self.log_text.delete("1.0", tk.END)

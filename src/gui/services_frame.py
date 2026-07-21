@@ -1,7 +1,7 @@
 import tkinter as tk
 import customtkinter as ctk
 import webbrowser
-from src.gui.base_frame import BaseFrame
+from src.gui.base_frame import BaseFrame, bind_escape_to_close
 from src.utils.state import get_metadata
 from src.apps.loader import get_apps_list
 from src.modules.tier_select import MINIMAL_KEYS
@@ -622,7 +622,9 @@ class ServicesFrame(BaseFrame):
                 
             def on_back():
                 dialog.destroy()
-                
+
+            bind_escape_to_close(dialog, on_close=on_back)
+
             btn_confirm = ctk.CTkButton(btn_frame, text="Add Selected", width=120, command=on_confirm)
             btn_confirm.grid(row=0, column=0, padx=10)
             
