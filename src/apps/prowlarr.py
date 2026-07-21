@@ -74,7 +74,7 @@ class ProwlarrApp(BaseApp):
                         "tags": []
                     }
                     try:
-                        rest_invoker(p_url, method="POST", json_payload=payload)
+                        created = rest_invoker(p_url, method="POST", json_payload=payload)
                         results.append(f"Linked Prowlarr to {app}")
                     except Exception as e:
                         write_log(f"Failed to link Prowlarr to {app}: {str(e)}", level="WARN")
@@ -82,7 +82,11 @@ class ProwlarrApp(BaseApp):
                         continue
 
                     try:
-                        rest_invoker(p_test_url, method="POST", json_payload=payload)
+                        # The /test endpoint validates a full resource object -
+                        # use the server's own created object (with id/defaults),
+                        # not our creation payload (400s otherwise).
+                        test_payload = created if isinstance(created, dict) and created.get("id") else payload
+                        rest_invoker(p_test_url, method="POST", json_payload=test_payload)
                     except Exception as e:
                         record_failure(f"Prowlarr -> {app}: post-link connectivity test failed ({str(e)})")
 
@@ -110,19 +114,22 @@ class ProwlarrApp(BaseApp):
                         "name": "Sky-Of-Usenet (Free)",
                         "implementation": "Newznab",
                         "configContract": "NewznabSettings",
-                        "fields": [{"name": "baseUrl", "value": "https://skyofusenet.de"}]
+                        "fields": [{"name": "definitionFile", "value": "newznab"},
+                                   {"name": "baseUrl", "value": "https://skyofusenet.de"}]
                     },
                     {
                         "name": "NZBFinder (Free Tier)",
                         "implementation": "Newznab",
                         "configContract": "NewznabSettings",
-                        "fields": [{"name": "baseUrl", "value": "https://nzbfinder.ws"}]
+                        "fields": [{"name": "definitionFile", "value": "newznab"},
+                                   {"name": "baseUrl", "value": "https://nzbfinder.ws"}]
                     },
                     {
                         "name": "Tabula-Rasa (Free Tier)",
                         "implementation": "Newznab",
                         "configContract": "NewznabSettings",
-                        "fields": [{"name": "baseUrl", "value": "https://www.nzb-rasa.com"}]
+                        "fields": [{"name": "definitionFile", "value": "newznab"},
+                                   {"name": "baseUrl", "value": "https://www.nzb-rasa.com"}]
                     }
                 ]
 
@@ -131,13 +138,15 @@ class ProwlarrApp(BaseApp):
                         "name": "1337x",
                         "implementation": "Cardigann",
                         "configContract": "CardigannSettings",
-                        "fields": [{"name": "baseUrl", "value": "https://1337x.to"}]
+                        "fields": [{"name": "definitionFile", "value": "1337x"},
+                                   {"name": "baseUrl", "value": "https://1337x.to"}]
                     },
                     {
                         "name": "EZTV",
                         "implementation": "Cardigann",
                         "configContract": "CardigannSettings",
-                        "fields": [{"name": "baseUrl", "value": "https://eztv.re"}]
+                        "fields": [{"name": "definitionFile", "value": "eztv"},
+                                   {"name": "baseUrl", "value": "https://eztvx.to"}]
                     }
                 ]
 
@@ -155,13 +164,27 @@ class ProwlarrApp(BaseApp):
                         "enable": True,
                         "implementation": indexer["implementation"],
                         "configContract": indexer["configContract"],
-                        "fields": indexer["fields"]
+                        "fields": indexer["fields"],
+                        # Prowlarr rejects indexers without a sync profile
+                        # (400: 'App Profile Id' must be greater than '0')
+                        # and requires priority within 1-50 (default 25).
+                        "appProfileId": 1,
+                        "priority": 25,
                     }
                     try:
                         rest_invoker(prowlarr_indexers_url, method="POST", json_payload=payload)
                         results.append(f"Auto-seeded indexer: {indexer['name']}")
                     except Exception:
-                        pass
+                        # Prowlarr live-tests connectivity on create, and free
+                        # indexers change domains constantly - add anyway with
+                        # forceSave so the user gets the entry (Prowlarr will
+                        # flag it unhealthy in its own UI if it stays dead).
+                        try:
+                            rest_invoker(f"{prowlarr_indexers_url}&forceSave=true", method="POST", json_payload=payload)
+                            results.append(f"Auto-seeded indexer (unverified): {indexer['name']}")
+                        except Exception as e:
+                            write_log(f"Failed to seed indexer {indexer['name']}: {str(e)}", level="WARN")
+                            record_failure(f"Prowlarr: failed to seed free indexer '{indexer['name']}' ({str(e)})")
             else:
                 write_log("Skipping free indexer seeding (opt-in declined).", level="DEBUG")
 

@@ -19,7 +19,7 @@ class JellyfinApp(BaseApp):
     environment:
       <<: *default-tz-puid-pgid
     ports:
-      - 8096:8096
+      - ${JELLYFIN_PORT:-8096}:8096
     volumes:
       - $DOCKERDIR/appdata/jellyfin/config:/config
       - $DATADRIVE/tv:/tv
@@ -29,3 +29,58 @@ class JellyfinApp(BaseApp):
       - $DATADRIVE/audiobooks:/audiobooks
       - $DATADRIVE/books:/books
 """
+
+    def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
+        from src.utils.logger import write_log
+        from src.apps.stitch_helpers import record_failure
+        from src.utils.state import get_metadata
+        import os
+        results = []
+        api_key = os.getenv("JELLYFIN_KEY")
+        if not api_key or not api_key.strip():
+            write_log("Jellyfin: no JELLYFIN_KEY available yet, skipping library auto-creation.", level="DEBUG")
+            return results
+        api_key = api_key.strip()
+        base_url = "http://localhost:8096"
+        headers = {"X-Emby-Token": api_key}
+
+        metadata = get_metadata()
+        selected = metadata.get("selected_services", [])
+
+        libraries = [
+            ("Movies", "movies", "/movies"),
+            ("TV", "tvshows", "/tv"),
+        ]
+        if "lidarr" in selected or "navidrome" in selected:
+            libraries.append(("Music", "music", "/music"))
+
+        try:
+            existing = rest_invoker(f"{base_url}/Library/VirtualFolders", method="GET", headers=headers)
+        except Exception as e:
+            write_log(f"Jellyfin: could not list existing libraries: {str(e)}", level="DEBUG")
+            existing = None
+
+        existing_paths = set()
+        if isinstance(existing, list):
+            for folder in existing:
+                if isinstance(folder, dict):
+                    for loc in folder.get("Locations", []) or []:
+                        existing_paths.add(loc)
+
+        for name, collection_type, path in libraries:
+            if path in existing_paths:
+                write_log(f"Jellyfin library '{name}' ({path}) already exists; skipping.", level="DEBUG")
+                continue
+            try:
+                rest_invoker(
+                    f"{base_url}/Library/VirtualFolders?name={name}&collectionType={collection_type}"
+                    f"&paths={path}&refreshLibrary=true",
+                    method="POST",
+                    headers=headers,
+                )
+                results.append(f"Created Jellyfin library '{name}' at {path}")
+            except Exception as e:
+                write_log(f"Jellyfin: failed to create library '{name}': {str(e)}", level="WARN")
+                record_failure(f"Jellyfin library '{name}': creation failed ({str(e)})")
+
+        return results

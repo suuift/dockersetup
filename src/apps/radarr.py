@@ -28,7 +28,10 @@ class RadarrApp(BaseApp):
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log
-        from src.apps.stitch_helpers import stitch_arr_auth, ensure_root_folder, ensure_import_list, resolve_port, get_seed_opt_in
+        from src.apps.stitch_helpers import (
+            stitch_arr_auth, ensure_root_folder, ensure_import_list, resolve_port, get_seed_opt_in,
+            resolve_quality_profile_id, ensure_media_server_notification,
+        )
         import os
         results = []
         if self.key in keys:
@@ -39,6 +42,8 @@ class RadarrApp(BaseApp):
 
             stitch_arr_auth(self.name, base_url, headers, rest_invoker, results, rename_field="renameEpisodes")
             ensure_root_folder(base_url, headers, rest_invoker, "/movies", results, self.name)
+
+            quality_profile_id = resolve_quality_profile_id(base_url, headers, rest_invoker)
 
             plex_token = os.getenv("PLEX_TOKEN")
             if plex_token and plex_token.strip():
@@ -51,7 +56,7 @@ class RadarrApp(BaseApp):
                         "listType": "plex",
                         "implementation": "PlexWatchlistImport",
                         "configContract": "PlexWatchlistSettings",
-                        "qualityProfileId": 1,
+                        "qualityProfileId": quality_profile_id,
                         "rootFolderPath": "/movies",
                         "searchOnAdd": get_seed_opt_in(),
                         "minimumAvailability": "announced",
@@ -75,7 +80,7 @@ class RadarrApp(BaseApp):
                         "shouldMonitor": "all",
                         "implementation": "StevenLu",
                         "configContract": "StevenLuSettings",
-                        "qualityProfileId": 1,
+                        "qualityProfileId": quality_profile_id,
                         "rootFolderPath": "/movies",
                         "searchOnAdd": False,
                         "minimumAvailability": "announced",
@@ -95,5 +100,13 @@ class RadarrApp(BaseApp):
                     write_log(f"Failed to configure StevenLu list for Radarr: {str(e)}", level="WARN")
             else:
                 write_log("Skipping StevenLu list seeding (opt-in declined).", level="DEBUG")
+
+            if plex_token and plex_token.strip():
+                ensure_media_server_notification(base_url, headers, rest_invoker, results, self.name,
+                                                  "plex", "plex", 32400, plex_token.strip())
+            jellyfin_key = os.getenv("JELLYFIN_KEY")
+            if jellyfin_key and jellyfin_key.strip():
+                ensure_media_server_notification(base_url, headers, rest_invoker, results, self.name,
+                                                  "jellyfin", "jellyfin", 8096, jellyfin_key.strip())
 
         return results

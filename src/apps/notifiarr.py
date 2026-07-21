@@ -1,4 +1,17 @@
+from pydantic import BaseModel, Field
 from src.apps.base_app import BaseApp
+
+
+class NotifiarrConfig(BaseModel):
+    NOTIFIARR_API_KEY: str = Field(
+        default="",
+        description="Notifiarr.com Account API Key",
+        json_schema_extra={
+            "help_url": "https://notifiarr.com/panel/account",
+            "is_secret": True
+        }
+    )
+
 
 class NotifiarrApp(BaseApp):
     key = "notifiarr"
@@ -10,7 +23,7 @@ class NotifiarrApp(BaseApp):
     recommendations = []
     is_configurable = False
     has_widget = False
-    config_model = None
+    config_model = NotifiarrConfig
 
     def get_compose_template(self) -> str:
         return f"""  notifiarr:

@@ -23,6 +23,8 @@ class UnpackerrApp(BaseApp):
       - UN_SONARR_0_API_KEY=${{SONARR_API_KEY}}
       - UN_RADARR_0_URL=http://radarr:7878
       - UN_RADARR_0_API_KEY=${{RADARR_API_KEY}}
+      - UN_LIDARR_0_URL=http://lidarr:8686
+      - UN_LIDARR_0_API_KEY=${{LIDARR_API_KEY}}
     volumes:
       - {self.get_appdata_dir()}:/config
       - $DATADRIVE/downloads:/downloads

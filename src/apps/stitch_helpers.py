@@ -7,6 +7,7 @@ qbittorrent.py / qbittorrent_vpn.py / sabnzbd.py. Behavior-preserving refactor
 plus idempotency (GET-before-POST) and post-link /test verification.
 """
 import os
+import re
 from src.utils.logger import write_log
 
 # Legacy linuxserver/qbittorrent images defaulted to admin/adminadmin on first
@@ -89,14 +90,114 @@ def get_existing_names(list_url: str, rest_invoker) -> set:
     return set()
 
 
+def port_env_key(app_key: str) -> str:
+    """Canonical derivation of an app's host-port override env-var name from
+    its app key, e.g. "sonarr" -> "SONARR_PORT", "npm plus (+goaccess)" ->
+    "NPM_PLUS_PORT". Every call site that needs to read/write a *_PORT
+    override should derive the name via this function so they all agree.
+    """
+    key = app_key.replace(" (+goaccess)", "")
+    key = re.sub(r"[^A-Za-z0-9]+", "_", key)
+    key = key.strip("_").upper()
+    return f"{key}_PORT"
+
+
 def resolve_port(app_key: str, default_port: int) -> int:
     """Resolve the effective port for an app: {APP_KEY}_PORT env var if set
     and numeric, otherwise the app's declared default port."""
-    env_key = f"{app_key.replace('-', '_').upper()}_PORT"
+    env_key = port_env_key(app_key)
     env_port = os.getenv(env_key)
     if env_port and env_port.isdigit():
         return int(env_port)
     return int(default_port)
+
+
+def resolve_quality_profile_id(base_url: str, headers: dict, rest_invoker, preferred_names=None) -> int:
+    """
+    Fetch quality profiles from an *arr (GET /qualityprofile) and pick one by
+    a preferred-name list (case-insensitive substring match), falling back to
+    the first profile returned, and finally to 1 if the call fails entirely.
+    Replaces hardcoded qualityProfileId/activeProfileId=1 across plugins.
+    """
+    if preferred_names is None:
+        preferred_names = ["HD-1080p", "HD - 720p/1080p", "Any"]
+    try:
+        profiles = rest_invoker(f"{base_url}/qualityprofile", method="GET", headers=headers)
+        if isinstance(profiles, list) and profiles:
+            for wanted in preferred_names:
+                for profile in profiles:
+                    if isinstance(profile, dict) and wanted.lower() in str(profile.get("name", "")).lower():
+                        return profile.get("id", 1)
+            first = profiles[0]
+            if isinstance(first, dict) and "id" in first:
+                return first["id"]
+    except Exception as e:
+        write_log(f"Could not resolve quality profile at {base_url}: {str(e)}", level="DEBUG")
+    return 1
+
+
+def ensure_media_server_notification(base_url: str, headers: dict, rest_invoker, results: list, app_name: str,
+                                      server_kind: str, server_host: str, server_port: int, token_or_key: str,
+                                      use_ssl: bool = False):
+    """
+    Idempotent (by name) Plex/Emby(Jellyfin) media-server-connection creation
+    under an *arr's /notification endpoint, so imports trigger a library
+    refresh. server_kind is "plex" or "jellyfin".
+    """
+    if not token_or_key:
+        return
+    name = f"{server_kind.title()} (Auto)"
+    try:
+        existing = rest_invoker(f"{base_url}/notification", method="GET", headers=headers)
+        if isinstance(existing, list) and any(
+            isinstance(item, dict) and item.get("name", "").lower() == name.lower() for item in existing
+        ):
+            write_log(f"{app_name} already has a {server_kind} notification connection; skipping.", level="DEBUG")
+            return
+    except Exception as e:
+        write_log(f"Could not list existing notifications for {app_name}: {str(e)}", level="DEBUG")
+
+    if server_kind == "plex":
+        implementation = "PlexServer"
+        config_contract = "PlexServerSettings"
+        fields = [
+            {"name": "host", "value": server_host},
+            {"name": "port", "value": server_port},
+            {"name": "useSsl", "value": use_ssl},
+            {"name": "authToken", "value": token_or_key},
+        ]
+    else:
+        implementation = "Emby"
+        config_contract = "EmbySettings"
+        fields = [
+            {"name": "host", "value": server_host},
+            {"name": "port", "value": server_port},
+            {"name": "useSsl", "value": use_ssl},
+            {"name": "apiKey", "value": token_or_key},
+        ]
+
+    payload = {
+        "name": name,
+        "onGrab": False,
+        "onDownload": True,
+        "onUpgrade": True,
+        "onRename": True,
+        "onHealthIssue": False,
+        "supportsOnGrab": True,
+        "supportsOnDownload": True,
+        "supportsOnUpgrade": True,
+        "supportsOnRename": True,
+        "supportsOnHealthIssue": False,
+        "implementation": implementation,
+        "configContract": config_contract,
+        "fields": fields,
+    }
+    try:
+        rest_invoker(f"{base_url}/notification", method="POST", json_payload=payload, headers=headers)
+        results.append(f"Connected {app_name} to {server_kind.title()} for library refresh notifications")
+    except Exception as e:
+        write_log(f"Failed to connect {app_name} to {server_kind}: {str(e)}", level="WARN")
+        record_failure(f"{app_name} -> {server_kind}: notification link failed ({str(e)})")
 
 
 def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, results: list, rename_field: str = None):
@@ -210,7 +311,7 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
         }
 
         try:
-            rest_invoker(list_url, method="POST", json_payload=payload)
+            created = rest_invoker(list_url, method="POST", json_payload=payload)
             results.append(f"Connected {client_name} to {app}")
         except Exception as e:
             write_log(f"Failed to connect {client_name} to {app}: {str(e)}", level="WARN")
@@ -218,7 +319,10 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
             continue
 
         try:
-            rest_invoker(test_url, method="POST", json_payload=payload)
+            # /test validates a full resource object - use the server's own
+            # created object (with id/defaults), not the creation payload.
+            test_payload = created if isinstance(created, dict) and created.get("id") else payload
+            rest_invoker(test_url, method="POST", json_payload=test_payload)
         except Exception as e:
             record_failure(f"{client_name} -> {app}: post-link connectivity test failed ({str(e)})")
 

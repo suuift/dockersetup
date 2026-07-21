@@ -21,7 +21,7 @@ class MylarApp(BaseApp):
       - $DATADRIVE/comics:/comics
       - $DATADRIVE/downloads:/downloads
     ports:
-      - 8090:8090
+      - ${MYLAR_PORT:-8090}:8090
 """
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:

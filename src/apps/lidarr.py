@@ -27,7 +27,10 @@ class LidarrApp(BaseApp):
 """
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
-        from src.apps.stitch_helpers import stitch_arr_auth, ensure_root_folder, resolve_port
+        from src.apps.stitch_helpers import (
+            stitch_arr_auth, ensure_root_folder, resolve_port, ensure_media_server_notification,
+        )
+        import os
         results = []
         if self.key in keys:
             api_key = keys[self.key]
@@ -37,4 +40,13 @@ class LidarrApp(BaseApp):
 
             stitch_arr_auth(self.name, base_url, headers, rest_invoker, results, rename_field="renameTracks")
             ensure_root_folder(base_url, headers, rest_invoker, "/music", results, self.name, name="music")
+
+            plex_token = os.getenv("PLEX_TOKEN")
+            if plex_token and plex_token.strip():
+                ensure_media_server_notification(base_url, headers, rest_invoker, results, self.name,
+                                                  "plex", "plex", 32400, plex_token.strip())
+            jellyfin_key = os.getenv("JELLYFIN_KEY")
+            if jellyfin_key and jellyfin_key.strip():
+                ensure_media_server_notification(base_url, headers, rest_invoker, results, self.name,
+                                                  "jellyfin", "jellyfin", 8096, jellyfin_key.strip())
         return results
