@@ -2,12 +2,11 @@ import os
 import sys
 import json
 import shutil
-import subprocess
 import questionary
 from rich.console import Console
-from src.utils.paths import get_clean_env
 from src.utils.logger import safe_confirm
-from src.utils.state import MANAGED_BY_MARKER
+from src.utils.state import MANAGED_BY_MARKER, restrict_file_permissions
+from src.utils.stack_ops import delete_stack_directories, is_docker_online, teardown_all_stacks
 
 console = Console()
 
@@ -64,12 +63,7 @@ def main():
     )
 
     # Check Docker daemon availability
-    docker_online = False
-    try:
-        subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, env=get_clean_env(), timeout=4)
-        docker_online = True
-    except Exception:
-        docker_online = False
+    docker_online = is_docker_online()
 
     if not docker_online:
         console.print("\n[bold red][!] WARNING: Docker daemon is not running.[/bold red]")
@@ -84,31 +78,17 @@ def main():
         backup_env = env_path + ".bak"
         try:
             shutil.copy2(env_path, backup_env)
+            restrict_file_permissions(backup_env)
             console.print(f"[Backup] Saved backup of configurations to {backup_env}", style="green")
         except Exception as e:
             console.print(f"[!] Warning: Could not create .env backup: {str(e)}", style="yellow")
 
     # 3. Teardown loop
-    down_args = ["docker", "compose", "down", "--remove-orphans"]
-    if remove_volumes:
-        down_args.append("-v")
+    def _progress(msg):
+        style = "bold red" if msg.startswith("[WARN]") or msg.startswith("[ERROR]") else "cyan"
+        console.print(f"\n>> {msg}" if msg.startswith("[INFO] Stopping stack") else msg, style=style)
 
-    stacks = [s for s in os.listdir(stacks_dir) if os.path.isdir(os.path.join(stacks_dir, s))]
-    failed_stacks = []
-
-    for stack in stacks:
-        full_path = os.path.join(stacks_dir, stack)
-        console.print(f"\n>> Stopping stack: {stack}...", style="cyan")
-        
-        try:
-            # Run docker compose down
-            result = subprocess.run(down_args, cwd=full_path, env=get_clean_env())
-            if result.returncode != 0:
-                console.print(f"[!] Warning: Docker Compose down failed for stack '{stack}'.", style="bold red")
-                failed_stacks.append(stack)
-        except Exception as e:
-            console.print(f"[!] Error running docker compose for stack '{stack}': {str(e)}", style="bold red")
-            failed_stacks.append(stack)
+    ok, failed_stacks = teardown_all_stacks(deploy_dir, remove_volumes=remove_volumes, progress_cb=_progress)
 
     # 4. Handle failures
     proceed_with_cleanup = True
@@ -125,24 +105,10 @@ def main():
 
     # 5. Directory cleanup
     if proceed_with_cleanup:
-        import stat
-        def force_delete_fallback(func, path, exc_info):
-            try:
-                os.chmod(path, stat.S_IWRITE)
-                func(path)
-            except Exception:
-                pass
-
-        rmtree_opts = {}
-        if sys.version_info >= (3, 12):
-            rmtree_opts["onexc"] = force_delete_fallback
-        else:
-            rmtree_opts["onerror"] = force_delete_fallback
-            
         try:
-            shutil.rmtree(stacks_dir, **rmtree_opts)
+            delete_stack_directories(deploy_dir, progress_cb=lambda msg: console.print(msg, style="green"))
             console.print("[OK] Stack configuration files successfully removed.", style="green")
-            
+
             # Clean metadata
             if os.path.exists(metadata_path):
                 os.remove(metadata_path)

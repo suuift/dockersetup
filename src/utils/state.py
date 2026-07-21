@@ -2,6 +2,7 @@ import os
 import json
 import re
 import platform
+import subprocess
 from typing import Any, Dict
 from src.utils.paths import get_deploy_dir, resolve_path_slash
 from src.utils.logger import write_log
@@ -32,11 +33,63 @@ def get_metadata() -> Dict[str, Any]:
 
 MANAGED_BY_MARKER = "dockersetup"
 
+def export_port_overrides(env_path: str = None):
+    """Loads every *_PORT override from the deployment .env into os.environ.
+
+    Remapped ports are persisted to .env for compose, but stitching and
+    verification code reads them via os.getenv - any entry point that can
+    run in a fresh process (re-stitch, Verify Deployment) must call this
+    first or it will probe/configure the DEFAULT ports, which may belong to
+    an unrelated instance of the same app on a busy host."""
+    if not env_path:
+        deploy_dir = get_deploy_dir()
+        if not deploy_dir:
+            return
+        env_path = os.path.join(deploy_dir, ".env")
+    if not os.path.exists(env_path):
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                match = re.match(r"^([A-Z0-9_]+_PORT)=(\d+)\s*$", line)
+                if match:
+                    os.environ[match.group(1)] = match.group(2)
+    except Exception as e:
+        write_log(f"Failed to export port overrides from {env_path}: {str(e)}", level="WARN")
+
 def clear_metadata_cache():
     """Invalidate the in-process metadata cache after .metadata.json is
     deleted or replaced outside of set_metadata() (e.g. Full Reset)."""
     global _metadata_cache
     _metadata_cache = None
+
+def restrict_file_permissions(file_path: str):
+    """Restrict a sensitive file (secrets/tokens/metadata) to the owner only.
+
+    POSIX: chmod 600. Windows: NTFS icacls, mirroring the hardening applied
+    to .env in src/modules/env_wizard.py (inheritance reset + grant current
+    user + Administrators full control). Best-effort - failures are logged
+    but never raised, since a permissions tweak should never abort a setup
+    or teardown flow.
+    """
+    if not os.path.exists(file_path):
+        return
+    if platform.system() == "Windows":
+        try:
+            import getpass
+            username = getpass.getuser()
+            subprocess.run(
+                f'icacls "{file_path}" /inheritance:r /grant "{username}:F" /grant "*S-1-5-32-544:F"',
+                shell=True,
+                capture_output=True,
+            )
+        except Exception as e:
+            write_log(f"Failed to restrict permissions on {file_path} via icacls: {str(e)}", level="WARN")
+    else:
+        try:
+            os.chmod(file_path, 0o600)
+        except Exception as e:
+            write_log(f"Failed to restrict permissions on {file_path} via chmod: {str(e)}", level="WARN")
 
 def set_metadata(data: Dict[str, Any]):
     global _metadata_cache
@@ -50,16 +103,14 @@ def set_metadata(data: Dict[str, Any]):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=4)
         _metadata_cache = data
+        restrict_file_permissions(path)
     except Exception as e:
         write_log(f"Failed to save .metadata.json: {str(e)}", level="ERROR")
 
 def _restrict_env_permissions(file_path: str):
-    """.env holds plaintext secrets/tokens; keep it owner-read/write only on POSIX."""
-    if platform.system() != "Windows":
-        try:
-            os.chmod(file_path, 0o600)
-        except Exception:
-            pass
+    """.env holds plaintext secrets/tokens; kept for backward-compat call
+    sites - delegates to the shared restrict_file_permissions() helper."""
+    restrict_file_permissions(file_path)
 
 def set_env_var(key: str, value: str, file_path: str = None):
     if not file_path:

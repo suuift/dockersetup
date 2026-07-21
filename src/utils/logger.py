@@ -136,6 +136,13 @@ def write_log(message: str, level: str = "INFO", clear: bool = False):
 def write_step(message: str, level: str = "INFO"):
     write_log(f">> {message}", level=level)
 
+def is_verbose_log_line(line: str) -> bool:
+    """True if a raw log line is "verbose" (DEBUG/TRACE-level or a step
+    marker) and should be hidden from the log view unless verbose logging
+    is enabled. Shared by the GUI's Deploy and Logs tabs so both filter
+    consistently."""
+    return "[DEBUG]" in line or "[TRACE]" in line or ">>" in line
+
 def invoke_external_command(command, description: str = "Executing command", cwd: str = None):
     import shlex
 
