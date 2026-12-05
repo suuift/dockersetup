@@ -459,3 +459,73 @@ def test_resolver_adds_real_registry_key_for_mysql_dependency():
     assert "mariadb (+adminer)" in updated
     assert "mariadb (+adminer)" in apps
     assert len(notes) == 1
+
+
+# ---------------------------------------------------------------------------
+# Welcome "Modify" flow: builds the services frame twice
+# ---------------------------------------------------------------------------
+
+def test_welcome_modify_restores_saved_advanced_selection_with_switch_on(
+        tk_root, guarded_tk, monkeypatch, isolated_deploy):
+    """Existing deployment -> "Modify Selections": WelcomeFrame.on_modify calls
+    controller.build_services_checkboxes() and then show_services_frame(), which
+    builds again. The saved {sonarr, immich} selection must survive both builds
+    with the Advanced switch on."""
+    from src.gui import welcome_frame as wf
+
+    monkeypatch.setattr(wf, "set_log_path", lambda *a, **k: None)  # no log files from this test
+    state.set_metadata({"selected_services": ["sonarr", "immich"]})
+    assert (isolated_deploy / ".metadata.json").exists()
+
+    class ModifyController(ctk.CTkFrame):
+        """Real Tk widget (the dialog needs a master) wiring the welcome frame to a real ServicesFrame."""
+
+        def __init__(self, root):
+            super().__init__(root)
+            fake = FakeController(root, registry())
+            self.var_advanced_mode = fake.var_advanced_mode
+            self.chk_vars = fake.chk_vars
+            self.registry = fake.registry
+            self.selected_services = fake.selected_services
+            self.center_over_parent = fake.center_over_parent
+            self.show_welcome_frame = fake.show_welcome_frame
+            self.show_env_frame = fake.show_env_frame
+            self.build_calls = 0
+            self.shown = []
+            self.services_frame = sf.ServicesFrame(root, self)
+
+        def build_services_checkboxes(self):
+            self.build_calls += 1
+            self.services_frame.build_services_checkboxes()
+
+        def show_services_frame(self, from_next=False):
+            # like DockerSetupGUI.show_services_frame: always builds again
+            self.shown.append(from_next)
+            self.build_services_checkboxes()
+
+        def browse_deployment_directory(self):
+            pass
+
+    ctrl = ModifyController(tk_root)
+    welcome = wf.WelcomeFrame(tk_root, ctrl)
+    try:
+        welcome.validate_directory_and_proceed()
+        assert ctrl.shown == [], "existing deployment must ask first, not navigate"
+
+        dialogs_open = [w for w in ctrl.winfo_children() if isinstance(w, ctk.CTkToplevel)]
+        assert len(dialogs_open) == 1
+        modify = [b for b in walk(dialogs_open[0]) if isinstance(b, ctk.CTkButton)
+                  and b.cget("text").startswith("Modify")]
+        assert len(modify) == 1
+        modify[0].invoke()
+
+        assert ctrl.build_calls == 2  # the double build this test is about
+        assert ctrl.shown == [True]
+        assert ctrl.var_advanced_mode.get() is True
+        assert {k for k, v in ctrl.chk_vars.items() if v.get()} == {"sonarr", "immich"}
+        assert ctrl.services_frame.advanced_frame_layout.winfo_manager() == "grid"
+        assert ctrl.services_frame.minimal_frame_layout.winfo_manager() == ""
+    finally:
+        welcome.destroy()
+        ctrl.services_frame.destroy()
+        ctrl.destroy()
