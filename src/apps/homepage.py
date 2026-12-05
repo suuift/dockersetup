@@ -20,7 +20,7 @@ class HomepageApp(BaseApp):
       - ${HOMEPAGE_PORT:-3000}:3000
     volumes:
       - $DOCKERDIR/appdata/homepage/config:/app/config
-      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/docker.sock:/var/run/docker.sock:ro
       - $USERDIR:/c
       - $DATADRIVE:/h
     environment:

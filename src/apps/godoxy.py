@@ -21,7 +21,7 @@ class GoDoxyApp(BaseApp):
       - ALLOW_START=1
       - ALLOW_STOP=1
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     restart: unless-stopped
 
   godoxy:
