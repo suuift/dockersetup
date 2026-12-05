@@ -40,7 +40,7 @@ except Exception:
 
 from src.utils.paths import get_project_root, get_deploy_dir, get_resource_path, get_clean_env
 from src.utils.logger import set_log_path, write_log
-from src.utils.state import get_metadata, set_metadata
+from src.utils.state import get_metadata, set_metadata, save_env_vars
 from src.utils.yaml_parser import get_yaml_content, get_registry_list
 from src.utils.updater import VERSION
 
@@ -86,6 +86,23 @@ def format_env_line(key, value) -> str:
         escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         value = f'"{escaped}"'
     return f"{key}={value}\n"
+
+
+def write_env_file(env_path: str, env_vars: dict) -> None:
+    """Writes env_vars as the complete .env at env_path via the shared
+    state.save_env_vars (atomic write + owner-only permissions).
+
+    Every pair is validated/quoted with format_env_line first, so a bad key or
+    a newline/CR/NUL value raises ValueError before the file is touched.
+    replace=True keeps the old overwrite semantics (no stale keys survive).
+    """
+    formatted = {}
+    for k, v in env_vars.items():
+        line = format_env_line(k, v)
+        key, _, value = line[:-1].partition("=")
+        formatted[key] = value
+    os.makedirs(os.path.dirname(env_path), exist_ok=True)
+    save_env_vars(formatted, file_path=env_path, replace=True)
 
 
 def wipe_deployment(d_dir: str, log=None) -> list:
@@ -815,10 +832,7 @@ class DockerSetupGUI(ctk.CTk):
             metadata = get_metadata()
             env_vars = metadata.get("env_vars", {})
             env_path = os.path.normpath(os.path.join(deploy_dir, ".env"))
-            os.makedirs(os.path.dirname(env_path), exist_ok=True)
-            with open(env_path, "w", encoding="utf-8") as f:
-                for k, v in env_vars.items():
-                    f.write(format_env_line(k, v))
+            write_env_file(env_path, env_vars)  # ValueError -> generic handler marks the deploy failed
 
             setup_directories()
             self._set_step_status("Dirs", "Completed", "green")

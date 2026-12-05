@@ -206,7 +206,15 @@ def set_env_var(key: str, value: str, file_path: str = None):
     _atomic_write_text(file_path, "".join(new_lines))
     _restrict_env_permissions(file_path)
 
-def save_env_vars(vars_dict: Dict[str, str], file_path: str = None):
+def save_env_vars(vars_dict: Dict[str, str], file_path: str = None, replace: bool = False):
+    """Write vars_dict to .env atomically and restrict its permissions.
+
+    Default: merge - existing lines (comments, other keys) are kept and matching
+    keys updated in place. replace=True discards the existing content so the
+    file contains exactly vars_dict. Values are written verbatim (only
+    multi-line values get quoted); callers needing dotenv-safe quoting must
+    pre-format the value.
+    """
     if not file_path:
         deploy_dir = get_deploy_dir()
         if deploy_dir:
@@ -218,7 +226,7 @@ def save_env_vars(vars_dict: Dict[str, str], file_path: str = None):
         del _env_cache[file_path]
 
     lines = []
-    if os.path.exists(file_path):
+    if not replace and os.path.exists(file_path):
         with open(file_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
 

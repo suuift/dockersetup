@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from src.gui import format_env_line, wipe_deployment
+from src.gui import format_env_line, wipe_deployment, write_env_file
 from src.gui.summary_frame import applescript_quote, build_terminal_launch
 
 
@@ -77,6 +77,26 @@ def test_env_line_quotes_ambiguous_values():
     assert format_env_line("K", ' pad ') == 'K=" pad "\n'
     assert format_env_line("K", '"q"') == 'K="\\"q\\""\n'
     assert format_env_line("K", "a #b") == 'K="a #b"\n'
+
+
+def test_write_env_file_replaces_and_matches_format_env_line(tmp_path):
+    env = tmp_path / "sub" / ".env"
+    env.parent.mkdir()
+    env.write_text("STALE=1\n# c\n", encoding="utf-8")
+    vars_ = {"PUID": "1000", "PAD": " p ", "Q": '"q"', "C": "a #b", "E": None}
+    write_env_file(str(env), vars_)
+    expected = "".join(format_env_line(k, v) for k, v in vars_.items())
+    assert env.read_text(encoding="utf-8") == expected
+    assert not [p for p in env.parent.iterdir() if p.name.endswith(".tmp")]
+
+
+@pytest.mark.parametrize("k,v", [("A", "x\nB=evil"), ("A=B", "x")])
+def test_write_env_file_rejects_bad_input_without_touching_file(tmp_path, k, v):
+    env = tmp_path / ".env"
+    env.write_text("KEEP=1\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        write_env_file(str(env), {"OK": "1", k: v})
+    assert env.read_text(encoding="utf-8") == "KEEP=1\n"
 
 
 # --- wipe_deployment --------------------------------------------------------
