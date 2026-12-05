@@ -8,8 +8,8 @@ it on its private desktop ("dockersetup-smoke"), so no window can appear on
 the owner's screen. Screenshots use PrintWindow(PW_RENDERFULLCONTENT) on the
 app window (not a screen grab) and are written as PNG without Pillow.
 
-Walks Welcome -> Select Services -> Credentials -> Deploy (and the Next Steps
-page the app jumps to afterwards) by invoking the real buttons from `after()`
+Walks Welcome -> Select Services -> Credentials -> Deploy -> the summary
+page (Service Status incl. table, Widget Setup, Next Steps tabs) by invoking the real buttons from `after()`
 callbacks, and writes one PNG per page plus summary.txt into
 C:/dev/scratch/gui-smoke/<timestamp>/. Exit code is non-zero on any exception
 (Tk callback or worker thread), unexpected subprocess call, failed step, or a
@@ -41,6 +41,10 @@ DEFAULT_ROOT = r"C:\dev\scratch\gui-smoke"
 DEFAULT_SERVICES = ("filebrowser", "dockge")
 STEP_TIMEOUT_S = 8
 DEPLOY_TIMEOUT_S = 180
+# every one of these must be captured from a visible page, or the run fails
+REQUIRED_SHOTS = ("welcome", "select_services", "select_services_checked", "credentials", "credentials_bottom",
+                  "deploy_ready", "deploy_running", "deploy_finished", "next_steps", "summary_status",
+                  "summary_status_table", "summary_widget_setup", "summary_next_steps_tab")
 
 
 class _Patcher:
@@ -185,6 +189,13 @@ def find_button(root, text):
     raise LookupError(f"button {text!r} not found")
 
 
+def _text(widget):
+    try:
+        return widget.cget("text")
+    except Exception:
+        return None
+
+
 def scroll_into_view(app, scroll, widget):
     """Scroll a CTkScrollableFrame so `widget` (a direct child laid out in it)
     sits near the top of the visible area, so a screenshot shows it."""
@@ -254,16 +265,32 @@ def main(argv=None):
     threading.excepthook = lambda a: record_error(f"thread {a.thread.name}", "".join(
         traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)))
 
+    import customtkinter as ctk
     app = DockerSetupGUI()
     app.geometry("1000x650+0+0")
     app.report_callback_exception = lambda t, v, tb: record_error(
         "tk callback", "".join(traceback.format_exception(t, v, tb)))
 
-    def shot(name):
+    shot_names = []
+
+    def page_frame():
+        return {1: app.welcome_frame, 2: app.services_frame, 3: app.env_frame,
+                4: app.deploy_frame, 5: app.summary_view_frame}[app.current_page]
+
+    def shot(name, frame=None):
+        """Screenshot the window. `frame` (default: the frame of the current
+        page) must actually be on screen: a page whose build crashed leaves
+        the previous page showing, and that must fail the run instead of
+        producing a plausible-looking but wrong PNG."""
         path = os.path.join(run_dir, f"{len(shots) + 1:02d}_{name}.png")
         try:
+            app.update_idletasks()
+            frame = frame or page_frame()
+            if not frame.winfo_ismapped():
+                raise RuntimeError(f"{type(frame).__name__} for page {app.current_page} is not on screen")
             size = grab_window(app, path)
             shots.append(path)
+            shot_names.append(name)
             notes.append(f"screenshot {os.path.basename(path)} {size[0]}x{size[1]} page={app.current_page}")
         except Exception:
             record_error(f"screenshot {name}", traceback.format_exc())
@@ -322,6 +349,9 @@ def main(argv=None):
         find_button(app.env_frame, "Random").invoke()
         yield 300
         shot("credentials")
+        app.env_frame.env_scroll._parent_canvas.yview_moveto(1.0)
+        yield 500
+        shot("credentials_bottom")
         find_button(app.env_frame, "Next: Deploy Stack").invoke()
         yield from wait_for(lambda: app.current_page == 4, "deploy page")
         yield 400
@@ -336,7 +366,48 @@ def main(argv=None):
         shot("deploy_finished")
         yield from wait_for(lambda: app.current_page == 5, "jump to Next Steps", timeout=5)
         yield 800
+        # current_page flips to 5 before the summary is built; a crash while
+        # building it leaves the Deploy page on screen, so check the frame.
+        if not app.summary_view_frame.winfo_ismapped():
+            raise RuntimeError("summary page is not on screen after the deploy (build crashed?)")
         shot("next_steps")
+
+        # Re-render the summary with every section populated: a verification
+        # report, action-needed items, and a reverse proxy so the table gets
+        # "Open (Proxy)" links with the fallback label.
+        from src.utils.state import get_metadata, set_metadata
+        md = get_metadata()
+        md["last_verification"] = {
+            "summary": "PARTIAL", "counts": {"ok": 1, "warn": 1, "fail": 0, "info": 0, "total": 2},
+            "services": [{"service": "sonarr", "status": "ok", "reason": "HTTP 200"},
+                         {"service": "radarr", "status": "warn", "reason": "slow"}]}
+        md["auto_config_failures"] = [
+            "kopia: repository initialization needs one manual step - run `docker exec -it kopia sh /app/config/kopia-setup.sh` once.",
+            "sonarr: live service rejected its API key"]
+        md["selected_services"] = list(md["selected_services"]) + ["caddy"]
+        set_metadata(md)
+        os.environ["HOME_DOMAIN"] = "media.lan"
+        app.show_post_deploy_summary(from_next=True)
+        yield 1500
+        sv = app.summary_view_frame
+        shot("summary_status")
+        status_rows = [w for w in walk(sv.tab_status) if getattr(w, "cget", None) and _text(w) == "Service Name"]
+        if not status_rows:
+            raise RuntimeError("Service Status tab has no table header ('Service Name')")
+        row_texts = {_text(w) for w in walk(sv.tab_status)}
+        absent = [k for k in keys if k not in row_texts]
+        if absent:
+            raise RuntimeError(f"Service Status table has no row for {absent}")
+        sc = [w for w in walk(sv.tab_status) if isinstance(w, ctk.CTkScrollableFrame)][0]
+        sc._parent_canvas.yview_moveto(1.0)
+        yield 600
+        shot("summary_status_table")
+        sv.tabview.set("Widget Setup")
+        yield 500
+        shot("summary_widget_setup")
+        sv.tabview.set("Next Steps")
+        yield 500
+        shot("summary_next_steps_tab")
 
     state = {}
 
@@ -391,8 +462,9 @@ def main(argv=None):
         errors.append(f"steps not Completed: {failed_steps}")
     if fake.unexpected:
         errors.append(f"unexpected subprocess calls: {fake.unexpected}")
-    if len(shots) < 8:
-        errors.append(f"only {len(shots)} screenshots captured")
+    missing_shots = [n for n in REQUIRED_SHOTS if n not in shot_names]
+    if missing_shots:
+        errors.append(f"required screenshots missing: {missing_shots}")
 
     lines = [
         f"gui_smoke {datetime.now().isoformat(timespec='seconds')}",
