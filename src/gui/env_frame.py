@@ -388,6 +388,23 @@ class EnvFrame(BaseFrame):
 
                         row_idx += 1
 
+        # ---- Seeded-defaults opt-in (GUI parity with the CLI's
+        # get_seed_opt_in() safe_confirm prompt in stitch_helpers.py) ----
+        sep_seed = ctk.CTkFrame(self.env_scroll, height=1, fg_color=["#D0D0D0", "#3A3A3A"])
+        sep_seed.grid(row=row_idx, column=0, columnspan=2, sticky="ew", padx=10, pady=(18, 8))
+        row_idx += 1
+
+        saved_seed_opt_in = metadata.get("seed_opt_in", True)
+        self.var_seed_opt_in = tk.BooleanVar(value=bool(saved_seed_opt_in))
+        chk_seed = ctk.CTkCheckBox(
+            self.env_scroll,
+            text="Seed recommended free indexers & auto-download lists",
+            variable=self.var_seed_opt_in,
+            corner_radius=6,
+        )
+        chk_seed.grid(row=row_idx, column=0, columnspan=2, padx=10, pady=(0, 10), sticky="w")
+        row_idx += 1
+
         self._update_next_button_state()
         self._bind_enter_key_navigation()
 

@@ -632,9 +632,17 @@ class DockerSetupGUI(ctk.CTk):
                     
         env_dict["CROWDSEC_ENABLED"] = "true" if "crowdsec" in self.selected_services else "false"
         
+        seed_opt_in = True
+        if hasattr(self, "env_frame") and hasattr(self.env_frame, "var_seed_opt_in"):
+            try:
+                seed_opt_in = bool(self.env_frame.var_seed_opt_in.get())
+            except Exception:
+                pass
+
         metadata = get_metadata()
         metadata["selected_services"] = list(self.selected_services)
         metadata["env_vars"] = env_dict
+        metadata["seed_opt_in"] = seed_opt_in
         set_metadata(metadata)
 
     def update_deploy_summary(self):
@@ -742,6 +750,9 @@ class DockerSetupGUI(ctk.CTk):
                 "Docker daemon is not running. Please start Docker Desktop/Daemon and try again."
             )
             return
+
+        from src.apps.stitch_helpers import set_seed_opt_in
+        set_seed_opt_in(get_metadata().get("seed_opt_in", True))
 
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.btn_start_deploy.configure(state="disabled", text="Deploying...")

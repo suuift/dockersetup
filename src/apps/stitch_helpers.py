@@ -77,6 +77,16 @@ def get_seed_opt_in() -> bool:
     return _seed_opt_in_cache
 
 
+def set_seed_opt_in(value: bool) -> None:
+    """Records the answer up front (the GUI's seed checkbox) instead of
+    prompting. Sets the shared cache directly, which get_seed_opt_in() checks
+    before DS_HEADLESS (the GUI always runs headless, so without this an
+    opt-out could never take effect), and mirrors it into DS_SEED_OPT_IN."""
+    global _seed_opt_in_cache
+    _seed_opt_in_cache = bool(value)
+    os.environ["DS_SEED_OPT_IN"] = "true" if value else "false"
+
+
 def get_existing_names(list_url: str, rest_invoker) -> set:
     """Names already configured at an additive list-style REST endpoint, so
     re-running the wizard doesn't create duplicate entries. Promoted from
