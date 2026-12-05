@@ -8,6 +8,7 @@ the test. Docker is the scripted fake; the save dialog and message boxes are
 patched. Nothing is shown and nothing reaches real docker.
 """
 
+import gc
 import os
 from tkinter import filedialog
 from unittest.mock import MagicMock
@@ -28,6 +29,8 @@ def summary(tk_root, guarded_tk, fake_docker):
     ctrl = FakeController(tk_root, [])
     ctrl.destroy = MagicMock()  # the "Done & Exit" command; never close the shared root
     frame = SummaryFrame(tk_root, ctrl)
+    frame.build_status_tab(frame.tab_status)  # "Export Config" sits in the Service Status tab's button bar
+    gc.collect()  # destroyed widgets' fonts must not be freed on the verification worker thread
     yield frame
     frame.destroy()
 
@@ -116,6 +119,7 @@ def test_rerun_verification_runs_verify_and_rebuilds_the_status_tab(
     monkeypatch.setattr(verify_deploy, "run_verification", spy)
 
     summary.build_status_tab(summary.tab_status)
+    gc.collect()
     old = summary.btn_rerun_verify
     assert old.cget("text") == "Re-run Verification"
     assert "last_verification" not in get_metadata()
@@ -141,6 +145,7 @@ def test_rerun_verification_failure_reports_error_and_restores_button(
     monkeypatch.setattr(verify_deploy, "run_verification", boom)
 
     summary.build_status_tab(summary.tab_status)
+    gc.collect()
     old = summary.btn_rerun_verify
     old.invoke()
     run_loop_until(tk_root, lambda: summary.btn_rerun_verify is not old, timeout=10)
@@ -151,3 +156,13 @@ def test_rerun_verification_failure_reports_error_and_restores_button(
     assert "probe exploded" in errors[0][2]
     assert summary.btn_rerun_verify.cget("state") == "normal"
     guarded_tk.assert_clean()
+
+
+def test_export_config_button_is_not_in_the_bottom_bar_with_done_and_exit(summary):
+    """The bottom bar (topology / force update / uninstall + Done & Exit) has no
+    room for a fourth button at the default window width: Export Config shares
+    the Service Status tab's button bar with Re-run Verification instead."""
+    bottom_bar = summary.btn_diagram.master
+    assert summary.btn_export_config not in list(walk(bottom_bar))
+    assert summary.btn_export_config.master is summary.btn_rerun_verify.master
+    assert summary.btn_export_config.pack_info()["side"] == "left"

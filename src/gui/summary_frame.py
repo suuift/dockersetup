@@ -82,9 +82,6 @@ class SummaryFrame(BaseFrame):
         self.btn_uninstall = ctk.CTkButton(left_actions, text="Uninstall Stack", height=35, corner_radius=8, fg_color="#B33A3A", hover_color="#8B2A2A", command=self.confirm_uninstall)
         self.btn_uninstall.pack(side="left", padx=(10, 0))
 
-        self.btn_export_config = ctk.CTkButton(left_actions, text="Export Config", height=35, corner_radius=8, fg_color="gray", hover_color="dimgray", command=self.export_config)
-        self.btn_export_config.pack(side="left", padx=(10, 0))
-
         self.btn_exit = ctk.CTkButton(self, text="Done & Exit", width=150, height=35, corner_radius=8, command=self.controller.destroy)
         self.btn_exit.grid(row=3, column=0, pady=(10, 0), sticky="e")
 
@@ -257,6 +254,11 @@ class SummaryFrame(BaseFrame):
 
         self.btn_rerun_verify = ctk.CTkButton(controls, text="Re-run Verification", height=30, corner_radius=6, command=self.rerun_verification)
         self.btn_rerun_verify.pack(side="left")
+
+        # Lives here, not in the bottom bar: with the three action buttons and
+        # "Done & Exit" there is no room for a fourth at the default window width.
+        self.btn_export_config = ctk.CTkButton(controls, text="Export Config", height=30, corner_radius=6, fg_color="gray", hover_color="dimgray", command=self.export_config)
+        self.btn_export_config.pack(side="left", padx=(10, 0))
 
         scroll = ctk.CTkScrollableFrame(tab)
         scroll.pack(fill="both", expand=True, padx=5, pady=5)
