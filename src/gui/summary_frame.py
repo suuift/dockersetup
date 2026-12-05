@@ -1,3 +1,4 @@
+import gc
 import os
 import sys
 import json
@@ -213,6 +214,10 @@ class SummaryFrame(BaseFrame):
         in a background thread and refreshes the Service Status tab's
         verification section in place."""
         self.btn_rerun_verify.configure(state="disabled", text="Verifying...")
+        # Fonts of widgets destroyed by earlier tab rebuilds are freed by the cyclic GC; if that
+        # happens on the worker thread, CTkFont.__del__ calls Tk off the main thread. Collect now,
+        # on the UI thread, so the worker starts with nothing left to finalise.
+        gc.collect()
 
         def worker():
             try:

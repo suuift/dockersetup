@@ -8,7 +8,6 @@ the test. Docker is the scripted fake; the save dialog and message boxes are
 patched. Nothing is shown and nothing reaches real docker.
 """
 
-import gc
 import os
 from tkinter import filedialog
 from unittest.mock import MagicMock
@@ -30,7 +29,6 @@ def summary(tk_root, guarded_tk, fake_docker):
     ctrl.destroy = MagicMock()  # the "Done & Exit" command; never close the shared root
     frame = SummaryFrame(tk_root, ctrl)
     frame.build_status_tab(frame.tab_status)  # "Export Config" sits in the Service Status tab's button bar
-    gc.collect()  # destroyed widgets' fonts must not be freed on the verification worker thread
     yield frame
     frame.destroy()
 
@@ -119,7 +117,6 @@ def test_rerun_verification_runs_verify_and_rebuilds_the_status_tab(
     monkeypatch.setattr(verify_deploy, "run_verification", spy)
 
     summary.build_status_tab(summary.tab_status)
-    gc.collect()
     old = summary.btn_rerun_verify
     assert old.cget("text") == "Re-run Verification"
     assert "last_verification" not in get_metadata()
@@ -145,7 +142,6 @@ def test_rerun_verification_failure_reports_error_and_restores_button(
     monkeypatch.setattr(verify_deploy, "run_verification", boom)
 
     summary.build_status_tab(summary.tab_status)
-    gc.collect()
     old = summary.btn_rerun_verify
     old.invoke()
     run_loop_until(tk_root, lambda: summary.btn_rerun_verify is not old, timeout=10)
