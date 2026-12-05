@@ -8,8 +8,11 @@ the test. Docker is the scripted fake; the save dialog and message boxes are
 patched. Nothing is shown and nothing reaches real docker.
 """
 
+import gc
 import os
+import threading
 from tkinter import filedialog
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import customtkinter as ctk
@@ -151,6 +154,45 @@ def test_rerun_verification_failure_reports_error_and_restores_button(
     assert errors[0][1] == "Verification Failed"
     assert "probe exploded" in errors[0][2]
     assert summary.btn_rerun_verify.cget("state") == "normal"
+    guarded_tk.assert_clean()
+
+
+def test_rerun_verification_collects_garbage_on_the_main_thread_before_the_worker_starts(
+        tk_root, summary, guarded_tk, monkeypatch):
+    """Fonts of widgets destroyed by earlier tab rebuilds are finalised by the
+    cyclic GC, and CTkFont.__del__ calls Tk. Whether that lands on the worker
+    thread depends on allocation timing, so assert the cause instead: a
+    gc.collect() on the main thread before the worker thread is started."""
+    from src.gui import summary_frame
+    from src.modules import verify_deploy
+    from src.utils.state import set_metadata
+
+    set_metadata({"selected_services": []})  # nothing to probe: no network, no docker
+    events = []
+    real_collect = gc.collect
+
+    def spy_collect(*a, **k):
+        events.append(("gc.collect", threading.current_thread()))
+        return real_collect(*a, **k)
+
+    class SpyThread(threading.Thread):
+        def start(self):
+            events.append(("thread.start", threading.current_thread()))
+            super().start()
+
+    monkeypatch.setattr(gc, "collect", spy_collect)
+    monkeypatch.setattr(summary_frame, "threading", SimpleNamespace(Thread=SpyThread))
+    monkeypatch.setattr(verify_deploy, "run_verification", lambda *a, **k: None)
+
+    old = summary.btn_rerun_verify
+    old.invoke()
+    run_loop_until(tk_root, lambda: summary.btn_rerun_verify is not old, timeout=10)
+
+    kinds = [kind for kind, _ in events]
+    assert "thread.start" in kinds
+    before_start = events[:kinds.index("thread.start")]
+    assert before_start, "gc.collect() must run before the worker thread is started"
+    assert all(kind == "gc.collect" and thread is threading.main_thread() for kind, thread in before_start)
     guarded_tk.assert_clean()
 
 
