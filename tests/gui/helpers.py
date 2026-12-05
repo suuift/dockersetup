@@ -94,7 +94,7 @@ class ScenarioController(ctk.CTkFrame):
     # Real navigation methods, bound only with real_navigation=True.
     _REAL_NAV = (
         "show_post_deploy_summary", "show_logs_frame", "hide_all_frames",
-        "select_sidebar_button", "confirm_page_change",
+        "select_sidebar_button", "confirm_page_change", "update_navigation_buttons",
     )
 
     def __init__(self, root, deploy_path, env_entries=None, selected=(), real_navigation=False):
@@ -118,18 +118,21 @@ class ScenarioController(ctk.CTkFrame):
         self.services_frame = None
         for name in self._REAL:
             setattr(self, name, types.MethodType(getattr(DockerSetupGUI, name), self))
-        recorded = ["show_welcome_frame", "update_navigation_buttons", "show_env_frame"]
+        recorded = ["show_welcome_frame", "show_env_frame"]
         if real_navigation:
             for name in self._REAL_NAV:
                 setattr(self, name, types.MethodType(getattr(DockerSetupGUI, name), self))
         else:
-            recorded += ["show_post_deploy_summary", "show_logs_frame"]
+            recorded += ["show_post_deploy_summary", "show_logs_frame", "update_navigation_buttons"]
         for name in recorded:
             setattr(self, name, self._recorder(name))
         self.deploy_frame = DeployFrame(self, self)
         if real_navigation:
             for name in ("btn_welcome", "btn_services", "btn_env", "btn_deploy", "btn_summary", "btn_logs"):
                 setattr(self, name, ctk.CTkButton(self, text=name))
+            # the sidebar buttons that matter after a deploy do what the real ones do
+            self.btn_summary.configure(command=lambda: self.show_post_deploy_summary())
+            self.btn_logs.configure(command=lambda: self.show_logs_frame())
             self.summary_view_frame = self._stub_page("load_tabs_data")
             self.logs_view_frame = self._stub_page("update_logs_view_content")
             self.deploy_frame.grid(row=0, column=0)  # the user is on the Deploy page

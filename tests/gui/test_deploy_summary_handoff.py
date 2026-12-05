@@ -51,8 +51,14 @@ def test_user_who_switched_to_view_logs_is_not_pulled_to_the_summary(tk_root, ma
     ctl.show_logs_frame()  # the user clicks "View Logs" before the timer fires
     wait_for_summary_timer(tk_root)
     assert ctl.page_shown(ctl.logs_view_frame)
-    assert ctl.current_page == 4 and ctl.max_completed_step == 4
+    assert ctl.current_page == 4
     assert not ctl.page_shown(ctl.summary_view_frame) and "load_tabs_data" not in ctl.nav
+    # ... but the deploy did finish, so the summary stays reachable from the sidebar
+    assert ctl.max_completed_step == 5
+    assert ctl.btn_summary.cget("state") == "normal"
+    ctl.btn_summary.invoke()
+    assert summary_shown(ctl) and not ctl.page_shown(ctl.logs_view_frame)
+    assert ctl.max_completed_step == 5
     guarded_tk.assert_clean()
 
 

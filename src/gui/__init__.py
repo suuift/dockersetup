@@ -550,8 +550,15 @@ class DockerSetupGUI(ctk.CTk):
     def _open_summary_after_deploy(self):
         """UI thread, 500 ms after a successful deploy: open the summary page, but
         only if the user is still looking at the Deploy page (not View Logs or
-        another page, which they navigated to on purpose)."""
+        another page, which they navigated to on purpose). Either way the deploy is
+        complete, so the sidebar's summary button is enabled."""
         if not hasattr(self, "deploy_frame") or self.deploy_frame.winfo_manager() != "grid":
+            # Not on the Deploy page: leave them where they are, but do not leave the
+            # summary unreachable. A user who went back to an earlier step in the
+            # meantime has reset their progress below 4; do not undo that.
+            if self.max_completed_step >= 4:
+                self.max_completed_step = max(self.max_completed_step, 5)
+                self.update_navigation_buttons()
             return
         self.show_post_deploy_summary(from_next=True)
 
