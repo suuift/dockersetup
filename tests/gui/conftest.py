@@ -107,7 +107,8 @@ def make_controller(tk_root, guarded_tk, fake_docker, monkeypatch, isolated_depl
     Stubbed (src.gui names): preflight, directories, networks, compose build,
     container start and stitching. Pass real_preflight=True to keep the real
     run_system_preflight (host admin/WSL checks are neutralised; it then talks
-    to the fake docker)."""
+    to the fake docker). Pass real_navigation=True to run the real page
+    switching (summary / logs) on stub pages, see ScenarioController."""
     from src.utils import logger
     from src.modules import preflight
     import src.gui as gui
@@ -115,7 +116,7 @@ def make_controller(tk_root, guarded_tk, fake_docker, monkeypatch, isolated_depl
 
     created = []
 
-    def _make(env_entries=None, selected=(), real_preflight=False):
+    def _make(env_entries=None, selected=(), real_preflight=False, real_navigation=False):
         phases = []
         stubs = ["setup_directories", "setup_networks", "build_compose_stacks",
                  "deploy_stacks", "auto_stitch_services"]
@@ -130,7 +131,7 @@ def make_controller(tk_root, guarded_tk, fake_docker, monkeypatch, isolated_depl
         for var, val in (("DS_HEADLESS", "true"), ("DEBUG_LOGGING", "false"), ("AUTO_INSTALL", "")):
             monkeypatch.setenv(var, val)
         monkeypatch.delenv("TEST_MODE", raising=False)
-        ctl = ScenarioController(tk_root, isolated_deploy, env_entries, selected)
+        ctl = ScenarioController(tk_root, isolated_deploy, env_entries, selected, real_navigation)
         ctl.phases_run = phases
         monkeypatch.setattr(logger, "_gui_log_callback", None)
         logger.set_gui_log_callback(ctl.log_message)

@@ -240,6 +240,14 @@ def test_proxied_service_links_to_its_proxy_hostname_with_a_localhost_fallback(p
     assert fallback.rstrip() == "(fallback: localhost:8989)"
 
 
+def test_fallback_label_keeps_its_trailing_space(proxy_tab):
+    """The italic ")" overhangs the label's right edge and is clipped without
+    the trailing space; nothing may strip it."""
+    tab = proxy_tab(["caddy", "sonarr"])
+    _, fallback, _ = _link_row(tab, "sonarr")
+    assert fallback == "(fallback: localhost:8989) "
+
+
 def test_proxy_buttons_open_and_copy_the_proxy_url(proxy_tab, guarded_tk, monkeypatch):
     import webbrowser
     opened, copied = [], []

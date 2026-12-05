@@ -45,13 +45,17 @@ class Entry:
         return self.value
 
 
-def deploy(tk_root, ctl, timeout=10.0):
+def deploy(tk_root, ctl, timeout=10.0, keep_pending_after=False):
     """Click-equivalent of 'Deploy Stack Now': capture selections, start the
-    pipeline (real worker thread) and run Tk until the worker is done."""
+    pipeline (real worker thread) and run Tk until the worker is done.
+
+    The 500 ms hop to the summary page is dropped unless keep_pending_after
+    (tests of that hop let it fire)."""
     ctl.save_current_selections()
     ctl.trigger_deployment_pipeline()
     run_loop_until(tk_root, lambda: not ctl.deployment_active, timeout=timeout)
-    _cancel_pending_after(tk_root, ctl)
+    if not keep_pending_after:
+        _cancel_pending_after(tk_root, ctl)
 
 
 def _cancel_pending_after(root, ctl):
