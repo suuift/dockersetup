@@ -25,6 +25,15 @@ def load_apps() -> Dict[str, BaseApp]:
                     if isinstance(attribute, type) and issubclass(attribute, BaseApp) and attribute is not BaseApp:
                         app_instance = attribute()
                         if app_instance.key:
+                            existing = _loaded_apps.get(app_instance.key)
+                            if existing is not None and type(existing) is not type(app_instance):
+                                from src.utils.logger import write_log
+                                write_log(
+                                    f"Duplicate app key '{app_instance.key}': "
+                                    f"{type(app_instance).__name__} (module '{module_name}') "
+                                    f"overrides {type(existing).__name__}",
+                                    level="WARN",
+                                )
                             _loaded_apps[app_instance.key] = app_instance
                 except Exception as ex:
                     from src.utils.logger import write_log
@@ -48,8 +57,9 @@ def get_templates_fingerprint() -> str:
         sha256.update(key.encode("utf-8"))
         try:
             sha256.update(apps[key].get_compose_template().encode("utf-8"))
-        except Exception:
-            pass
+        except Exception as e:
+            from src.utils.logger import write_log
+            write_log(f"Template fingerprint: could not read template for '{key}': {str(e)}", level="WARN")
     return sha256.hexdigest().upper()
 
 def get_apps_list() -> List[BaseApp]:
