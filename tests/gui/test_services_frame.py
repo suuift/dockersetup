@@ -41,8 +41,7 @@ FAKE_MINIMAL = {"sonarr", "plex", "tautulli"}
 
 
 def saved(*extra):
-    """Persist an advanced-mode selection. The minimal keys are included
-    because the first build force-selects them (see the xfail below)."""
+    """Persist an advanced-mode selection (minimal keys plus `extra`)."""
     state.set_metadata({"selected_services": sorted(FAKE_MINIMAL) + list(extra)})
 
 
@@ -151,10 +150,6 @@ def test_saved_minimal_only_selection_stays_minimal(make_frame):
     assert checked(ctrl) == FAKE_MINIMAL
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: the first build always runs `chk_vars[k].set(True)` for every minimal key while "
-    "building the minimal layout, even in advanced mode, so a saved advanced selection that "
-    "omitted e.g. plex comes back with plex selected."))
 def test_saved_advanced_selection_is_restored_exactly(make_frame):
     state.set_metadata({"selected_services": ["sonarr", "immich"]})
     _, ctrl = make_frame()

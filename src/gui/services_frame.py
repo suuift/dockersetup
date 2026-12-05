@@ -237,7 +237,6 @@ class ServicesFrame(BaseFrame):
             
             for entry in self.controller.registry:
                 if entry.key in MINIMAL_KEYS:
-                    self.controller.chk_vars[entry.key].set(True)
                     chk = ctk.CTkCheckBox(
                         self.minimal_scroll,
                         text=f"{entry.name} (port {entry.port})" if entry.port and entry.port != 0 else entry.name,
