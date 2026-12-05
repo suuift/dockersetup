@@ -3,6 +3,8 @@ import json
 import re
 import platform
 import subprocess
+import tempfile
+import time
 from typing import Any, Dict
 from src.utils.paths import get_deploy_dir, resolve_path_slash
 from src.utils.logger import write_log
@@ -25,11 +27,55 @@ def get_metadata() -> Dict[str, Any]:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                _metadata_cache = data
-                return data
-        except Exception:
+            if not isinstance(data, dict):
+                raise ValueError("metadata root is not a JSON object")
+            _metadata_cache = data
+            return data
+        except ValueError as e:
+            # Corrupt/non-object JSON (JSONDecodeError and UnicodeDecodeError are
+            # ValueErrors). Preserve the evidence instead of letting the next
+            # set_metadata() silently overwrite it.
+            _backup_corrupt_metadata(path, e)
+            return {}
+        except Exception as e:
+            write_log(f"Failed to read .metadata.json at {path}: {str(e)}", level="WARN")
             return {}
     return {}
+
+def _backup_corrupt_metadata(path: str, error: Exception):
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = f"{path}.corrupt-{stamp}"
+    n = 1
+    while os.path.exists(backup):
+        backup = f"{path}.corrupt-{stamp}-{n}"
+        n += 1
+    try:
+        os.replace(path, backup)
+        write_log(f".metadata.json is corrupt ({str(error)}); backed up to {backup} and starting with empty metadata", level="WARN")
+    except Exception as e:
+        write_log(f".metadata.json is corrupt ({str(error)}) and could not be backed up to {backup}: {str(e)}", level="WARN")
+
+def _atomic_write_text(path: str, text: str):
+    """Write text to path atomically: temp file in the same directory
+    (mkstemp creates it 0o600 on POSIX, so there is no umask window), then
+    os.replace. A crash mid-write never leaves a truncated target."""
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 MANAGED_BY_MARKER = "dockersetup"
 
@@ -78,11 +124,14 @@ def restrict_file_permissions(file_path: str):
         try:
             import getpass
             username = getpass.getuser()
-            subprocess.run(
-                f'icacls "{file_path}" /inheritance:r /grant "{username}:F" /grant "*S-1-5-32-544:F"',
-                shell=True,
+            result = subprocess.run(
+                ["icacls", file_path, "/inheritance:r", "/grant", f"{username}:F", "/grant", "*S-1-5-32-544:F"],
                 capture_output=True,
+                text=True,
             )
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                write_log(f"icacls failed (exit {result.returncode}) restricting {file_path}: {detail}", level="WARN")
         except Exception as e:
             write_log(f"Failed to restrict permissions on {file_path} via icacls: {str(e)}", level="WARN")
     else:
@@ -100,8 +149,7 @@ def set_metadata(data: Dict[str, Any]):
     data = dict(data)
     data["managed_by"] = MANAGED_BY_MARKER
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4)
+        _atomic_write_text(path, json.dumps(data, indent=4))
         _metadata_cache = data
         restrict_file_permissions(path)
     except Exception as e:
@@ -134,8 +182,7 @@ def set_env_var(key: str, value: str, file_path: str = None):
         formatted_val = f'"{value.replace(chr(34), chr(92) + chr(34))}"'  # Replace " with \"
 
     if not os.path.exists(file_path):
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(f"{key}={formatted_val}\n")
+        _atomic_write_text(file_path, f"{key}={formatted_val}\n")
         _restrict_env_permissions(file_path)
         return
 
@@ -156,8 +203,7 @@ def set_env_var(key: str, value: str, file_path: str = None):
     if not found:
         new_lines.append(f"{key}={formatted_val}\n")
 
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
+    _atomic_write_text(file_path, "".join(new_lines))
     _restrict_env_permissions(file_path)
 
 def save_env_vars(vars_dict: Dict[str, str], file_path: str = None):
@@ -200,6 +246,5 @@ def save_env_vars(vars_dict: Dict[str, str], file_path: str = None):
                 val = f'"{val.replace(chr(34), chr(92) + chr(34))}"'
             new_lines.append(f"{k}={val}\n")
 
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
+    _atomic_write_text(file_path, "".join(new_lines))
     _restrict_env_permissions(file_path)
