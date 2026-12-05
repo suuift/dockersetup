@@ -267,7 +267,7 @@ class SummaryFrame(BaseFrame):
         metadata = get_metadata()
         selected = metadata.get("selected_services", [])
 
-        self.build_last_verification_section(scroll, metadata)
+        next_row = self.build_last_verification_section(scroll, metadata, 0)
         
         container_name_mapping = {
             "npm plus (+goaccess)": "nginx-proxy-manager-plus",
@@ -311,7 +311,7 @@ class SummaryFrame(BaseFrame):
             except Exception:
                 return False, default_p
                 
-        header_row = 1 if self._has_last_verification else 0
+        header_row = next_row
 
         lbl_header_svc = ctk.CTkLabel(scroll, text="Service Name", font=ctk.CTkFont(size=12, weight="bold"))
         lbl_header_svc.grid(row=header_row, column=0, padx=10, pady=5, sticky="w")
@@ -376,19 +376,21 @@ class SummaryFrame(BaseFrame):
                     
                 row_idx += 1
 
-    def build_last_verification_section(self, scroll, metadata):
+    def build_last_verification_section(self, scroll, metadata, start_row=0):
         """Renders metadata["last_verification"] - the structured smoke-test
         report written by src.modules.verify_deploy.run_verification(), shaped
         as {"summary": "PASS"/"PARTIAL"/"FAIL", "counts": {...}, "services":
         [{"service", "status", "reason", ...}, ...]} - as a status table at
         the top of the Service Status tab. Absent/malformed data is handled
         gracefully - the section is simply skipped, and the normal
-        per-service status table below still renders."""
+        per-service status table below still renders.
+
+        Returns the next free grid row in `scroll`."""
         self._has_last_verification = False
 
         last_verification = metadata.get("last_verification")
         if not last_verification or not isinstance(last_verification, dict):
-            return
+            return start_row
 
         raw_services = last_verification.get("services")
         entries = []
@@ -405,7 +407,7 @@ class SummaryFrame(BaseFrame):
             entries = []
 
         if not entries:
-            return
+            return start_row
 
         self._has_last_verification = True
 
@@ -413,7 +415,7 @@ class SummaryFrame(BaseFrame):
         counts = last_verification.get("counts") if isinstance(last_verification.get("counts"), dict) else {}
 
         section = ctk.CTkFrame(scroll, fg_color=["#F2F2F2", "#2B2B2B"], corner_radius=8)
-        section.grid(row=0, column=0, columnspan=3, padx=5, pady=(0, 15), sticky="ew")
+        section.grid(row=start_row, column=0, columnspan=3, padx=5, pady=(0, 15), sticky="ew")
         section.grid_columnconfigure(0, weight=2)
         section.grid_columnconfigure(1, weight=1)
         section.grid_columnconfigure(2, weight=3)
@@ -471,6 +473,8 @@ class SummaryFrame(BaseFrame):
         # Bottom padding row inside the section
         pad = ctk.CTkLabel(section, text="")
         pad.grid(row=r, column=0, pady=(0, 6))
+
+        return start_row + 1
 
     def build_widgets_tab(self, tab):
         for w in tab.winfo_children():
