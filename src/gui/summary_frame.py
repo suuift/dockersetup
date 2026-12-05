@@ -8,7 +8,7 @@ import subprocess
 import threading
 import tkinter as tk
 import customtkinter as ctk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 from src.gui.base_frame import BaseFrame, bind_escape_to_close
 from src.utils.paths import get_deploy_dir, get_clean_env
 from src.utils.state import get_metadata, set_metadata
@@ -80,6 +80,9 @@ class SummaryFrame(BaseFrame):
 
         self.btn_uninstall = ctk.CTkButton(left_actions, text="Uninstall Stack", height=35, corner_radius=8, fg_color="#B33A3A", hover_color="#8B2A2A", command=self.confirm_uninstall)
         self.btn_uninstall.pack(side="left", padx=(10, 0))
+
+        self.btn_export_config = ctk.CTkButton(left_actions, text="Export Config", height=35, corner_radius=8, fg_color="gray", hover_color="dimgray", command=self.export_config)
+        self.btn_export_config.pack(side="left", padx=(10, 0))
 
         self.btn_exit = ctk.CTkButton(self, text="Done & Exit", width=150, height=35, corner_radius=8, command=self.controller.destroy)
         self.btn_exit.grid(row=3, column=0, pady=(10, 0), sticky="e")
@@ -165,6 +168,68 @@ class SummaryFrame(BaseFrame):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def export_config(self):
+        """GUI equivalent of the CLI's `--generate-config` flag (see
+        run_generate_config() in dockersetup.py for the reference call
+        pattern): dumps a commented sample answer-file YAML capturing the
+        current deployment's metadata/env so it can be reused for an
+        unattended re-install."""
+        from src.modules.answer_file import generate_sample_config
+
+        deploy_dir = get_deploy_dir()
+        default_path = os.path.join(deploy_dir, "dockersetup-config.yml")
+
+        output_path = filedialog.asksaveasfilename(
+            title="Export Deployment Config",
+            initialdir=deploy_dir,
+            initialfile="dockersetup-config.yml",
+            defaultextension=".yml",
+            filetypes=[("YAML files", "*.yml *.yaml"), ("All files", "*.*")],
+        )
+        if not output_path:
+            return
+
+        metadata = get_metadata()
+        env_vars = {}
+        env_path = os.path.join(deploy_dir, ".env")
+        if os.path.exists(env_path):
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    match = re.match(r"^([^#=]+)=(.*)$", line.strip())
+                    if match:
+                        env_vars[match.group(1).strip()] = match.group(2).strip()
+
+        try:
+            written = generate_sample_config(output_path, metadata=metadata, env_vars=env_vars)
+            messagebox.showinfo(
+                "Config Exported",
+                f"Sample answer file written to:\n{written}\n\n"
+                "This file may contain secrets (passwords, API keys). Do not commit it to version "
+                "control or share it publicly."
+            )
+        except Exception as e:
+            messagebox.showerror("Export Failed", f"Could not export configuration: {str(e)}")
+
+    def rerun_verification(self):
+        """Re-runs the smoke-test verification (src.modules.verify_deploy)
+        in a background thread and refreshes the Service Status tab's
+        verification section in place."""
+        self.btn_rerun_verify.configure(state="disabled", text="Verifying...")
+
+        def worker():
+            try:
+                from src.modules.verify_deploy import run_verification
+                run_verification(print_report=False)
+            except Exception as e:
+                self.after(0, lambda msg=str(e): messagebox.showerror("Verification Failed", f"Could not run verification: {msg}"))
+            finally:
+                def finish():
+                    self.btn_rerun_verify.configure(state="normal", text="Re-run Verification")
+                    self.build_status_tab(self.tab_status)
+                self.after(0, finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def show_topology(self):
         from src.utils.diagram_generator import generate_and_show_diagram
         from src.utils.state import get_metadata
@@ -185,6 +250,13 @@ class SummaryFrame(BaseFrame):
             w.destroy()
             
         tab.grid_columnconfigure(0, weight=1)
+
+        controls = ctk.CTkFrame(tab, fg_color="transparent")
+        controls.pack(fill="x", padx=5, pady=(5, 0))
+
+        self.btn_rerun_verify = ctk.CTkButton(controls, text="Re-run Verification", height=30, corner_radius=6, command=self.rerun_verification)
+        self.btn_rerun_verify.pack(side="left")
+
         scroll = ctk.CTkScrollableFrame(tab)
         scroll.pack(fill="both", expand=True, padx=5, pady=5)
         scroll.grid_columnconfigure(0, weight=2)
