@@ -322,11 +322,6 @@ def test_filter_is_noop_before_advanced_layout_exists(make_frame):
     frame.filter_services_checklist()  # cat_to_services empty -> early return, no error
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: build_services_checkboxes() stores minimal-list and advanced-list checkboxes in the "
-    "same chk_buttons dict keyed by app key; the advanced pass overwrites the minimal widgets, "
-    "so the minimal-mode search box packs/forgets the hidden advanced checkboxes and never "
-    "filters the visible minimal list."))
 def test_filter_in_minimal_mode_hides_non_matching_checkboxes(make_frame):
     frame, _ = make_frame()
     set_text(frame.search_entry, "sonarr")

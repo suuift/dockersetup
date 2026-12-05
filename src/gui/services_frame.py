@@ -129,6 +129,7 @@ class ServicesFrame(BaseFrame):
         
         # Initialize helper track mappings
         self.chk_buttons = {}
+        self.minimal_chk_buttons = {}
         self.chk_frames = {}
         self.cat_headers = {}
         self.cat_to_services = {}
@@ -244,7 +245,7 @@ class ServicesFrame(BaseFrame):
                         state="disabled"
                     )
                     chk.pack(anchor="w", padx=20, pady=6)
-                    self.chk_buttons[entry.key] = chk
+                    self.minimal_chk_buttons[entry.key] = chk
                     ToolTip(chk, self.build_tooltip_text(entry))
 
         # Build Advanced Frame Layout once
@@ -412,8 +413,8 @@ class ServicesFrame(BaseFrame):
         if not self.controller.var_advanced_mode.get():
             for entry in self.controller.registry:
                 if entry.key in MINIMAL_KEYS:
-                    if entry.key in self.chk_buttons:
-                        chk = self.chk_buttons[entry.key]
+                    if entry.key in self.minimal_chk_buttons:
+                        chk = self.minimal_chk_buttons[entry.key]
                         if matches(entry.key):
                             chk.pack(anchor="w", padx=20, pady=6)
                         else:
