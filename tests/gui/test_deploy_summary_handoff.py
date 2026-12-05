@@ -7,8 +7,20 @@ deploy page is on screen, the summary and logs pages are stub frames. Nothing
 is shown on the desktop and no Docker is touched.
 """
 
+import time
+
 from tests.gui.main_thread_guard import run_loop_until
 from tests.gui.test_manual_checklist import Entry, deploy
+
+
+# The worker queues the hop 500 ms after the last step; anything past this has fired.
+TIMER_PLUS_MARGIN = 1.0
+
+
+def wait_for_summary_timer(tk_root):
+    """Run Tk past the point where the 500 ms summary timer would have fired."""
+    until = time.monotonic() + TIMER_PLUS_MARGIN
+    run_loop_until(tk_root, lambda: time.monotonic() >= until, timeout=10.0, settle=0.0)
 
 
 def summary_shown(ctl):
@@ -30,4 +42,37 @@ def test_successful_deploy_opens_the_summary_page(tk_root, make_controller, guar
     # method sets current_page and returns with the deploy page still on screen.
     assert ctl.max_completed_step == 5
     assert summary_shown(ctl)
+    guarded_tk.assert_clean()
+
+
+def test_cancel_during_stitch_does_not_open_the_summary(tk_root, make_controller, guarded_tk, monkeypatch):
+    import src.gui as gui
+    ctl = make_controller({"HTTP_PASSWORD": Entry("pw")}, real_navigation=True)
+
+    def stitch_then_cancel(*a, **k):
+        # What request_deployment_cancel does to the flag (its button update is UI-thread only).
+        ctl.deployment_cancel_requested = True
+        return True
+    monkeypatch.setattr(gui, "auto_stitch_services", stitch_then_cancel)
+
+    deploy(tk_root, ctl, keep_pending_after=True)
+    wait_for_summary_timer(tk_root)
+    assert [m[1] for m in guarded_tk.messages] == ["Deployment Cancelled"]
+    assert deploy_page_still_shown(ctl)
+    assert ctl.current_page == 4 and ctl.max_completed_step == 4
+    guarded_tk.assert_clean()
+
+
+def test_failed_deploy_does_not_open_the_summary(tk_root, make_controller, guarded_tk, monkeypatch):
+    import src.gui as gui
+    ctl = make_controller({"HTTP_PASSWORD": Entry("pw")}, real_navigation=True)
+
+    def boom(*a, **k):
+        raise RuntimeError("network exploded")
+    monkeypatch.setattr(gui, "setup_networks", boom)
+
+    deploy(tk_root, ctl, keep_pending_after=True)
+    wait_for_summary_timer(tk_root)
+    assert deploy_page_still_shown(ctl)
+    assert ctl.current_page == 4 and ctl.max_completed_step == 4
     guarded_tk.assert_clean()

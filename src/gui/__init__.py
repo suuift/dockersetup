@@ -895,6 +895,11 @@ class DockerSetupGUI(ctk.CTk):
             auto_stitch_services()
             self._set_step_status("Stitch", "Completed", "green")
             self._set_progress(1.0)
+            # Cancel pressed during the last step: nothing is left to skip, but the
+            # user asked to stop, so no success message and no jump to the summary
+            # (the "Deployment Cancelled" warning is shown from the finally block).
+            if cancelled_now("Stitch", []):
+                return
             self.log_message("[SUCCESS] Setup successfully deployed!")
 
             self.after(500, lambda: self.show_post_deploy_summary(from_next=True))
