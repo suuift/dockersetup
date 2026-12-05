@@ -339,12 +339,12 @@ class SummaryFrame(BaseFrame):
         row_idx = header_row + 1
         for entry in self.controller.registry:
             if entry.key in selected:
-                default_port = int(entry.port) if entry.port and entry.port.isdigit() else 0
+                default_port = int(entry.port) if str(entry.port or "").isdigit() else 0
                 cname = container_name_mapping.get(entry.key, entry.key)
                 
                 is_running, port = get_container_info(cname, default_port)
                 
-                is_non_ui = (entry.type in ["none", "db", "postgres", "mongo", "redis"]) or (entry.key in {"flaresolverr", "hkserver", "mariadb", "postgresql", "mongodb", "redis", "db", "watchtower", "docker-prune", "crowdsec", "cloudflare-ddns", "plextraktsync", "recyclarr"})
+                is_non_ui = (getattr(entry, "type", "") in ["none", "db", "postgres", "mongo", "redis"]) or (entry.key in {"flaresolverr", "hkserver", "mariadb", "postgresql", "mongodb", "redis", "db", "watchtower", "docker-prune", "crowdsec", "cloudflare-ddns", "plextraktsync", "recyclarr"})
                 
                 is_online = False
                 if port > 0 and not is_non_ui:
@@ -794,9 +794,9 @@ class SummaryFrame(BaseFrame):
         ui_services = []
         for entry in self.controller.registry:
             if entry.key in selected:
-                is_non_ui = (entry.type in ["none", "db", "postgres", "mongo", "redis"]) or (entry.key in {"watchtower", "docker-prune", "crowdsec", "cloudflare-ddns", "plextraktsync", "recyclarr", "flaresolverr", "hkserver", "mariadb", "postgresql", "mongodb"})
+                is_non_ui = (getattr(entry, "type", "") in ["none", "db", "postgres", "mongo", "redis"]) or (entry.key in {"watchtower", "docker-prune", "crowdsec", "cloudflare-ddns", "plextraktsync", "recyclarr", "flaresolverr", "hkserver", "mariadb", "postgresql", "mongodb"})
                 if not is_non_ui:
-                    default_port = int(entry.port) if entry.port and entry.port.isdigit() else 0
+                    default_port = int(entry.port) if str(entry.port or "").isdigit() else 0
                     if default_port > 0:
                         cname = container_name_mapping.get(entry.key, entry.key)
                         _, live_port = get_container_info(cname, default_port)

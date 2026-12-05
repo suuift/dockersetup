@@ -282,3 +282,36 @@ def test_proxy_lookup_failure_falls_back_to_localhost_links(proxy_tab, summary, 
     monkeypatch.setattr(infra_helpers, "get_web_service_targets", boom)
     summary.build_status_tab(tab)  # rebuild with the failing lookup
     assert _link_row(tab, "sonarr")[:2] == (["Open Web UI", "Copy Link"], None)
+
+
+# ---------------------------------------------------------------------------
+# The real registry (BaseApp plugins: int ports, no `type` attribute)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def real_registry(summary, monkeypatch):
+    from src.apps.loader import get_apps_list
+    from src.modules import auto_configure
+    from src.utils.state import set_metadata
+
+    monkeypatch.setattr(auto_configure, "test_port", lambda *a, **k: False)  # no socket probes
+    set_metadata({"selected_services": ["sonarr", "plex", "mariadb (+adminer)", "watchtower"]})
+    summary.controller.registry = get_apps_list()
+    return summary
+
+
+def test_status_tab_builds_from_the_real_plugin_registry(real_registry):
+    summary = real_registry
+    summary.build_status_tab(summary.tab_status)
+    texts = _texts(summary.tab_status)
+    assert {"sonarr", "plex", "mariadb (+adminer)"} <= set(texts)
+    buttons, fallback, _ = _link_row(summary.tab_status, "sonarr")
+    assert buttons == ["Open Web UI", "Copy Link"]
+    assert "No Web Interface" in texts  # the database row
+
+
+def test_next_steps_tab_builds_from_the_real_plugin_registry(real_registry):
+    summary = real_registry
+    summary.build_guide_tab(summary.tab_guide)  # raised AttributeError (entry.type / int.isdigit)
+    assert any(isinstance(w, ctk.CTkButton) for w in walk(summary.tab_guide))
