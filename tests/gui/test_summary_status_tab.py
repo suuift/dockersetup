@@ -237,7 +237,7 @@ def test_proxied_service_links_to_its_proxy_hostname_with_a_localhost_fallback(p
     tab = proxy_tab(["caddy", "sonarr"])
     buttons, fallback, _ = _link_row(tab, "sonarr")
     assert buttons == ["Open (Proxy)", "Copy Link"]
-    assert fallback == "(fallback: localhost:8989)"
+    assert fallback.rstrip() == "(fallback: localhost:8989)"
 
 
 def test_proxy_buttons_open_and_copy_the_proxy_url(proxy_tab, guarded_tk, monkeypatch):

@@ -396,7 +396,8 @@ class SummaryFrame(BaseFrame):
                     btn_copy.pack(side="left")
 
                     if proxy_url:
-                        lbl_fallback = ctk.CTkLabel(action_frame, text=f"(fallback: localhost:{port})", font=ctk.CTkFont(size=10, slant="italic"), text_color=["#6B7280", "#9CA3AF"])
+                        # trailing space: the italic overhang of ")" is clipped at the label's right edge otherwise
+                        lbl_fallback = ctk.CTkLabel(action_frame, text=f"(fallback: localhost:{port}) ", font=ctk.CTkFont(size=10, slant="italic"), text_color=["#6B7280", "#9CA3AF"])
                         lbl_fallback.pack(side="left", padx=(8, 0))
                 else:
                     lbl_nolink = ctk.CTkLabel(scroll, text="No Web Interface", font=ctk.CTkFont(slant="italic"))

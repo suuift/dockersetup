@@ -897,7 +897,7 @@ class DockerSetupGUI(ctk.CTk):
             self._set_progress(1.0)
             self.log_message("[SUCCESS] Setup successfully deployed!")
 
-            self.after(500, self.show_post_deploy_summary)
+            self.after(500, lambda: self.show_post_deploy_summary(from_next=True))
 
         except Exception as e:
             if hasattr(self, "deploy_frame"):
