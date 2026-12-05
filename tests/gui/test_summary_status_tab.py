@@ -191,3 +191,94 @@ def test_status_tab_without_failures_has_no_action_needed_panel(summary):
     summary.build_status_tab(summary.tab_status)
     assert "Action Needed" not in _texts(summary.tab_status)
     assert summary._has_action_needed is False
+
+
+# ---------------------------------------------------------------------------
+# "Open (Proxy)" links in the service table
+# ---------------------------------------------------------------------------
+
+
+def _app(key, port):
+    from types import SimpleNamespace
+    return SimpleNamespace(key=key, port=str(port), type="app")
+
+
+@pytest.fixture
+def proxy_tab(summary, monkeypatch):
+    """Builds the status tab for sonarr + a reverse proxy and returns a helper
+    to read the table's link buttons per service."""
+    from src.apps import infra_helpers
+    from src.utils.state import set_metadata
+
+    def _build(selected, targets=("sonarr",), home_domain="media.lan"):
+        monkeypatch.setenv("HOME_DOMAIN", home_domain)
+        monkeypatch.setattr(infra_helpers, "get_web_service_targets",
+                            lambda: [{"key": k, "name": k, "port": 1, "container": k} for k in targets])
+        set_metadata({"selected_services": list(selected)})
+        summary.controller.registry = [_app("sonarr", 8989), _app("caddy", 80), _app("plex", 32400)]
+        summary.build_status_tab(summary.tab_status)
+        return summary.tab_status
+
+    return _build
+
+
+def _link_row(tab, service):
+    """(button text, copy-link text, fallback label text or None) for a service row."""
+    name = _label(tab, service)
+    row = _row(name)
+    frame = next(w for w in name.master.winfo_children()
+                 if isinstance(w, ctk.CTkFrame) and w.grid_info() and _row(w) == row)
+    texts = [w.cget("text") for w in walk(frame) if isinstance(w, (ctk.CTkButton, ctk.CTkLabel))]
+    fallback = next((t for t in texts if t.startswith("(fallback")), None)
+    return [t for t in texts if t != fallback], fallback, frame
+
+
+def test_proxied_service_links_to_its_proxy_hostname_with_a_localhost_fallback(proxy_tab):
+    tab = proxy_tab(["caddy", "sonarr"])
+    buttons, fallback, _ = _link_row(tab, "sonarr")
+    assert buttons == ["Open (Proxy)", "Copy Link"]
+    assert fallback == "(fallback: localhost:8989)"
+
+
+def test_proxy_buttons_open_and_copy_the_proxy_url(proxy_tab, guarded_tk, monkeypatch):
+    import webbrowser
+    opened, copied = [], []
+    monkeypatch.setattr(webbrowser, "open", lambda u, *a, **k: opened.append(u))
+    monkeypatch.setattr("src.gui.summary_frame.copy_to_clipboard", lambda u: copied.append(u) or True)
+    tab = proxy_tab(["caddy", "sonarr"], home_domain="media.lan")
+    _, _, frame = _link_row(tab, "sonarr")
+    buttons = {w.cget("text"): w for w in walk(frame) if isinstance(w, ctk.CTkButton)}
+    buttons["Open (Proxy)"].invoke()
+    buttons["Copy Link"].invoke()
+    assert opened == ["http://sonarr.media.lan"]
+    assert copied == ["http://sonarr.media.lan"]
+
+
+def test_without_a_reverse_proxy_the_link_stays_on_localhost(proxy_tab, monkeypatch):
+    import webbrowser
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda u, *a, **k: opened.append(u))
+    tab = proxy_tab(["sonarr"])
+    buttons, fallback, frame = _link_row(tab, "sonarr")
+    assert buttons == ["Open Web UI", "Copy Link"] and fallback is None
+    next(w for w in walk(frame) if isinstance(w, ctk.CTkButton) and w.cget("text") == "Open Web UI").invoke()
+    assert opened == ["http://localhost:8989"]
+
+
+def test_services_the_proxy_does_not_publish_keep_the_localhost_link(proxy_tab):
+    # plex is selected but is not among the proxy targets; the proxy itself never gets a hostname
+    tab = proxy_tab(["caddy", "sonarr", "plex"], targets=("sonarr",))
+    assert _link_row(tab, "plex")[:2] == (["Open Web UI", "Copy Link"], None)
+    assert _link_row(tab, "caddy")[:2] == (["Open Web UI", "Copy Link"], None)
+    assert _link_row(tab, "sonarr")[0][0] == "Open (Proxy)"
+
+
+def test_proxy_lookup_failure_falls_back_to_localhost_links(proxy_tab, summary, monkeypatch):
+    from src.apps import infra_helpers
+
+    def boom():
+        raise RuntimeError("registry unavailable")
+    tab = proxy_tab(["caddy", "sonarr"])
+    monkeypatch.setattr(infra_helpers, "get_web_service_targets", boom)
+    summary.build_status_tab(tab)  # rebuild with the failing lookup
+    assert _link_row(tab, "sonarr")[:2] == (["Open Web UI", "Copy Link"], None)

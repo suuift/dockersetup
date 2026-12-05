@@ -270,6 +270,18 @@ class SummaryFrame(BaseFrame):
 
         next_row = self.build_last_verification_section(scroll, metadata, 0)
         next_row = self.build_action_needed_section(scroll, metadata, next_row)
+
+        # Hostnames the reverse proxy / local DNS plugins actually create
+        # (sonarr.<HOME_DOMAIN>, same slugify + exclusions as their stitching).
+        proxied_keys = set()
+        home_domain = ""
+        try:
+            from src.apps.infra_helpers import is_reverse_proxy_selected, get_home_domain, get_web_service_targets
+            if is_reverse_proxy_selected():
+                home_domain = get_home_domain()
+                proxied_keys = {t["key"] for t in get_web_service_targets()}
+        except Exception:
+            proxied_keys = set()
         
         container_name_mapping = {
             "npm plus (+goaccess)": "nginx-proxy-manager-plus",
@@ -354,24 +366,36 @@ class SummaryFrame(BaseFrame):
                     url = f"https://localhost:{port}"
                 elif entry.key == "plex" and url:
                     url = f"http://localhost:{port}/web"
+
+                proxy_url = ""
+                if url and entry.key in proxied_keys:
+                    from src.apps.infra_helpers import slugify
+                    proxy_url = f"http://{slugify(entry.key)}.{home_domain}"
                 
                 if url:
                     action_frame = ctk.CTkFrame(scroll, fg_color="transparent")
                     action_frame.grid(row=row_idx, column=2, padx=10, pady=5, sticky="w")
+
+                    display_url = proxy_url or url
+                    link_text = "Open (Proxy)" if proxy_url else "Open Web UI"
                     
-                    def open_link(u=url):
+                    def open_link(u=display_url):
                         import webbrowser
                         webbrowser.open(u)
                         
-                    def copy_link(u=url):
+                    def copy_link(u=display_url):
                         if copy_to_clipboard(u):
                             messagebox.showinfo("Clipboard", f"Copied to clipboard: {u}")
                     
-                    btn_link = ctk.CTkButton(action_frame, text="Open Web UI", width=100, command=open_link)
+                    btn_link = ctk.CTkButton(action_frame, text=link_text, width=110 if proxy_url else 100, command=open_link)
                     btn_link.pack(side="left", padx=(0, 5))
                     
                     btn_copy = ctk.CTkButton(action_frame, text="Copy Link", width=80, fg_color="gray", hover_color="dimgray", command=copy_link)
                     btn_copy.pack(side="left")
+
+                    if proxy_url:
+                        lbl_fallback = ctk.CTkLabel(action_frame, text=f"(fallback: localhost:{port})", font=ctk.CTkFont(size=10, slant="italic"), text_color=["#6B7280", "#9CA3AF"])
+                        lbl_fallback.pack(side="left", padx=(8, 0))
                 else:
                     lbl_nolink = ctk.CTkLabel(scroll, text="No Web Interface", font=ctk.CTkFont(slant="italic"))
                     lbl_nolink.grid(row=row_idx, column=2, padx=10, pady=5, sticky="w")
