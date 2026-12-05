@@ -447,6 +447,8 @@ def test_exe_updater_integrity(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "execve", lambda *args: None)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: MagicMock(returncode=0))
     monkeypatch.setattr(sys, "exit", lambda code: None)
+    # Checksum verification is fail-closed; these cases exercise the size/MZ/rename checks
+    monkeypatch.setattr("src.utils.updater._verify_download_checksum", lambda *a, **k: True)
 
     # 1. Success case: Valid MZ header, matching Content-Length
     success_resp = MockResponse(b"MZ_STAGING", {"Content-Length": "10"})
@@ -498,6 +500,83 @@ def test_exe_updater_integrity(tmp_path, monkeypatch):
 
 
 
+
+
+def test_updater_fails_closed_without_valid_checksum(tmp_path, monkeypatch):
+    """Missing/unreadable/mismatched .sha256 aborts the update and removes the download."""
+    from src.utils import updater
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "rename", lambda *a: pytest.fail("must not swap"))
+    target = tmp_path / "dockersetup.exe"
+    target.write_text("ORIGINAL")
+
+    class Resp:
+        def __init__(self):
+            self.sent = False
+        def info(self):
+            m = MagicMock()
+            m.get.side_effect = lambda k: "10" if k == "Content-Length" else None
+            return m
+        def read(self, amt=None):
+            if not self.sent:
+                self.sent = True
+                return b"MZ_STAGING"
+            return b""
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            pass
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: Resp())
+
+    # No .sha256 asset at all
+    assert updater.perform_binary_swap("https://m/x.exe", str(target), None) is False
+    assert not os.path.exists(str(target) + ".new")
+    # Asset unreadable
+    monkeypatch.setattr(updater, "fetch_expected_sha256", lambda url: None)
+    assert updater.perform_binary_swap("https://m/x.exe", str(target), "https://m/x.exe.sha256") is False
+    assert not os.path.exists(str(target) + ".new")
+    # Mismatch
+    monkeypatch.setattr(updater, "fetch_expected_sha256", lambda url: "0" * 64)
+    assert updater.perform_binary_swap("https://m/x.exe", str(target), "https://m/x.exe.sha256") is False
+    assert not os.path.exists(str(target) + ".new")
+    assert target.read_text() == "ORIGINAL"
+
+
+def test_updater_checksum_helper_accepts_match(tmp_path, monkeypatch):
+    import hashlib
+    from src.utils import updater
+    f = tmp_path / "bin"
+    f.write_bytes(b"MZdata")
+    monkeypatch.setattr(updater, "fetch_expected_sha256", lambda url: hashlib.sha256(b"MZdata").hexdigest())
+    assert updater._verify_download_checksum(str(f), "https://m/bin.sha256") is True
+    assert f.exists()
+
+
+def test_docker_install_script_uses_private_tempdir(monkeypatch):
+    from src.modules import preflight
+
+    import tempfile
+    seen = {}
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(preflight, "_is_headless", lambda: True)
+    monkeypatch.setattr(preflight, "_should_auto_install", lambda: True)
+    monkeypatch.setattr(preflight, "_detect_linux_distro", lambda: "")
+    monkeypatch.setattr(preflight.shutil, "which", lambda n: "/usr/bin/curl" if n == "curl" else None)
+
+    def fake_run(cmd, **kw):
+        if cmd[0] == "curl":
+            seen["script"] = cmd[cmd.index("-o") + 1]
+            seen["mode"] = os.stat(os.path.dirname(seen["script"])).st_mode & 0o777 if sys.platform != "win32" else 0o700
+            open(seen["script"], "w").close()
+        return MagicMock(returncode=1)
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+
+    assert preflight._offer_docker_install_linux() is False
+    assert os.path.dirname(seen["script"]) != tempfile.gettempdir()
+    assert seen["mode"] == 0o700
+    assert not os.path.exists(os.path.dirname(seen["script"]))
 
 
 # --- Targeted regression tests for security/reliability fixes ---
