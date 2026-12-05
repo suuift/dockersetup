@@ -209,10 +209,13 @@ class ServicesFrame(BaseFrame):
         metadata = get_metadata()
         active_selections = metadata.get("selected_services", [])
         
-        # Determine initial switch state if not already set manually
+        # Determine initial switch state from the saved selection on the first build only;
+        # later builds must not override the user's own Advanced switch choice.
+        first_build = not getattr(self, "_mode_initialised", False)
+        self._mode_initialised = True
         if active_selections:
             is_adv = not all(k in MINIMAL_KEYS for k in active_selections)
-            if is_adv and not self.controller.var_advanced_mode.get():
+            if first_build and is_adv and not self.controller.var_advanced_mode.get():
                 self.controller.var_advanced_mode.set(True)
         else:
             active_selections = list(MINIMAL_KEYS)

@@ -156,10 +156,6 @@ def test_saved_advanced_selection_is_restored_exactly(make_frame):
     assert checked(ctrl) == {"sonarr", "immich"}
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: build_services_checkboxes() re-derives advanced mode from the saved metadata on every "
-    "call, so with a previously saved advanced selection the Advanced switch snaps back on "
-    "right after the user turns it off."))
 def test_advanced_switch_can_be_turned_off_when_metadata_has_advanced_selection(make_frame):
     saved("immich")
     frame, ctrl = make_frame()
@@ -167,6 +163,15 @@ def test_advanced_switch_can_be_turned_off_when_metadata_has_advanced_selection(
     frame.on_advanced_switch_toggle()
     assert ctrl.var_advanced_mode.get() is False
     assert frame.minimal_frame_layout.winfo_manager() == "grid"
+
+
+def test_rebuild_after_switching_off_keeps_minimal_mode(make_frame):
+    saved("immich")
+    frame, ctrl = make_frame()
+    ctrl.var_advanced_mode.set(False)
+    frame.on_advanced_switch_toggle()
+    frame.build_services_checkboxes()  # e.g. navigating back to the services page
+    assert ctrl.var_advanced_mode.get() is False
 
 
 def test_advanced_categories_group_by_stack_group(make_frame):
