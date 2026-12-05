@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import threading
@@ -13,6 +14,40 @@ from src.utils.paths import get_deploy_dir, get_clean_env
 from src.utils.state import get_metadata, set_metadata
 from src.utils.clipboard import copy_to_clipboard
 from src.gui import actions as gui_actions
+
+_PTS_ARGS = ["docker", "compose", "run", "--rm", "plextraktsync"]
+
+
+def applescript_quote(text: str) -> str:
+    """Escapes text for embedding inside an AppleScript double-quoted string."""
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def build_terminal_launch(platform: str, work_dir: str, which=shutil.which):
+    """Builds (argv, popen_kwargs) to open an interactive terminal running the
+    PlexTraktSync auth in work_dir. Never uses a shell string: arguments are
+    list-form, and anything handed to a shell (sh -c / osascript) is quoted.
+
+    Returns None when no supported terminal emulator is found (Linux only).
+    """
+    if platform == "win32":
+        # cwd= replaces `cd /d <dir> &&`, so cmd.exe never parses the path.
+        flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+        return ["cmd.exe", "/k"] + _PTS_ARGS, {"cwd": work_dir, "creationflags": flags}
+    shell_cmd = f"cd {shlex.quote(work_dir)} && {shlex.join(_PTS_ARGS)}"
+    if platform == "darwin":
+        script = f'tell application "Terminal" to do script "{applescript_quote(shell_cmd)}"'
+        return ["osascript", "-e", script], {}
+    for term in ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "xterm"]:
+        if not which(term):
+            continue
+        if term == "gnome-terminal":
+            return ["gnome-terminal", "--working-directory", work_dir, "--"] + _PTS_ARGS, {}
+        if term == "xfce4-terminal":
+            return ["xfce4-terminal", "--working-directory", work_dir, "-e", shlex.join(_PTS_ARGS)], {}
+        return [term, "-e", "sh", "-c", shell_cmd], {}
+    return None
+
 
 class SummaryFrame(BaseFrame):
     def __init__(self, parent, controller):
@@ -429,9 +464,10 @@ class SummaryFrame(BaseFrame):
                 entry.grid(row=0, column=0, padx=(0, 10), sticky="ew")
                 
                 def start_plex_link(ent=entry):
+                    # Tk widget calls stay on the UI thread; the worker only uses after().
+                    btn_auth.configure(state="disabled", text="Linking...")
                     def worker():
                         from src.utils.plex_oauth import request_plex_token
-                        btn_auth.configure(state="disabled", text="Linking...")
                         token = request_plex_token(is_gui=True, progress_callback=lambda msg: self.after(0, lambda: btn_auth.configure(text=msg[:12] + "...")))
                         if token:
                             self.after(0, lambda: ent.delete(0, tk.END))
@@ -465,12 +501,21 @@ class SummaryFrame(BaseFrame):
             if saved_count > 0:
                 messagebox.showinfo("Keys Saved", f"Successfully saved {saved_count} API tokens to .env configuration! Reloading dashboard...")
                 def reload_hp():
+                    error = None
                     try:
                         hp_path = os.path.join(deploy_dir, "stacks", "maintenance")
                         if os.path.exists(hp_path):
-                            subprocess.run(["docker", "compose", "up", "-d", "--remove-orphans"], cwd=hp_path, capture_output=True, env=get_clean_env())
-                    except Exception:
-                        pass
+                            result = subprocess.run(["docker", "compose", "up", "-d", "--remove-orphans"], cwd=hp_path, capture_output=True, text=True, env=get_clean_env())
+                            if result.returncode != 0:
+                                error = (result.stderr or result.stdout or "").strip()[-500:] or f"exit code {result.returncode}"
+                    except Exception as e:
+                        error = str(e)
+                    if error:
+                        msg = (
+                            "Tokens were saved, but reloading the dashboard failed:\n\n"
+                            f"{error}\n\nRestart the maintenance stack manually to apply them."
+                        )
+                        self.after(0, lambda: messagebox.showwarning("Dashboard Reload Failed", msg))
                 t = threading.Thread(target=reload_hp)
                 t.daemon = True
                 t.start()
@@ -710,27 +755,12 @@ class SummaryFrame(BaseFrame):
                     return
                 
                 try:
-                    if sys.platform == "win32":
-                        cmd = f'cmd.exe /k "cd /d {media_server_dir} && docker compose run --rm plextraktsync"'
-                        subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
-                    elif sys.platform == "darwin":
-                        cmd = f'osascript -e \'tell application "Terminal" to do script "cd {media_server_dir} && docker compose run --rm plextraktsync"\''
-                        subprocess.Popen(cmd, shell=True)
-                    else:
-                        terminals = ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "xterm"]
-                        spawned = False
-                        for term in terminals:
-                            if shutil.which(term):
-                                if term == "gnome-terminal":
-                                    subprocess.Popen(["gnome-terminal", "--working-directory", media_server_dir, "--", "docker", "compose", "run", "--rm", "plextraktsync"])
-                                elif term == "xfce4-terminal":
-                                    subprocess.Popen(["xfce4-terminal", "--working-directory", media_server_dir, "-e", "docker compose run --rm plextraktsync"])
-                                else:
-                                    subprocess.Popen([term, "-e", f"sh -c 'cd {media_server_dir} && docker compose run --rm plextraktsync'"])
-                                spawned = True
-                                break
-                        if not spawned:
-                            messagebox.showerror("Error", "Could not find a supported terminal emulator (gnome-terminal, xterm, etc.) to run the auth command.")
+                    launch = build_terminal_launch(sys.platform, media_server_dir)
+                    if launch is None:
+                        messagebox.showerror("Error", "Could not find a supported terminal emulator (gnome-terminal, xterm, etc.) to run the auth command.")
+                        return
+                    argv, kwargs = launch
+                    subprocess.Popen(argv, **kwargs)
                 except Exception as e:
                     messagebox.showerror("Error", f"Failed to spawn terminal: {str(e)}")
             
