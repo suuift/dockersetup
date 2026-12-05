@@ -3,6 +3,7 @@
 On Windows the PATH shim is bypassed (CreateProcess resolves a bare "docker"
 to docker.exe), so subprocess.Popen itself must refuse docker."""
 
+import asyncio
 import subprocess
 import sys
 
@@ -29,6 +30,20 @@ def test_other_spellings_are_blocked(docker_guard, call):
     with docker_guard.expect_hits(1):
         with pytest.raises(RealDockerBlocked):
             call()
+
+
+def test_asyncio_create_subprocess_exec_is_blocked(docker_guard):
+    # asyncio's Popen subclasses the original subprocess.Popen, so a class
+    # swap on subprocess.Popen would miss it; the guard sits in _execute_child.
+    with docker_guard.expect_hits(1):
+        with pytest.raises(RealDockerBlocked):
+            asyncio.run(asyncio.create_subprocess_exec("docker", "info"))
+
+
+def test_asyncio_create_subprocess_shell_is_blocked(docker_guard):
+    with docker_guard.expect_hits(1):
+        with pytest.raises(RealDockerBlocked):
+            asyncio.run(asyncio.create_subprocess_shell("docker info"))
 
 
 def test_non_docker_programs_are_not_blocked(docker_guard):

@@ -35,8 +35,11 @@ def block_real_docker(shim_dir) -> dict:
 # The PATH shim is not enough on Windows: CreateProcess resolves a bare
 # "docker" to docker.exe only (it never tries .cmd), so a list-form
 # subprocess.run(["docker", ...]) skips the shim and reaches the real CLI.
-# The guard wraps subprocess.Popen (run/check_output/call all go through it)
-# and refuses to start anything whose executable is docker / docker.exe.
+# The guard wraps subprocess.Popen._execute_child, the lowest layer every
+# Popen goes through (run/check_output/call, and subclasses such as asyncio's
+# windows_utils.Popen behind create_subprocess_exec/shell, which a replaced
+# subprocess.Popen class would miss), and refuses to start anything whose
+# executable is docker / docker.exe.
 # The fake_docker fixture replaces subprocess.Popen/run/check_output wholesale
 # for the test, so its calls never reach this guard.
 
@@ -77,22 +80,22 @@ class DockerGuard:
         self._orig = None
 
     def install(self):
-        guard, orig = self, subprocess.Popen
+        guard, orig = self, subprocess.Popen._execute_child
 
-        class GuardedPopen(orig):
-            def __init__(self, args, *a, **k):
-                if is_docker_program(args):
-                    guard.hits.append(args)
-                    raise RealDockerBlocked(f"{BLOCK_MESSAGE}: {args!r}")
-                super().__init__(args, *a, **k)
+        def guarded_execute_child(popen_self, args, *a, **k):
+            executable = k.get("executable", a[0] if a else None)
+            if is_docker_program(args) or (executable is not None and is_docker_program([executable])):
+                guard.hits.append(args)
+                raise RealDockerBlocked(f"{BLOCK_MESSAGE}: {args!r}")
+            return orig(popen_self, args, *a, **k)
 
         self._orig = orig
-        subprocess.Popen = GuardedPopen
+        subprocess.Popen._execute_child = guarded_execute_child
         return self
 
     def uninstall(self):
         if self._orig is not None:
-            subprocess.Popen = self._orig
+            subprocess.Popen._execute_child = self._orig
             self._orig = None
 
     def expect_hits(self, n):
