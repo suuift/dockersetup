@@ -62,6 +62,24 @@ def test_user_who_switched_to_view_logs_is_not_pulled_to_the_summary(tk_root, ma
     guarded_tk.assert_clean()
 
 
+def test_user_who_went_back_after_the_deploy_keeps_their_reset_progress(tk_root, make_controller, guarded_tk):
+    ctl = make_controller({"HTTP_PASSWORD": Entry("pw")}, real_navigation=True)
+    deploy(tk_root, ctl, keep_pending_after=True)
+    # Before the timer fires the user goes Back to the credentials page and confirms the
+    # "Confirm Progress Reset" prompt (the guard's messagebox stub answers yes).
+    assert ctl.confirm_page_change(3)
+    ctl.current_page = 3
+    ctl.hide_all_frames()  # another page is on screen instead of the Deploy page
+    assert ctl.max_completed_step == 3
+    wait_for_summary_timer(tk_root)
+    assert [m[0] for m in guarded_tk.messages] == ["askyesno"]
+    # the timer must not undo the reset: progress stays at 3 and the summary stays locked
+    assert ctl.max_completed_step == 3
+    assert ctl.btn_summary.cget("state") == "disabled"
+    assert not ctl.page_shown(ctl.summary_view_frame) and "load_tabs_data" not in ctl.nav
+    guarded_tk.assert_clean()
+
+
 def test_cancel_during_stitch_does_not_open_the_summary(tk_root, make_controller, guarded_tk, monkeypatch):
     import src.gui as gui
     ctl = make_controller({"HTTP_PASSWORD": Entry("pw")}, real_navigation=True)
