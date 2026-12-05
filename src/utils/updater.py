@@ -56,6 +56,30 @@ def verify_sha256(file_path: str, expected_hex: str) -> bool:
             sha256.update(chunk)
     return sha256.hexdigest().lower() == expected_hex.lower()
 
+def _verify_download_checksum(file_path: str, sha256_url: str | None) -> bool:
+    """
+    Fail-closed SHA-256 verification of a downloaded update. Returns False (and removes
+    file_path) if the .sha256 asset is missing, unreadable, or does not match.
+    """
+    def _reject(msg: str) -> bool:
+        write_log(f"Download integrity check failed: {msg} Aborting update.", level="ERROR")
+        if os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
+        return False
+
+    if not sha256_url:
+        return _reject("no SHA-256 checksum asset was published for this release.")
+    expected_hash = fetch_expected_sha256(sha256_url)
+    if not expected_hash:
+        return _reject("the SHA-256 checksum asset is missing or unreadable.")
+    if not verify_sha256(file_path, expected_hash):
+        return _reject("SHA-256 checksum mismatch.")
+    write_log("SHA-256 checksum verified.", level="DEBUG")
+    return True
+
 def invoke_self_update(project_root: str, is_gui: bool = False) -> bool:
     # Check if running in a Git repository (Source Mode)
     if os.path.exists(os.path.join(project_root, ".git")):
@@ -261,20 +285,9 @@ def perform_binary_swap(download_url: str, target_exe_path: str, sha256_url: str
                 os.remove(temp_download_path)
             return False
 
-        # 1b. Verify SHA-256 checksum against the published .sha256 release asset
-        if sha256_url:
-            expected_hash = fetch_expected_sha256(sha256_url)
-            if expected_hash:
-                if not verify_sha256(temp_download_path, expected_hash):
-                    write_log("Download integrity check failed: SHA-256 checksum mismatch. Aborting update.", level="ERROR")
-                    if os.path.exists(temp_download_path):
-                        os.remove(temp_download_path)
-                    return False
-                write_log("SHA-256 checksum verified.", level="DEBUG")
-            else:
-                write_log("Checksum asset unavailable for this release; skipping SHA-256 verification.", level="WARN")
-        else:
-            write_log("No checksum asset found for this release; skipping SHA-256 verification.", level="WARN")
+        # 1b. Verify SHA-256 checksum against the published .sha256 release asset (fail closed)
+        if not _verify_download_checksum(temp_download_path, sha256_url):
+            return False
 
         # 2. Rename running binary to .old (Windows allows renaming running binaries)
         if os.path.exists(old_backup_path):
@@ -399,20 +412,9 @@ def perform_installer_update(download_url: str, target_exe_path: str, sha256_url
                 os.remove(installer_path)
             return False
 
-        # Verify SHA-256 checksum against the published .sha256 release asset
-        if sha256_url:
-            expected_hash = fetch_expected_sha256(sha256_url)
-            if expected_hash:
-                if not verify_sha256(installer_path, expected_hash):
-                    write_log("Download integrity check failed: SHA-256 checksum mismatch. Aborting update.", level="ERROR")
-                    if os.path.exists(installer_path):
-                        os.remove(installer_path)
-                    return False
-                write_log("SHA-256 checksum verified.", level="DEBUG")
-            else:
-                write_log("Checksum asset unavailable for this release; skipping SHA-256 verification.", level="WARN")
-        else:
-            write_log("No checksum asset found for this release; skipping SHA-256 verification.", level="WARN")
+        # Verify SHA-256 checksum against the published .sha256 release asset (fail closed)
+        if not _verify_download_checksum(installer_path, sha256_url):
+            return False
 
         write_log("Download finished. Preparing background installation script...", level="INFO")
         

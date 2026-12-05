@@ -285,7 +285,10 @@ def _offer_docker_install_linux() -> bool:
         return False
 
     import tempfile
-    script_path = os.path.join(tempfile.gettempdir(), "get-docker.sh")
+    # Private 0700 directory: a fixed world-writable /tmp path could be pre-created or swapped
+    # by another local user before the script is run as root.
+    script_dir = tempfile.mkdtemp(prefix="dockersetup-")
+    script_path = os.path.join(script_dir, "get-docker.sh")
 
     try:
         console.print("Downloading Docker install script...", style="grey50")
@@ -319,11 +322,7 @@ def _offer_docker_install_linux() -> bool:
         write_log(f"Docker install script failed: {e}", level="ERROR")
         return False
     finally:
-        if os.path.exists(script_path):
-            try:
-                os.remove(script_path)
-            except OSError:
-                pass
+        shutil.rmtree(script_dir, ignore_errors=True)
 
 def _offer_compose_plugin_install_linux() -> bool:
     if _is_headless() and not _should_auto_install():
