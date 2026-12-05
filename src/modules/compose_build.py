@@ -3,7 +3,7 @@ import re
 import hashlib
 from src.utils.paths import get_project_root, get_deploy_dir, get_resource_path, resolve_path_slash
 from src.utils.logger import write_log, console, write_step
-from src.utils.state import get_metadata, set_metadata
+from src.utils.state import get_metadata, set_metadata, restrict_file_permissions
 from src.utils.yaml_parser import get_yaml_content, get_template_blocks, get_registry_list
 
 def indent_service_block(block: str) -> str:
@@ -88,8 +88,10 @@ def write_stack_env(stack_path: str, stack_name: str, compose_content: str, mast
         elif line.startswith("#") or not line.strip():
             filtered_env.append(line)
 
-    with open(os.path.join(stack_path, ".env"), "w", encoding="utf-8") as f:
+    stack_env_path = os.path.join(stack_path, ".env")
+    with open(stack_env_path, "w", encoding="utf-8") as f:
         f.writelines(filtered_env)
+    restrict_file_permissions(stack_env_path)
 
 def build_compose_stacks() -> bool:
     write_step("Generating Docker Compose stack configurations")
@@ -102,7 +104,8 @@ def build_compose_stacks() -> bool:
     from src.apps.loader import load_apps
     apps_dict = load_apps()
     metadata = get_metadata()
-    selected_services = metadata.get("selected_services", [])
+    # Order-preserving deduped copy; never mutate the metadata list in place.
+    selected_services = list(dict.fromkeys(metadata.get("selected_services", [])))
 
     # Database Manager dependency logic
     db_addons = {
@@ -238,7 +241,7 @@ def build_compose_stacks() -> bool:
 
                     output += "\n" + indent_service_block(svc_content)
                 else:
-                    write_log(f"Plugin NOT FOUND for service: {svc}", level="DEBUG")
+                    write_log(f"Plugin NOT FOUND for service: {svc}", level="WARN")
 
             # Write Compose File
             compose_file_path = os.path.join(stack_path, "docker-compose.yml")
