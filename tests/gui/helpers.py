@@ -89,7 +89,7 @@ class ScenarioController(ctk.CTkFrame):
         "_set_step_status", "_set_progress", "_mark_remaining_cancelled",
         "_mark_running_steps_failed", "show_deployment_failure_dialog",
         "run_full_reset", "center_over_parent", "save_current_selections",
-        "log_message",
+        "log_message", "_open_summary_after_deploy",
     )
     # Real navigation methods, bound only with real_navigation=True.
     _REAL_NAV = (

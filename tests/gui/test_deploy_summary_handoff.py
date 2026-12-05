@@ -45,6 +45,17 @@ def test_successful_deploy_opens_the_summary_page(tk_root, make_controller, guar
     guarded_tk.assert_clean()
 
 
+def test_user_who_switched_to_view_logs_is_not_pulled_to_the_summary(tk_root, make_controller, guarded_tk):
+    ctl = make_controller({"HTTP_PASSWORD": Entry("pw")}, real_navigation=True)
+    deploy(tk_root, ctl, keep_pending_after=True)
+    ctl.show_logs_frame()  # the user clicks "View Logs" before the timer fires
+    wait_for_summary_timer(tk_root)
+    assert ctl.page_shown(ctl.logs_view_frame)
+    assert ctl.current_page == 4 and ctl.max_completed_step == 4
+    assert not ctl.page_shown(ctl.summary_view_frame) and "load_tabs_data" not in ctl.nav
+    guarded_tk.assert_clean()
+
+
 def test_cancel_during_stitch_does_not_open_the_summary(tk_root, make_controller, guarded_tk, monkeypatch):
     import src.gui as gui
     ctl = make_controller({"HTTP_PASSWORD": Entry("pw")}, real_navigation=True)

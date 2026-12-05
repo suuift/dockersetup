@@ -547,6 +547,14 @@ class DockerSetupGUI(ctk.CTk):
         self.logs_view_frame.update_logs_view_content()
         self.logs_view_frame.grid(row=0, column=0, sticky="nsew")
 
+    def _open_summary_after_deploy(self):
+        """UI thread, 500 ms after a successful deploy: open the summary page, but
+        only if the user is still looking at the Deploy page (not View Logs or
+        another page, which they navigated to on purpose)."""
+        if not hasattr(self, "deploy_frame") or self.deploy_frame.winfo_manager() != "grid":
+            return
+        self.show_post_deploy_summary(from_next=True)
+
     def show_post_deploy_summary(self, from_next=False):
         if from_next:
             self.max_completed_step = max(self.max_completed_step, 5)
@@ -902,7 +910,7 @@ class DockerSetupGUI(ctk.CTk):
                 return
             self.log_message("[SUCCESS] Setup successfully deployed!")
 
-            self.after(500, lambda: self.show_post_deploy_summary(from_next=True))
+            self.after(500, self._open_summary_after_deploy)
 
         except Exception as e:
             if hasattr(self, "deploy_frame"):
