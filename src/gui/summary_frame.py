@@ -14,6 +14,7 @@ from src.utils.paths import get_deploy_dir, get_clean_env
 from src.utils.state import get_metadata, set_metadata
 from src.utils.clipboard import copy_to_clipboard
 from src.gui import actions as gui_actions
+from src.modules.verify_deploy import _is_action_needed
 
 _PTS_ARGS = ["docker", "compose", "run", "--rm", "plextraktsync"]
 
@@ -268,6 +269,7 @@ class SummaryFrame(BaseFrame):
         selected = metadata.get("selected_services", [])
 
         next_row = self.build_last_verification_section(scroll, metadata, 0)
+        next_row = self.build_action_needed_section(scroll, metadata, next_row)
         
         container_name_mapping = {
             "npm plus (+goaccess)": "nginx-proxy-manager-plus",
@@ -471,6 +473,99 @@ class SummaryFrame(BaseFrame):
             r += 1
 
         # Bottom padding row inside the section
+        pad = ctk.CTkLabel(section, text="")
+        pad.grid(row=r, column=0, pady=(0, 6))
+
+        return start_row + 1
+
+    def build_action_needed_section(self, scroll, metadata, start_row=0):
+        """Renders metadata["auto_config_failures"] (written by
+        src.modules.auto_configure.auto_stitch_services()) split into two
+        groups:
+
+        - Entries matching src.modules.verify_deploy's _ACTION_NEEDED_MARKERS
+          - documented, expected one-time manual steps (e.g. the Kopia
+          repository init) - rendered as a highlighted "Action Needed" panel
+          with the full message and, for the Kopia entry, a copyable
+          `docker exec` command.
+        - Everything else - real stitch failures - rendered as a red
+          "Partially failed automations" list.
+
+        Returns the next free grid row in `scroll`."""
+        self._has_action_needed = False
+
+        failures = metadata.get("auto_config_failures", []) or []
+        if not isinstance(failures, list) or not failures:
+            return start_row
+
+        action_needed = [str(f) for f in failures if isinstance(f, str) and _is_action_needed(f)]
+        other_failures = [str(f) for f in failures if isinstance(f, str) and not _is_action_needed(f)]
+
+        if not action_needed and not other_failures:
+            return start_row
+
+        self._has_action_needed = True
+
+        section = ctk.CTkFrame(scroll, fg_color=["#FFF6E0", "#3A2F12"], corner_radius=8, border_width=1, border_color=["#E0C46A", "#6B5A1E"])
+        section.grid(row=start_row, column=0, columnspan=3, padx=5, pady=(0, 15), sticky="ew")
+        section.grid_columnconfigure(0, weight=1)
+
+        r = 0
+        if action_needed:
+            lbl_title = ctk.CTkLabel(
+                section,
+                text="Action Needed",
+                font=ctk.CTkFont(size=14, weight="bold"),
+                text_color=["#8A6D00", "#F5C518"],
+            )
+            lbl_title.grid(row=r, column=0, padx=15, pady=(12, 6), sticky="w")
+            r += 1
+
+            for msg in action_needed:
+                lbl_msg = ctk.CTkLabel(section, text=msg, justify="left", wraplength=760, font=ctk.CTkFont(size=12))
+                lbl_msg.grid(row=r, column=0, padx=15, pady=(0, 4), sticky="w")
+                r += 1
+
+                if "kopia" in msg.lower() and "docker exec" in msg:
+                    cmd_match = re.search(r"`([^`]*docker exec[^`]*)`", msg)
+                    cmd = cmd_match.group(1) if cmd_match else "docker exec -it kopia sh /app/config/kopia-setup.sh"
+
+                    cmd_frame = ctk.CTkFrame(section, fg_color="transparent")
+                    cmd_frame.grid(row=r, column=0, padx=15, pady=(0, 10), sticky="ew")
+                    cmd_frame.grid_columnconfigure(0, weight=1)
+
+                    entry_cmd = ctk.CTkEntry(cmd_frame, corner_radius=6)
+                    entry_cmd.insert(0, cmd)
+                    entry_cmd.configure(state="readonly")
+                    entry_cmd.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+
+                    def copy_cmd(c=cmd):
+                        if copy_to_clipboard(c):
+                            messagebox.showinfo("Clipboard", f"Copied to clipboard: {c}")
+
+                    btn_copy_cmd = ctk.CTkButton(cmd_frame, text="Copy", width=70, corner_radius=6, command=copy_cmd)
+                    btn_copy_cmd.grid(row=0, column=1)
+                    r += 1
+
+            pad_top = ctk.CTkLabel(section, text="")
+            pad_top.grid(row=r, column=0, pady=(0, 2))
+            r += 1
+
+        if other_failures:
+            lbl_fail_title = ctk.CTkLabel(
+                section,
+                text="Partially Failed Automations",
+                font=ctk.CTkFont(size=13, weight="bold"),
+                text_color="red",
+            )
+            lbl_fail_title.grid(row=r, column=0, padx=15, pady=(4, 6), sticky="w")
+            r += 1
+
+            for msg in other_failures:
+                lbl_fail = ctk.CTkLabel(section, text=f"- {msg}", justify="left", wraplength=760, text_color="red", font=ctk.CTkFont(size=12))
+                lbl_fail.grid(row=r, column=0, padx=15, pady=(0, 4), sticky="w")
+                r += 1
+
         pad = ctk.CTkLabel(section, text="")
         pad.grid(row=r, column=0, pady=(0, 6))
 
