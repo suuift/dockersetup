@@ -21,7 +21,8 @@ def get_port_owner(port: int) -> str:
                 f'netstat -ano | findstr ":{port} "',
                 shell=True,
                 capture_output=True,
-                text=True
+                text=True,
+                timeout=10
             )
             lines = netstat_proc.stdout.strip().splitlines()
             if lines:
@@ -34,7 +35,8 @@ def get_port_owner(port: int) -> str:
                         f'tasklist /FI "PID eq {pid}"',
                         shell=True,
                         capture_output=True,
-                        text=True
+                        text=True,
+                        timeout=10
                     )
                     task_lines = task_proc.stdout.strip().splitlines()
                     if len(task_lines) >= 3:
@@ -49,7 +51,8 @@ def get_port_owner(port: int) -> str:
                     proc = subprocess.run(
                         cmd,
                         capture_output=True,
-                        text=True
+                        text=True,
+                        timeout=10
                     )
                     for line in proc.stdout.splitlines():
                         if f":{port} " in line or f":{port}\t" in line or f":{port}" in line:
@@ -111,9 +114,12 @@ def _containers_publishing(port: int) -> list:
         from src.utils.paths import get_clean_env
         res = subprocess.run(
             ["docker", "ps", "--filter", f"publish={port}", "--format", "{{.Names}}"],
-            capture_output=True, text=True, env=get_clean_env()
+            capture_output=True, text=True, env=get_clean_env(), timeout=10
         )
         return [n.strip() for n in res.stdout.splitlines() if n.strip()]
+    except subprocess.TimeoutExpired:
+        write_log(f"docker ps timed out probing port {port}", level="WARN")
+        return []
     except Exception:
         return []
 
@@ -289,8 +295,8 @@ def run_deploy_preflight() -> bool:
                     write_step(f"Stopping and removing conflicting container '{container_name}'...")
                     try:
                         from src.utils.paths import get_clean_env
-                        subprocess.run(["docker", "stop", container_name], env=get_clean_env(), capture_output=True)
-                        subprocess.run(["docker", "rm", container_name], env=get_clean_env(), capture_output=True)
+                        subprocess.run(["docker", "stop", container_name], env=get_clean_env(), capture_output=True, timeout=60)
+                        subprocess.run(["docker", "rm", container_name], env=get_clean_env(), capture_output=True, timeout=60)
                         console.print(f"[✓] Removed container '{container_name}'. Port {port_num} is now available.", style="green")
                     except Exception as e:
                         write_log(f"Failed to remove container: {str(e)}", level="ERROR")

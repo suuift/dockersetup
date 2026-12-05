@@ -160,3 +160,19 @@ def test_alt_port_search_stops_at_65535():
 def test_find_alternative_port_skips_reserved_and_busy():
     port = deploy_preflight._find_alternative_port(100, {101}, lambda p, t=0: p == 102)
     assert port == 103
+
+
+def test_containers_publishing_timeout_returns_empty(monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+    logged = []
+    monkeypatch.setattr(deploy_preflight.subprocess, "run", fake_run)
+    monkeypatch.setattr(deploy_preflight, "write_log",
+                        lambda msg, level="INFO": logged.append((level, msg)))
+    assert deploy_preflight._containers_publishing(8080) == []
+    assert seen["timeout"] == 10
+    assert any(level == "WARN" for level, _ in logged)
