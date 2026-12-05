@@ -41,3 +41,30 @@ def block_real_docker_session(tmp_path_factory):
         mp.setenv(key, value)
     yield
     mp.undo()
+
+
+_docker_guard = None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def real_docker_popen_guard():
+    """Python-boundary layer: subprocess.Popen refuses docker / docker.exe
+    (the PATH shim is bypassed by CreateProcess on Windows). Any hit fails the
+    session at teardown even if the code under test swallowed the error."""
+    global _docker_guard
+    from tests.docker_block import DockerGuard
+
+    _docker_guard = DockerGuard().install()
+    yield _docker_guard
+    _docker_guard.uninstall()
+    assert not _docker_guard.hits, f"real docker was invoked: {_docker_guard.hits}"
+
+
+@pytest.fixture
+def docker_guard(real_docker_popen_guard):
+    return real_docker_popen_guard
+
+
+def pytest_terminal_summary(terminalreporter):
+    if _docker_guard is not None:
+        terminalreporter.write_line(f"real-docker guard hits: {len(_docker_guard.hits)}")

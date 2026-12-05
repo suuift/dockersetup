@@ -27,3 +27,86 @@ def block_real_docker(shim_dir) -> dict:
         "DOCKER_HOST": DEAD_DOCKER_HOST,
         "PATH": shim_dir + os.pathsep + os.environ.get("PATH", ""),
     }
+
+
+# ---------------------------------------------------------------------------
+# Python-boundary guard
+# ---------------------------------------------------------------------------
+# The PATH shim is not enough on Windows: CreateProcess resolves a bare
+# "docker" to docker.exe only (it never tries .cmd), so a list-form
+# subprocess.run(["docker", ...]) skips the shim and reaches the real CLI.
+# The guard wraps subprocess.Popen (run/check_output/call all go through it)
+# and refuses to start anything whose executable is docker / docker.exe.
+# The fake_docker fixture replaces subprocess.Popen/run/check_output wholesale
+# for the test, so its calls never reach this guard.
+
+import shlex
+import subprocess
+
+
+class RealDockerBlocked(RuntimeError):
+    """A test or script tried to start the real docker CLI."""
+
+
+def _program_of(args):
+    """First token of a Popen `args` value (list/tuple or command string)."""
+    if isinstance(args, (str, bytes, os.PathLike)):
+        text = os.fsdecode(args)
+        try:
+            tokens = shlex.split(text, posix=False)
+        except ValueError:
+            tokens = text.split()
+        return tokens[0].strip("\"'") if tokens else ""
+    try:
+        first = args[0]
+    except (TypeError, IndexError, KeyError):
+        return ""
+    return os.fsdecode(first).strip("\"'") if isinstance(first, (str, bytes, os.PathLike)) else ""
+
+
+def is_docker_program(args) -> bool:
+    prog = _program_of(args).replace("\\", "/")
+    return os.path.basename(prog).lower() in ("docker", "docker.exe")
+
+
+class DockerGuard:
+    """Installs the Popen guard; `hits` records every blocked attempt."""
+
+    def __init__(self):
+        self.hits = []
+        self._orig = None
+
+    def install(self):
+        guard, orig = self, subprocess.Popen
+
+        class GuardedPopen(orig):
+            def __init__(self, args, *a, **k):
+                if is_docker_program(args):
+                    guard.hits.append(args)
+                    raise RealDockerBlocked(f"{BLOCK_MESSAGE}: {args!r}")
+                super().__init__(args, *a, **k)
+
+        self._orig = orig
+        subprocess.Popen = GuardedPopen
+        return self
+
+    def uninstall(self):
+        if self._orig is not None:
+            subprocess.Popen = self._orig
+            self._orig = None
+
+    def expect_hits(self, n):
+        """Context manager for tests that block docker on purpose: asserts the
+        guard fired exactly n times inside the block, then forgets those hits
+        so the session-end 'no real docker' check still passes."""
+        import contextlib
+
+        @contextlib.contextmanager
+        def _cm():
+            before = len(self.hits)
+            yield
+            fresh = self.hits[before:]
+            del self.hits[before:]
+            assert len(fresh) == n, f"expected {n} guard hits, got {fresh}"
+
+        return _cm()

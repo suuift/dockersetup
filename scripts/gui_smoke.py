@@ -185,6 +185,15 @@ def find_button(root, text):
     raise LookupError(f"button {text!r} not found")
 
 
+def scroll_into_view(app, scroll, widget):
+    """Scroll a CTkScrollableFrame so `widget` (a direct child laid out in it)
+    sits near the top of the visible area, so a screenshot shows it."""
+    app.update_idletasks()
+    total = max(scroll.winfo_height(), 1)
+    scroll._parent_canvas.yview_moveto(max(0.0, min(1.0, (widget.winfo_y() - 30) / total)))
+    app.update_idletasks()
+
+
 # --------------------------------------------------------------------------
 # Run
 # --------------------------------------------------------------------------
@@ -279,12 +288,30 @@ def main(argv=None):
         missing = [k for k in keys if k not in app.chk_vars]
         if missing:
             raise LookupError(f"unknown service key(s): {missing}")
+        # picking non-minimal services is an Advanced Custom Setup action
+        app.var_advanced_mode.set(True)
+        app.services_frame.on_advanced_switch_toggle()
+        yield 400
         for k in keys:
             app.chk_vars[k].set(True)
         app.services_frame.on_checkbox_toggle()
+        # the selection is usually below the fold: scroll to the first one so
+        # the screenshot actually shows a checked box
+        sf = app.services_frame
+        first = next((k for k in keys if k in getattr(sf, "chk_frames", {})), None)
+        if first is None:
+            raise LookupError(f"no checklist row for {keys}; cannot scroll to the selection")
+        scroll_into_view(app, sf.services_scroll, sf.chk_frames[first])
+        notes.append(f"scrolled service list to {first!r}")
         yield 300
         shot("select_services_checked")
         find_button(app.services_frame, "Next: Configure Credentials").invoke()
+        yield 300
+        try:  # Advanced mode may offer companion services in a dialog on the hidden desktop
+            find_button(app, "Skip All").invoke()
+            notes.append("companion-services dialog: Skip All")
+        except LookupError:
+            pass
         yield from wait_for(lambda: app.current_page == 3, "credentials page")
         yield 500
 

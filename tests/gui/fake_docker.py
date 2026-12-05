@@ -54,6 +54,7 @@ class FakeDocker:
     # preflight is what then discovers the outage).
     info_ok_budget: int = 0
     compose_down_fail_stacks: set = field(default_factory=set)
+    compose_up_fail_stacks: set = field(default_factory=set)
     calls: List[DockerCall] = field(default_factory=list)
     unexpected: List[list] = field(default_factory=list)
 
@@ -71,6 +72,11 @@ class FakeDocker:
     def compose_down_fails(self, *stacks: str):
         self.daemon_up = True
         self.compose_down_fail_stacks = set(stacks)
+        return self
+
+    def compose_up_fails(self, *stacks: str):
+        self.daemon_up = True
+        self.compose_up_fail_stacks = set(stacks)
         return self
 
     # -- inspection ----------------------------------------------------------
@@ -99,6 +105,10 @@ class FakeDocker:
             stack = os.path.basename(os.path.normpath(cwd)) if cwd else None
             if stack in self.compose_down_fail_stacks:
                 return 1, "", f"fake compose down failure for {stack}\n"
+        if args[:2] == ["compose", "up"]:
+            stack = os.path.basename(os.path.normpath(cwd)) if cwd else None
+            if stack in self.compose_up_fail_stacks:
+                return 1, "", f"fake compose up failure for {stack}\n"
         if args[:1] == ["compose"] and "ps" in args and "-q" in args:
             return 0, "fakecontainer0\n", ""  # `compose ps -a -q`: the stack has a container
         return 0, "", ""

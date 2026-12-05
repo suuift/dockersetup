@@ -150,34 +150,67 @@ def test_npm_plus_creates_proxy_hosts(monkeypatch):
 
 def test_npm_plus_idempotent_skips_existing_domain(monkeypatch):
     from src.apps.npm_plus_goaccess import NpmPlusGoaccessApp
+    import requests
     _set_selected(monkeypatch, ["npm plus (+goaccess)", "sonarr"])
 
-    def fake_invoker(url, method="GET", json_payload=None, headers=None, **kwargs):
+    # run_stitching talks to npmplus through its own requests.Session (the
+    # rest_invoker argument is unused), so mock the session boundary: no real
+    # HTTP request and, via the unreachable auth path, no `docker exec`.
+    class FakeResponse:
+        status_code = 200
+        def __init__(self, payload):
+            self._payload = payload
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return self._payload
+
+    def fake_request(self, method, url, json=None, **kwargs):
         if "/tokens" in url:
-            return {"token": "tok-123"}
+            return FakeResponse({"expires": "never"})
         if method == "GET" and "/nginx/proxy-hosts" in url:
-            return [{"domain_names": ["sonarr.home.lan"]}]
+            return FakeResponse([{"domain_names": ["sonarr.home.lan"]}])
         if method == "POST" and "/nginx/proxy-hosts" in url:
             raise AssertionError("should not create a proxy host that already exists")
-        return {"status": "ok"}
+        return FakeResponse({"status": "ok"})
+
+    monkeypatch.setattr(requests.Session, "request", fake_request)
 
     app = NpmPlusGoaccessApp()
-    results = app.run_stitching({}, TEST_DEPLOY_DIR, fake_invoker)
+    results = app.run_stitching({}, TEST_DEPLOY_DIR, lambda *a, **k: {})
     assert results == []
 
 
 def test_npm_plus_auth_failure_records_failure(monkeypatch):
+    import subprocess
+    import requests
     from src.apps.npm_plus_goaccess import NpmPlusGoaccessApp
     from src.apps import stitch_helpers
     stitch_helpers.pop_failures()
     _set_selected(monkeypatch, ["npm plus (+goaccess)", "sonarr"])
 
-    def failing_invoker(url, method="GET", **kwargs):
-        raise RuntimeError("connection refused")
+    # Every API call fails, so the app falls back to `docker exec npmplus
+    # password-reset.js`; fake that call (it fails too) instead of running docker.
+    def failing_request(self, method, url, **kwargs):
+        raise requests.ConnectionError("connection refused")
+
+    docker_calls = []
+
+    real_run = subprocess.run
+
+    def fake_run(argv, *a, **k):
+        if argv and argv[0] == "docker":
+            docker_calls.append(list(argv))
+            raise subprocess.CalledProcessError(1, argv)
+        return real_run(argv, *a, **k)  # e.g. icacls on the .env file
+
+    monkeypatch.setattr(requests.Session, "request", failing_request)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     app = NpmPlusGoaccessApp()
-    results = app.run_stitching({}, TEST_DEPLOY_DIR, failing_invoker)
+    results = app.run_stitching({}, TEST_DEPLOY_DIR, lambda *a, **k: {})
     assert results == []
+    assert [c[:4] for c in docker_calls] == [["docker", "exec", "npmplus", "password-reset.js"]]
     failures = stitch_helpers.pop_failures()
     assert len(failures) == 1
     assert "npm plus" in failures[0]
