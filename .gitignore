@@ -79,3 +79,5 @@ repomix-*.md
 # Windows thumbnail cache
 Thumbs.db
 .metadata.json
+
+.claude/worktrees/
