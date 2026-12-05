@@ -21,7 +21,8 @@ def get_port_owner(port: int) -> str:
                 f'netstat -ano | findstr ":{port} "',
                 shell=True,
                 capture_output=True,
-                text=True
+                text=True,
+                timeout=10
             )
             lines = netstat_proc.stdout.strip().splitlines()
             if lines:
@@ -34,7 +35,8 @@ def get_port_owner(port: int) -> str:
                         f'tasklist /FI "PID eq {pid}"',
                         shell=True,
                         capture_output=True,
-                        text=True
+                        text=True,
+                        timeout=10
                     )
                     task_lines = task_proc.stdout.strip().splitlines()
                     if len(task_lines) >= 3:
@@ -49,7 +51,8 @@ def get_port_owner(port: int) -> str:
                     proc = subprocess.run(
                         cmd,
                         capture_output=True,
-                        text=True
+                        text=True,
+                        timeout=10
                     )
                     for line in proc.stdout.splitlines():
                         if f":{port} " in line or f":{port}\t" in line or f":{port}" in line:
@@ -64,6 +67,86 @@ def get_port_owner(port: int) -> str:
         write_log(f"Failed to resolve port owner for port {port}: {str(e)}", level="DEBUG")
     
     return "Unknown Process"
+
+# Upper bound on candidate ports probed when relocating a conflicting service.
+MAX_PORT = 65535
+MAX_ALT_PORT_TRIES = 100
+
+
+def _port_in_use(port: int, timeout: float = 0.5) -> bool:
+    """True if something accepts connections on 127.0.0.1:port."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.settimeout(timeout)
+        s.connect(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def _effective_port(svc: str, reg, metadata: dict):
+    """Port the service will actually be published on: the *_PORT override
+    (exported from the deployment .env), then a previously resolved port from
+    metadata, then the app's default. None when the app has no host port."""
+    from src.apps.stitch_helpers import port_env_key
+    env_val = os.getenv(port_env_key(svc))
+    if env_val and env_val.isdigit():
+        return int(env_val)
+    resolved = (metadata.get("resolved_ports") or {}).get(svc)
+    try:
+        if resolved:
+            return int(resolved)
+    except (TypeError, ValueError):
+        pass
+    if reg and reg.port and int(reg.port) != 0:
+        return int(reg.port)
+    return None
+
+
+def _containers_publishing(port: int) -> list:
+    """Names of docker containers publishing the given host port."""
+    try:
+        from src.utils.paths import get_clean_env
+        res = subprocess.run(
+            ["docker", "ps", "--filter", f"publish={port}", "--format", "{{.Names}}"],
+            capture_output=True, text=True, env=get_clean_env(), timeout=10
+        )
+        return [n.strip() for n in res.stdout.splitlines() if n.strip()]
+    except subprocess.TimeoutExpired:
+        write_log(f"docker ps timed out probing port {port}", level="WARN")
+        return []
+    except Exception:
+        return []
+
+
+def _own_container_name(reg) -> str:
+    """The container name this stack gives the app (from its compose template)."""
+    try:
+        from src.apps.infra_helpers import get_container_name
+        return get_container_name(reg)
+    except Exception:
+        return reg.key
+
+
+def _find_alternative_port(start: int, reserved: set, in_use=_port_in_use,
+                           max_tries: int = MAX_ALT_PORT_TRIES):
+    """First free port above `start` that is not reserved, probing at most
+    `max_tries` candidates and never past 65535. None when none is found."""
+    candidate = start
+    tries = 0
+    while tries < max_tries and candidate < MAX_PORT:
+        candidate += 1
+        if candidate in reserved:
+            continue
+        tries += 1
+        if not in_use(candidate, 0.2):
+            return candidate
+    return None
 
 def run_deploy_preflight() -> bool:
     write_step("Running deployment preflight checks")
@@ -104,25 +187,28 @@ def run_deploy_preflight() -> bool:
         
         for svc in selected_services:
             reg = next((e for e in registry_list if e.key == svc), None)
-            if reg and reg.port and reg.port != 0:
-                port_num = int(reg.port)
-                
-                # Check connection
-                try:
-                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    s.settimeout(0.5)
-                    s.connect(("127.0.0.1", port_num))
-                    s.close()
-                    owner = get_port_owner(port_num)
-                    conflicts.append((svc, port_num, owner))
-                except OSError:
-                    pass
+            port_num = _effective_port(svc, reg, metadata) if reg else None
+            if not port_num:
+                continue
+
+            if not _port_in_use(port_num):
+                continue
+
+            containers = _containers_publishing(port_num)
+            own_name = _own_container_name(reg).lower()
+            if any(c.lower() == own_name for c in containers):
+                # Re-run: the port is held by this stack's own container.
+                write_log(f"Port {port_num} ({svc}) is held by this stack's own container '{own_name}'; not a conflict.", level="DEBUG")
+                continue
+
+            owner = get_port_owner(port_num)
+            conflicts.append((svc, port_num, owner, containers))
 
         if conflicts:
             from src.utils.state import set_metadata
             console.print("\n[bold red][!] PORT CONFLICTS DETECTED[/bold red]")
             
-            for svc, port_num, owner in conflicts:
+            for svc, port_num, owner, containers in conflicts:
                 write_log(f"Conflict: Port {port_num} ({svc}) occupied by {owner}", level="WARN")
                 
                 # Headless/Test mode fallback
@@ -131,30 +217,33 @@ def run_deploy_preflight() -> bool:
                     continue
                     
                 # 1. Identify container details
-                try:
-                    from src.utils.paths import get_clean_env
-                    res = subprocess.run(
-                        ["docker", "ps", "--filter", f"publish={port_num}", "--format", "{{.Names}}"],
-                        capture_output=True, text=True, env=get_clean_env()
-                    )
-                    container_name = res.stdout.strip()
-                except Exception:
-                    container_name = ""
-                    
+                container_name = containers[0] if containers else ""
                 is_same_type = container_name and svc.lower() in container_name.lower()
-                
-                # Find alternative port
-                alt_port = port_num
-                while True:
-                    alt_port += 1
-                    try:
-                        s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                        s2.settimeout(0.2)
-                        s2.connect(("127.0.0.1", alt_port))
-                        s2.close()
-                    except OSError:
-                        break
-                
+
+                # Find alternative port: skip ports already assigned in this
+                # run and the effective ports of the other selected services.
+                reserved = set(resolved_ports.values())
+                for other in selected_services:
+                    if other == svc:
+                        continue
+                    other_reg = next((e for e in registry_list if e.key == other), None)
+                    if not other_reg:
+                        continue
+                    other_port = _effective_port(other, other_reg, metadata)
+                    if other_port:
+                        reserved.add(other_port)
+                    if other_reg.port:
+                        reserved.add(int(other_reg.port))
+                reserved.discard(resolved_ports.get(svc))
+                alt_port = _find_alternative_port(port_num, reserved)
+                if alt_port is None:
+                    msg = (f"No free alternative port found for '{svc}' above {port_num} "
+                           f"(tried {MAX_ALT_PORT_TRIES} ports, limit {MAX_PORT}). "
+                           f"Free a port or set {svc.upper()}_PORT manually.")
+                    write_log(msg, level="ERROR")
+                    console.print(f"[bold red][!] {msg}[/bold red]")
+                    return False
+
                 resolved_choice = None
                 
                 if os.getenv("DS_GUI_MODE") == "true":
@@ -206,8 +295,8 @@ def run_deploy_preflight() -> bool:
                     write_step(f"Stopping and removing conflicting container '{container_name}'...")
                     try:
                         from src.utils.paths import get_clean_env
-                        subprocess.run(["docker", "stop", container_name], env=get_clean_env(), capture_output=True)
-                        subprocess.run(["docker", "rm", container_name], env=get_clean_env(), capture_output=True)
+                        subprocess.run(["docker", "stop", container_name], env=get_clean_env(), capture_output=True, timeout=60)
+                        subprocess.run(["docker", "rm", container_name], env=get_clean_env(), capture_output=True, timeout=60)
                         console.print(f"[✓] Removed container '{container_name}'. Port {port_num} is now available.", style="green")
                     except Exception as e:
                         write_log(f"Failed to remove container: {str(e)}", level="ERROR")
