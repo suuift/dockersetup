@@ -62,6 +62,86 @@ from src.gui.deploy_frame import DeployFrame
 from src.gui.logs_frame import LogsFrame
 from src.gui.summary_frame import SummaryFrame
 from src.gui.base_frame import bind_escape_to_close
+from src.utils.stack_ops import get_rmtree_opts
+
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+
+
+def format_env_line(key, value) -> str:
+    """Returns a single safe `KEY=value` .env line (with trailing newline).
+
+    Rejects (ValueError) keys that are not plain identifiers and values with
+    newlines / carriage returns / NUL, which would inject extra .env entries.
+    Values that a dotenv parser would misread when unquoted (leading quote,
+    surrounding whitespace, ` #` comment marker) are wrapped in double quotes
+    with backslashes and double quotes escaped.
+    """
+    key = str(key)
+    if not _ENV_KEY_RE.match(key):
+        raise ValueError(f"Invalid .env variable name: {key!r}")
+    value = "" if value is None else str(value)
+    if any(c in value for c in ("\n", "\r", "\x00")):
+        raise ValueError(f"Value for {key} contains a newline or control character and cannot be written to .env")
+    if value != value.strip() or value[:1] in ("'", '"') or " #" in value:
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        value = f'"{escaped}"'
+    return f"{key}={value}\n"
+
+
+def wipe_deployment(d_dir: str, log=None) -> list:
+    """Tears down every stack under d_dir and removes stacks/appdata and the
+    .metadata.json / .env files (backed up to *.bak first).
+
+    Returns a list of human-readable failure strings; empty means a clean
+    wipe. If any `docker compose down` fails, directories are left in place
+    (so the stacks can still be torn down later) and the failures are returned.
+    """
+    log = log or (lambda msg: None)
+    failures = []
+    stacks_dir = os.path.join(d_dir, "stacks")
+    if os.path.exists(stacks_dir):
+        for stack in sorted(os.listdir(stacks_dir)):
+            full_path = os.path.join(stacks_dir, stack)
+            if not (os.path.isdir(full_path) and os.path.exists(os.path.join(full_path, "docker-compose.yml"))):
+                continue
+            log(f"[INFO] Tearing down stack: {stack}...")
+            try:
+                result = subprocess.run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=full_path, capture_output=True, env=get_clean_env())
+                if result.returncode != 0:
+                    failures.append(f"docker compose down failed for stack '{stack}'")
+            except Exception as e:
+                failures.append(f"docker compose down failed for stack '{stack}': {e}")
+    if failures:
+        for f in failures:
+            log(f"[ERROR] {f}")
+        log("[ERROR] Skipping file removal so the stacks can still be torn down. Fix Docker and retry.")
+        return failures
+
+    log("[INFO] Removing stack and configuration directories...")
+    for path in (stacks_dir, os.path.join(d_dir, "appdata")):
+        if not os.path.exists(path):
+            continue
+        try:
+            shutil.rmtree(path, **get_rmtree_opts())
+        except Exception as e:
+            failures.append(f"Could not remove {path}: {e}")
+            continue
+        if os.path.exists(path):
+            failures.append(f"Could not fully remove {path} (files may be locked or owned by root)")
+
+    for file in [".metadata.json", ".env"]:
+        file_p = os.path.join(d_dir, file)
+        if os.path.exists(file_p):
+            try:
+                shutil.copy2(file_p, file_p + ".bak")
+                log(f"[INFO] Created backup: {file}.bak")
+                os.remove(file_p)
+            except Exception as e:
+                failures.append(f"Could not back up/remove {file_p}: {e}")
+    for f in failures:
+        log(f"[ERROR] {f}")
+    return failures
+
 
 class DockerSetupGUI(ctk.CTk):
     def get_linux_dpi_scale(self) -> float:
@@ -575,33 +655,20 @@ class DockerSetupGUI(ctk.CTk):
         def reset_worker():
             try:
                 write_log("[INFO] Commencing full system reset...")
-                stacks_dir = os.path.join(d_dir, "stacks")
-                if os.path.exists(stacks_dir):
-                    for stack in os.listdir(stacks_dir):
-                        full_path = os.path.join(stacks_dir, stack)
-                        if os.path.isdir(full_path):
-                            compose_file = os.path.join(full_path, "docker-compose.yml")
-                            if os.path.exists(compose_file):
-                                write_log(f"[INFO] Tearing down stack: {stack}...")
-                                subprocess.run(["docker", "compose", "down", "-v", "--remove-orphans"], cwd=full_path, capture_output=True, env=get_clean_env())
-                                
-                write_log("[INFO] Removing stack and configuration directories...")
-                shutil.rmtree(stacks_dir, ignore_errors=True)
-                shutil.rmtree(os.path.join(d_dir, "appdata"), ignore_errors=True)
-                
-                for file in [".metadata.json", ".env"]:
-                    file_p = os.path.join(d_dir, file)
-                    if os.path.exists(file_p):
-                        try:
-                            shutil.copy2(file_p, file_p + ".bak")
-                            write_log(f"[INFO] Created backup: {file}.bak")
-                            os.remove(file_p)
-                        except Exception:
-                            pass
-                
+                failures = wipe_deployment(d_dir, log=write_log)
+
                 import src.utils.state as state
                 state._metadata_cache = {}
-                
+
+                if failures:
+                    detail = "\n".join(f"- {f}" for f in failures)
+                    write_log("[ERROR] Reset incomplete; see messages above.")
+                    self.after(0, lambda: [
+                        dialog.destroy(),
+                        messagebox.showerror("Reset Incomplete", f"The reset did not complete cleanly:\n\n{detail}")
+                    ])
+                    return
+
                 write_log("[SUCCESS] Reset complete. All containers and settings have been wiped!")
                 self.after(0, lambda: [
                     dialog.destroy(),
@@ -666,6 +733,8 @@ class DockerSetupGUI(ctk.CTk):
 
         self.deployment_active = True
         self.deployment_cancel_requested = False
+        # Read Tk variables on the UI thread; the worker must not touch Tk.
+        self._deploy_verbose = bool(self.verbose_logging_var.get())
         self.update_navigation_buttons()
 
         t = threading.Thread(target=self.deployment_worker)
@@ -694,6 +763,15 @@ class DockerSetupGUI(ctk.CTk):
         for k in remaining_keys:
             self._set_step_status(k, "Cancelled", "#888888")
 
+    def _mark_running_steps_failed(self, step_keys):
+        """UI-thread only: flips any step still showing as running to Failed."""
+        if not hasattr(self, "deploy_frame"):
+            return
+        for k in step_keys:
+            txt = self.deploy_frame.step_indicators[k].cget("text")
+            if "⚙" in txt or "Running" in txt:
+                self.deploy_frame.update_step_status(k, "Failed", "red")
+
     def deployment_worker(self):
         deploy_dir = get_deploy_dir()
         all_steps = ["Preflight", "Dirs", "Network", "Compose", "Containers", "Stitch"]
@@ -703,7 +781,7 @@ class DockerSetupGUI(ctk.CTk):
                 self._set_step_status(key, "Ready", ["#000000", "#FFFFFF"])
             self._set_progress(0.0)
 
-            if self.verbose_logging_var.get():
+            if getattr(self, "_deploy_verbose", False):
                 os.environ["DEBUG_LOGGING"] = "true"
             else:
                 os.environ["DEBUG_LOGGING"] = "false"
@@ -740,7 +818,7 @@ class DockerSetupGUI(ctk.CTk):
             os.makedirs(os.path.dirname(env_path), exist_ok=True)
             with open(env_path, "w", encoding="utf-8") as f:
                 for k, v in env_vars.items():
-                    f.write(f"{k}={v}\n")
+                    f.write(format_env_line(k, v))
 
             setup_directories()
             self._set_step_status("Dirs", "Completed", "green")
@@ -798,10 +876,9 @@ class DockerSetupGUI(ctk.CTk):
 
         except Exception as e:
             if hasattr(self, "deploy_frame"):
-                for k in all_steps:
-                    txt = self.deploy_frame.step_indicators[k].cget("text")
-                    if "⚙" in txt or "Running" in txt:
-                        self._set_step_status(k, "Failed", "red")
+                # Tk widget reads must happen on the UI thread; queued after
+                # the pending "Running" updates so they are visible by then.
+                self.after(0, lambda: self._mark_running_steps_failed(all_steps))
             self.log_message(f"[ERROR] Setup failed: {str(e)}")
             import traceback
             write_log(traceback.format_exc(), level="ERROR")
