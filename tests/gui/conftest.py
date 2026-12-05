@@ -12,12 +12,34 @@ def tk_root():
         root = ctk.CTk()
     except Exception as e:  # TclError / ImportError: no display or no ctk
         pytest.skip(f"Tk unavailable: {e}")
+    # Never visible: withdrawn, plus off-screen and fully transparent as a
+    # fallback should anything deiconify it.
     root.withdraw()
+    try:
+        root.geometry("+-32000+-32000")
+        root.attributes("-alpha", 0.0)
+    except Exception:
+        pass
     yield root
     try:
         root.destroy()
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def no_native_dialogs(monkeypatch):
+    """Message boxes and file dialogs must never open (they block and show on
+    the real screen). Tests that care patch them again on top of this."""
+    from tkinter import filedialog, messagebox
+    for name in ("showinfo", "showwarning", "showerror"):
+        monkeypatch.setattr(messagebox, name, lambda *a, **k: "ok")
+    for name in ("askyesno", "askokcancel", "askretrycancel"):
+        monkeypatch.setattr(messagebox, name, lambda *a, **k: False)
+    monkeypatch.setattr(messagebox, "askquestion", lambda *a, **k: "no")
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **k: None)
+    for name in ("askdirectory", "askopenfilename", "asksaveasfilename"):
+        monkeypatch.setattr(filedialog, name, lambda *a, **k: "")
 
 
 @pytest.fixture(autouse=True)
@@ -58,6 +80,11 @@ def guarded_tk(tk_root, monkeypatch):
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
             self.withdraw()
+            try:
+                self.geometry("+-32000+-32000")
+                self.attributes("-alpha", 0.0)
+            except Exception:
+                pass
 
         def deiconify(self):
             pass

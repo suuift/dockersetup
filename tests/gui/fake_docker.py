@@ -17,6 +17,7 @@ Used by the `fake_docker` pytest fixture (tests/gui/conftest.py) and by
 scripts/gui_smoke.py.
 """
 
+import io
 import os
 import shutil
 import subprocess
@@ -98,6 +99,8 @@ class FakeDocker:
             stack = os.path.basename(os.path.normpath(cwd)) if cwd else None
             if stack in self.compose_down_fail_stacks:
                 return 1, "", f"fake compose down failure for {stack}\n"
+        if args[:1] == ["compose"] and "ps" in args and "-q" in args:
+            return 0, "fakecontainer0\n", ""  # `compose ps -a -q`: the stack has a container
         return 0, "", ""
 
     def _is_docker(self, argv) -> bool:
@@ -155,7 +158,7 @@ class FakeDocker:
             self.unexpected.append(list(argv) if isinstance(argv, (list, tuple)) else [argv])
             raise UnexpectedSubprocess(f"fake docker refused subprocess call: {argv!r}")
         rc, out, err = self._complete(argv, kwargs)
-        return _FakePopen(list(argv), rc, out, err)
+        return _FakePopen(list(argv), rc, out, err, kwargs)
 
     def which(self, cmd, *args, **kwargs):
         if os.path.splitext(os.path.basename(str(cmd)))[0].lower() == "docker":
@@ -177,13 +180,18 @@ _real_which = shutil.which
 
 
 class _FakePopen:
-    def __init__(self, argv, rc, out, err):
+    def __init__(self, argv, rc, out, err, kwargs=None):
+        kwargs = kwargs or {}
         self.args = argv
         self.returncode = rc
         self.pid = 0
         self._out, self._err = out, err
-        self.stdout = None
-        self.stderr = None
+        pipe = subprocess.PIPE
+        merged = kwargs.get("stderr") == subprocess.STDOUT
+        text = isinstance(out, str)
+        make = io.StringIO if text else io.BytesIO
+        self.stdout = make(out + (err if merged else out[:0])) if kwargs.get("stdout") == pipe else None
+        self.stderr = make(err) if kwargs.get("stderr") == pipe else None
 
     def communicate(self, *a, **k):
         return self._out, self._err

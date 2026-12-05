@@ -308,3 +308,12 @@ def test_fake_docker_refuses_real_processes_and_records_docker_calls(fake_docker
     with pytest.raises(subprocess.CalledProcessError):
         subprocess.run(["docker", "info"], check=True)
     assert [c.argv[1] for c in fake_docker.calls] == ["info", "info"]
+
+
+def test_real_docker_is_blocked_for_every_test():
+    import shutil
+    shim = shutil.which("docker")
+    assert shim and "docker-shim" in shim.replace("\\", "/"), shim
+    assert os.environ["DOCKER_HOST"] == "tcp://127.0.0.1:1"
+    proc = subprocess.run([shim, "info"], capture_output=True, text=True)
+    assert proc.returncode == 97 and "real docker blocked" in proc.stderr

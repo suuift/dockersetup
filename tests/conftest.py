@@ -26,3 +26,18 @@ def reset_module_state():
     _reset()
     yield
     _reset()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def block_real_docker_session(tmp_path_factory):
+    """The owner's real Docker must be unreachable from every test: DOCKER_HOST
+    points at a dead address and a `docker` shim that exits 97 comes first on
+    PATH, so a leak past the mocks fails loudly and harmlessly."""
+    from tests.docker_block import block_real_docker
+
+    overrides = block_real_docker(tmp_path_factory.mktemp("docker-shim"))
+    mp = pytest.MonkeyPatch()
+    for key, value in overrides.items():
+        mp.setenv(key, value)
+    yield
+    mp.undo()
