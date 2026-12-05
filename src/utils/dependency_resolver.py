@@ -1,6 +1,10 @@
 from typing import List, Dict, Tuple, Optional
 from src.apps.base_app import BaseApp
 
+# Registry keys of the database apps (must match `key` in src/apps/*).
+POSTGRES_KEY = "postgresql (+cloudbeaver)"
+MARIADB_KEY = "mariadb (+adminer)"
+
 def check_exclusivity_conflicts(selected_apps: List[BaseApp]) -> Dict[str, List[str]]:
     """
     Checks selected apps for exclusivity group overlaps.
@@ -28,8 +32,8 @@ def resolve_database_dependencies(selected_keys: List[str], apps_dict: Dict[str,
     notifications = []
     
     # Check if a database engine is already selected
-    has_postgres = "postgresql_cloudbeaver" in updated_keys
-    has_mysql = "mariadb_adminer" in updated_keys
+    has_postgres = POSTGRES_KEY in updated_keys
+    has_mysql = MARIADB_KEY in updated_keys
     
     for key in selected_keys:
         app = apps_dict.get(key)
@@ -38,13 +42,13 @@ def resolve_database_dependencies(selected_keys: List[str], apps_dict: Dict[str,
             
         if app.required_database_type:
             if app.required_database_type == "postgres" and not has_postgres:
-                updated_keys.append("postgresql_cloudbeaver")
+                updated_keys.append(POSTGRES_KEY)
                 has_postgres = True
                 notifications.append(
                     f"Automatically selected PostgreSQL (CloudBeaver) as a dependency for {app.name}."
                 )
             elif app.required_database_type == "mysql" and not has_mysql:
-                updated_keys.append("mariadb_adminer")
+                updated_keys.append(MARIADB_KEY)
                 has_mysql = True
                 notifications.append(
                     f"Automatically selected MariaDB (Adminer) as a dependency for {app.name}."

@@ -352,7 +352,7 @@ def test_database_auto_selection():
     
     # Authentik requires postgres
     updated_keys, db_notifs = resolve_database_dependencies(["authentik"], apps_dict)
-    assert "postgresql_cloudbeaver" in updated_keys
+    assert "postgresql (+cloudbeaver)" in updated_keys
     assert len(db_notifs) == 1
 
 def test_port_conflict_resolution(tmp_path, monkeypatch):

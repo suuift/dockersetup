@@ -24,9 +24,9 @@ def registry():
         make_app("plex", "Plex", 32400, stack_group="media", description="Media server",
                  recommendations=["tautulli", " ", "ghost"]),
         make_app("tautulli", "Tautulli", 8181, stack_group="media", description="Plex stats"),
-        # Keys the dependency resolver hard-codes for its auto-selected databases.
-        make_app("postgresql_cloudbeaver", "PostgreSQL (CloudBeaver)", 8978, stack_group="database"),
-        make_app("mariadb_adminer", "MariaDB (Adminer)", 8080, stack_group="database"),
+        # Real registry keys of the databases the dependency resolver auto-selects.
+        make_app("postgresql (+cloudbeaver)", "PostgreSQL (CloudBeaver)", 8978, stack_group="database"),
+        make_app("mariadb (+adminer)", "MariaDB (Adminer)", 8080, stack_group="database"),
         make_app("immich", "Immich", 2283, stack_group="photos", required_database_type="postgres",
                  description="Photo library"),
         make_app("bookstack", "BookStack", 6875, stack_group="docs", required_database_type="mysql"),
@@ -305,7 +305,7 @@ def test_filter_by_key_name_and_description(make_frame):
 
     set_text(frame.search_entry, "(cloudbeaver)")  # display-name match only
     frame.filter_services_checklist()
-    assert visible_services(frame) == {"postgresql_cloudbeaver"}
+    assert visible_services(frame) == {"postgresql (+cloudbeaver)"}
 
     set_text(frame.search_entry, "zzz-nothing")
     frame.filter_services_checklist()
@@ -351,12 +351,12 @@ def test_next_with_clean_selection_goes_straight_to_env(make_frame, dialogs):
 def test_next_auto_selects_postgres_for_dependent_app(make_frame, dialogs):
     saved("immich")
     frame, ctrl = make_frame()
-    assert "postgresql_cloudbeaver" not in checked(ctrl)
+    assert "postgresql (+cloudbeaver)" not in checked(ctrl)
 
     frame.check_recommendations_and_proceed()
 
-    assert "postgresql_cloudbeaver" in checked(ctrl)
-    assert "postgresql_cloudbeaver" in ctrl.selected_services
+    assert "postgresql (+cloudbeaver)" in checked(ctrl)
+    assert "postgresql (+cloudbeaver)" in ctrl.selected_services
     title, message = dialogs.showinfo.call_args_list[0].args
     assert title == "Database Auto-Selected"
     assert "PostgreSQL (CloudBeaver)" in message and "Immich" in message
@@ -367,12 +367,12 @@ def test_next_auto_selects_mariadb_for_mysql_app(make_frame, dialogs):
     saved("bookstack")
     frame, ctrl = make_frame()
     frame.check_recommendations_and_proceed()
-    assert "mariadb_adminer" in checked(ctrl)
+    assert "mariadb (+adminer)" in checked(ctrl)
     assert "BookStack" in dialogs.showinfo.call_args_list[0].args[1]
 
 
 def test_next_does_not_reselect_database_already_chosen(make_frame, dialogs):
-    saved("immich", "postgresql_cloudbeaver")
+    saved("immich", "postgresql (+cloudbeaver)")
     frame, ctrl = make_frame()
     frame.check_recommendations_and_proceed()
     dialogs.showinfo.assert_not_called()
@@ -417,7 +417,7 @@ def test_next_resolves_ports_for_selected_apps_against_deploy_env(make_frame, di
     frame.check_recommendations_and_proceed()
 
     selected_apps, env_path = dialogs.ports.call_args.args
-    assert {a.key for a in selected_apps} == FAKE_MINIMAL | {"caddy", "immich", "postgresql_cloudbeaver"}
+    assert {a.key for a in selected_apps} == FAKE_MINIMAL | {"caddy", "immich", "postgresql (+cloudbeaver)"}
     assert str(env_path).replace("\\", "/").endswith(str(isolated_deploy).replace("\\", "/") + "/.env")
     title, message = dialogs.showinfo.call_args_list[-1].args
     assert title == "Port Collisions Resolved"
@@ -443,10 +443,6 @@ def test_next_advanced_skips_recommendations_already_selected_or_unknown(make_fr
 # Real catalog consistency for the dependency pipeline
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "BUG: dependency_resolver hard-codes 'postgresql_cloudbeaver'/'mariadb_adminer' "
-    "but the real registry keys are 'postgresql (+cloudbeaver)'/'mariadb (+adminer)', "
-    "so the GUI announces an auto-selected database that no checkbox can represent."))
 def test_real_catalog_auto_selected_databases_exist_in_registry():
     from src.apps.loader import load_apps
     from src.utils.dependency_resolver import resolve_database_dependencies
@@ -457,3 +453,14 @@ def test_real_catalog_auto_selected_databases_exist_in_registry():
         updated, _ = resolve_database_dependencies([key], apps)
         added = set(updated) - {key}
         assert added <= set(apps), f"{key} -> auto-selects unknown service(s) {added - set(apps)}"
+
+
+def test_resolver_adds_real_registry_key_for_mysql_dependency():
+    from src.apps.loader import load_apps
+    from src.utils.dependency_resolver import resolve_database_dependencies
+    apps = load_apps()
+    fake = make_app("needs_mysql", "Needs MySQL", 9999, required_database_type="mysql")
+    updated, notes = resolve_database_dependencies(["needs_mysql"], {**apps, "needs_mysql": fake})
+    assert "mariadb (+adminer)" in updated
+    assert "mariadb (+adminer)" in apps
+    assert len(notes) == 1
