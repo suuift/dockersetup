@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo
 from tzlocal import get_localzone_name
 from src.utils.paths import get_project_root, get_deploy_dir, resolve_path_slash
 from src.utils.logger import write_log, console, write_step, safe_confirm
-from src.utils.state import get_metadata, save_env_vars
+from src.utils.state import get_metadata, save_env_vars, set_env_var
+from src.apps.stitch_helpers import port_env_key
 try:
     from src.utils.validation import is_secret_field
 except ImportError:
@@ -560,14 +561,19 @@ def configure_environment() -> bool:
 
     # Inject dynamically resolved alternative ports
     resolved_ports = metadata.get("resolved_ports", {})
-    for svc, alt_port in resolved_ports.items():
-        vars_dict[f"{svc.upper()}_PORT"] = str(alt_port)
+    port_vars = {port_env_key(svc): str(alt_port) for svc, alt_port in resolved_ports.items()}
+    vars_dict.update(port_vars)
 
     env_file = resolve_path_slash(os.path.join(docker_dir, ".env"))
     if os.path.exists(env_file) and os.getenv("DS_HEADLESS") != "true":
         overwrite = safe_confirm(f".env already exists in {docker_dir}. Overwrite?", default=False)
         if not overwrite:
-            write_log("Skipping .env creation.", level="INFO")
+            # Keep the user's existing values, but the compose file we are
+            # about to generate relies on the remapped host ports, so persist
+            # just those *_PORT overrides into the existing .env.
+            for key, value in port_vars.items():
+                set_env_var(key, value, file_path=env_file)
+            write_log("Skipping .env creation (existing values kept; resolved port overrides updated).", level="INFO")
             return True
 
     write_log("Writing environment variables...", level="DEBUG")
