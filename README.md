@@ -147,6 +147,9 @@ env:
   datadrive: D:/Media
   http_username: admin
   http_password: generate   # "generate" produces a random password, or set one directly
+  # Any other key is written to the .env as-is (UPPER_SNAKE_CASE names only), e.g. per-service fields:
+  # SONARR_API_KEY: 0123456789abcdef
+  # NOTIFIARR_API_KEY: generate
 flags:
   seed_opt_in: true        # false skips seeding the free Prowlarr indexers and auto-download lists; omit it to seed
   skip_sections: []
@@ -156,6 +159,9 @@ flags:
 Notes:
 
 *   `selected_services` keys are validated against the live plugin registry - an unknown key fails fast with the list of valid keys.
+*   Besides `tz`, `puid`, `pgid`, `datadrive`, `http_username` and `http_password`, any `env:` key is passed through to the deployment's `.env` unchanged (and used for the matching per-service settings such as `NOTIFIARR_API_KEY` or `WIREGUARD_PRIVATE_KEY`). Key names must match `^[A-Z][A-Z0-9_]*$`; anything else fails fast. `generate` works for these too. A value in the answer file replaces the same key already in the `.env`.
+*   Re-running over an existing deployment keeps the secrets already in its `.env` (database, MongoDB, Kopia, CrowdSec and management passwords, and per-service API keys/tokens); only missing ones are generated. `http_password: generate` keeps the existing password; a literal value replaces it.
+*   Port conflicts are resolved without asking: a service whose port is taken moves to the next free port (recorded in the deployment's metadata and written to the `.env` as `<SERVICE>_PORT`). The run stops with an error if no free port is found.
 *   `flags.seed_opt_in` is honoured: `false` skips the recommended-indexer and auto-download-list seeding, `true` or omitted seeds. Files written by older `--generate-config` versions (and copies of this example from before this change) say `false`, which now takes effect.
 *   Unknown top-level or `flags` keys are rejected outright, so a typo in a hand-edited file surfaces immediately instead of silently doing nothing.
 *   **This file can contain plaintext secrets.** `--generate-config` writes it with restrictive permissions (owner-only), but treat it like any other credentials file: don't commit it to version control.

@@ -72,6 +72,32 @@ def read_env_file(file_path: str) -> dict:
         return {}
     return values
 
+# env.* answer-file keys the wizard consumes through its own prompts; every
+# other ANSWER_ENV_<KEY> is a pass-through (see answer_file.apply_answer_file).
+ANSWER_ENV_PREFIX = "ANSWER_ENV_"
+ANSWER_ENV_BUILTINS = {"TZ", "PUID", "PGID", "DATADRIVE", "HTTP_USERNAME", "HTTP_PASSWORD"}
+
+def answer_env_override(name: str):
+    """Value the answer file gave for env var `name` (ANSWER_ENV_<NAME>), or
+    None when not in answer-file mode or not provided."""
+    if os.getenv("ANSWER_FILE_MODE") != "true":
+        return None
+    return os.environ.get(ANSWER_ENV_PREFIX + name) or None
+
+def answer_env_extras() -> dict:
+    """Answer-file env.* pass-through keys as {KEY: value}, built-ins excluded."""
+    if os.getenv("ANSWER_FILE_MODE") != "true":
+        return {}
+    extras = {}
+    for env_key, value in os.environ.items():
+        if not env_key.startswith(ANSWER_ENV_PREFIX):
+            continue
+        name = env_key[len(ANSWER_ENV_PREFIX):]
+        if name in ANSWER_ENV_BUILTINS or not re.match(r"^[A-Z][A-Z0-9_]*$", name) or not value:
+            continue
+        extras[name] = value
+    return extras
+
 def get_validated_input(prompt: str, default: str, regex: str = None, error_msg: str = "", env_override_key: str = None) -> str:
     if os.getenv("ANSWER_FILE_MODE") == "true" and env_override_key:
         override = os.environ.get(env_override_key)
@@ -574,7 +600,11 @@ def configure_environment() -> bool:
                     if is_secret and existing_env.get(field_name):
                         default_val = existing_env[field_name]
 
-                    if os.getenv("DS_HEADLESS") == "true":
+                    answer_val = answer_env_override(field_name)
+                    if answer_val is not None:
+                        # Value given in the answer file (env.<FIELD_NAME>).
+                        val = answer_val
+                    elif os.getenv("DS_HEADLESS") == "true":
                         val = default_val
                     else:
                         if is_secret:
@@ -598,6 +628,10 @@ def configure_environment() -> bool:
                             val = default_val
 
                     vars_dict[field_name] = str(val)
+
+    # Answer-file env.* keys that are not one of the built-in settings or a
+    # per-service field above (e.g. SONARR_API_KEY) are written to the .env as-is.
+    vars_dict.update(answer_env_extras())
 
     # Inject dynamically resolved alternative ports
     resolved_ports = metadata.get("resolved_ports", {})

@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- **[Unattended]** Any `env:` key in an answer file (UPPER_SNAKE_CASE) is now written to the `.env`, and feeds the matching per-service setting, instead of being accepted and dropped. Previously only `tz`, `puid`, `pgid`, `datadrive`, `http_username` and `http_password` had an effect. Invalid key names are rejected when the file is loaded.
 ### Fixed
 - **[Unattended]** A port conflict in unattended (`--config` / headless) mode is no longer ignored (compose then failed at start): the app is moved to the next free port, recorded in `resolved_ports` so the `.env` and compose files use it. If no free port is found the run stops with an error, as the interactive paths do.
 - **[Re-run]** Running the environment step again over an existing `.env` (unattended, or answering "overwrite") now keeps the database root/user, MongoDB, Kopia, CrowdSec and management passwords and any secret per-service field (API keys, tokens, VPN keys) instead of generating new ones that live databases and the Kopia repository could no longer accept. Only missing or blank values are generated. An answer file's explicit `http_password` still wins; `generate` keeps the existing password.

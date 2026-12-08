@@ -14,9 +14,10 @@ and hardens the file's permissions on write.
 
 import os
 import platform
+import re
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ValidationError, ConfigDict, field_validator
+from pydantic import BaseModel, ValidationError, ConfigDict, field_validator, model_validator
 from ruamel.yaml import YAML
 
 from src.utils.logger import write_log, console
@@ -27,6 +28,8 @@ yaml_rt.preserve_quotes = True
 
 GENERATE_SENTINEL = "generate"
 ENV_OVERRIDE_PREFIX = "ANSWER_ENV_"
+# Names accepted for env.* keys beyond the built-in six (written to .env as-is).
+ENV_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 class AnswerFileEnv(BaseModel):
@@ -41,6 +44,19 @@ class AnswerFileEnv(BaseModel):
     datadrive: Optional[str] = None
     http_username: Optional[str] = None
     http_password: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _validate_extra_keys(self):
+        """Any other env.* key is written to the .env verbatim (per-service
+        fields such as SONARR_API_KEY), so it must be a valid variable name."""
+        bad = [k for k in (self.model_extra or {}) if not ENV_KEY_PATTERN.match(str(k))]
+        if bad:
+            raise ValueError(
+                f"Invalid env key name(s): {', '.join(map(str, bad))}. "
+                "Extra env keys must be UPPER_SNAKE_CASE (^[A-Z][A-Z0-9_]*$), "
+                "e.g. SONARR_API_KEY."
+            )
+        return self
 
 
 class AnswerFileFlags(BaseModel):
@@ -142,6 +158,17 @@ def apply_answer_file(answer: AnswerFile) -> str:
         "ANSWER_ENV_HTTP_USERNAME": answer.env.http_username,
         "ANSWER_ENV_HTTP_PASSWORD": answer.env.http_password,
     }
+    # Every other env.* key passes through as ANSWER_ENV_<KEY>; env_wizard reads
+    # them for per-service fields and writes the rest to the .env as-is.
+    # Built-ins keep precedence if both spellings are given.
+    for extra_key, extra_val in (answer.env.model_extra or {}).items():
+        if extra_val is None:
+            continue
+        if isinstance(extra_val, bool):
+            extra_val = "true" if extra_val else "false"
+        override_key = ENV_OVERRIDE_PREFIX + str(extra_key)
+        if env_overrides.get(override_key) is None:
+            env_overrides[override_key] = str(extra_val)
     # A re-run over an existing .env must not rotate secrets: "generate" means
     # "create one if missing", so a value already on disk is kept (an explicit
     # value in the file still wins).
