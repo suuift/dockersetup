@@ -706,6 +706,15 @@ class DockerSetupGUI(ctk.CTk):
             self.deploy_frame.update_deploy_summary()
 
     def run_fast_upgrade(self, d_dir):
+        # Fast Upgrade reuses the saved selection; without one it would deploy
+        # nothing (and write an empty selection over the metadata).
+        if not get_metadata().get("selected_services"):
+            messagebox.showerror(
+                "Fast Upgrade Unavailable",
+                "This deployment has no saved service selection, so Fast Upgrade has nothing to upgrade.\n\n"
+                "Use 'Modify Selections (Re-run Wizard)' to choose the services first."
+            )
+            return
         self.show_deploy_frame(from_next=True, keep_existing=True)
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.log_text.delete("1.0", tk.END)

@@ -52,3 +52,17 @@ def test_fast_upgrade_keeps_env_and_selection(tk_root, make_controller, isolated
     meta = state.get_metadata()
     assert sorted(meta["selected_services"]) == sorted(SELECTED)
     assert meta["seed_opt_in"] is False
+
+
+def test_fast_upgrade_without_saved_selection_aborts_with_a_message(tk_root, make_controller, isolated_deploy, guarded_tk):
+    (isolated_deploy / ".env").write_text("".join(f"{k}={v}\n" for k, v in ENV.items()), encoding="utf-8")
+    state.set_metadata({"selected_services": [], "env_vars": dict(ENV)})
+    ctl = make_controller({}, real_navigation=True)
+
+    _fast_upgrade(tk_root, ctl, isolated_deploy)
+
+    assert ctl.phases_run == [], "a Fast Upgrade with nothing selected must not deploy"
+    errors = [m for m in guarded_tk.messages if m[0] == "showerror"]
+    assert len(errors) == 1 and "Fast Upgrade" in errors[0][1] and "Modify Selections" in errors[0][2]
+    assert state.get_metadata()["selected_services"] == []
+    assert _env(isolated_deploy) == ENV  # .env untouched
