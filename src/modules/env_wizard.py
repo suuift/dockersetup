@@ -64,22 +64,28 @@ def unquote_env_value(raw: str) -> str:
     loses an inline comment (whitespace then #) and surrounding whitespace."""
     m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"(?:\s+#.*)?', raw)
     if m:
-        return re.sub(r'\\(["\\])', r"\1", m.group(1))
+        return re.sub(r'\\(["\\$])', r"\1", m.group(1))
     m = re.fullmatch(r"'([^']*)'(?:\s+#.*)?", raw)
     if m:
         return m.group(1)
     if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-        return re.sub(r'\\(["\\])', r"\1", raw[1:-1])
+        return re.sub(r'\\(["\\$])', r"\1", raw[1:-1])
     if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
         return raw[1:-1]
     return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
 
 def quote_env_value(value: str) -> str:
-    """Inverse of unquote_env_value: wraps (and escapes) a value that a dotenv
-    parser would misread when unquoted (leading quote, surrounding
-    whitespace, ` #` comment marker); other values are returned unchanged."""
-    if value != value.strip() or value[:1] in ("'", '"') or " #" in value:
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    """Inverse of unquote_env_value: wraps a value that a dotenv parser would
+    misread when unquoted (leading quote, surrounding whitespace, whitespace
+    then `#` comment marker, or `$`, which compose would expand); other values
+    are returned unchanged. A value with `$` and no `'` goes in single quotes
+    (literal); anything else is double-quoted with backslash, `"` and `$`
+    backslash-escaped."""
+    if "$" in value and "'" not in value:
+        return f"'{value}'"
+    if (value != value.strip() or value[:1] in ("'", '"') or re.search(r"\s#", value)
+            or "$" in value):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
         return f'"{escaped}"'
     return value
 
