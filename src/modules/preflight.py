@@ -220,38 +220,105 @@ def clear_resume() -> None:
     clear_linux_resume()
 
 
-def relaunch_elevated() -> bool:
+def _shell_execute_info_type():
+    """SHELLEXECUTEINFOW (shellapi.h; field order per Microsoft Learn)."""
+    from ctypes import wintypes
+
+    class SHELLEXECUTEINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("fMask", wintypes.ULONG),
+            ("hwnd", wintypes.HWND),
+            ("lpVerb", wintypes.LPCWSTR),
+            ("lpFile", wintypes.LPCWSTR),
+            ("lpParameters", wintypes.LPCWSTR),
+            ("lpDirectory", wintypes.LPCWSTR),
+            ("nShow", ctypes.c_int),
+            ("hInstApp", wintypes.HINSTANCE),
+            ("lpIDList", ctypes.c_void_p),
+            ("lpClass", wintypes.LPCWSTR),
+            ("hkeyClass", wintypes.HKEY),
+            ("dwHotKey", wintypes.DWORD),
+            ("hIconOrMonitor", wintypes.HANDLE),  # the DUMMYUNIONNAME (hIcon / hMonitor)
+            ("hProcess", wintypes.HANDLE),
+        ]
+
+    return SHELLEXECUTEINFOW
+
+
+SEE_MASK_NOCLOSEPROCESS = 0x00000040  # hProcess receives the process handle (caller closes it)
+SEE_MASK_NOASYNC = 0x00000100         # finish before returning: this thread has no message loop
+SW_SHOWNORMAL = 1
+INFINITE = 0xFFFFFFFF
+
+
+def relaunch_elevated():
     """Windows: re-launches this setup with the same arguments through the UAC
-    consent prompt (ShellExecuteW "runas"). True when the elevated copy was
-    started; False when UAC was declined/unavailable or on non-Windows."""
+    consent prompt (ShellExecuteExW "runas" with SEE_MASK_NOCLOSEPROCESS), waits
+    for the elevated copy to end and returns its exit code. None when the copy was
+    not started (UAC declined/unavailable, or not Windows). The elevated copy gets
+    its own console window: UAC cannot attach it to this one."""
     if platform.system() != "Windows":
-        return False
+        return None
     try:
+        from ctypes import wintypes
         args = _self_argv()
         exe, params = args[0], args[1:]
         if ELEVATED_FLAG not in params:
             params.append(ELEVATED_FLAG)
-        shell_execute = ctypes.windll.shell32.ShellExecuteW
-        shell_execute.restype = ctypes.c_void_p
-        # > 32 means started; 5 (access denied) is what a declined prompt reports.
-        result = shell_execute(None, "runas", exe, subprocess.list2cmdline(params), os.getcwd(), 1)
-        return int(result or 0) > 32
+        info_type = _shell_execute_info_type()
+        info = info_type()
+        info.cbSize = ctypes.sizeof(info)
+        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+        info.lpVerb = "runas"
+        info.lpFile = exe
+        info.lpParameters = subprocess.list2cmdline(params)
+        info.lpDirectory = os.getcwd()
+        info.nShow = SW_SHOWNORMAL
+        shell32, kernel32 = ctypes.windll.shell32, ctypes.windll.kernel32
+        shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(info_type)]
+        shell32.ShellExecuteExW.restype = wintypes.BOOL
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        if not shell32.ShellExecuteExW(ctypes.byref(info)):
+            return None  # FALSE: a declined prompt (or any other failure to start)
+        handle = info.hProcess
+        if not handle:
+            # Microsoft Learn: hProcess can be NULL although the call succeeded.
+            write_log("The elevated copy was started but cannot be waited for.", level="WARN")
+            return 0
+        try:
+            kernel32.WaitForSingleObject(handle, INFINITE)
+            code = wintypes.DWORD(0)
+            kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        finally:
+            kernel32.CloseHandle(handle)
+        return int(code.value)
     except Exception as e:
         write_log(f"UAC elevation failed: {e}", level="WARN")
-        return False
+        return None
 
 
 def ensure_elevated() -> None:
     """Windows entry-point helper: when not Administrator, ask UAC to start an
-    elevated copy and end this process. If the prompt is declined (or this is
-    already the elevated copy) it returns, and run_system_preflight raises the
-    usual "Administrative privileges required" error."""
+    elevated copy, wait for it and end this process with its exit code. If the
+    prompt is declined (or this is already the elevated copy) it returns, and
+    run_system_preflight raises the usual "Administrative privileges required" error."""
     if platform.system() != "Windows" or is_admin() or ELEVATED_FLAG in sys.argv:
         return
     write_log("Not running as Administrator: requesting elevation (UAC prompt)...", level="INFO")
-    if relaunch_elevated():
-        write_log("Elevated copy started; this window can be closed.", level="INFO")
-        sys.exit(0)
+    code = relaunch_elevated()
+    if code is not None:
+        write_log(f"The elevated copy has finished (exit code {code}).", level="INFO")
+        # It has its own window and its own "Press Enter" prompt; none from this one
+        # (the env var is read by dockersetup.main()), which also cannot fail without a stdin.
+        os.environ["DS_HEADLESS"] = "true"
+        # Windows exit codes are unsigned 32-bit (e.g. 0xC0000005); sys.exit wants an int.
+        sys.exit(code - 0x100000000 if code > 0x7FFFFFFF else code)
     write_log("Elevation was declined or is unavailable.", level="WARN")
 
 
