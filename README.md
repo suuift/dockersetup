@@ -132,6 +132,8 @@ dockersetup.exe --generate-config my-answers.yml
 dockersetup.exe --config my-answers.yml
 ```
 
+**Recommended defaults, no answer file:** `dockersetup.exe --defaults` deploys the recommended (minimal) service preset into the default deployment folder (`C:/docker`, `/opt/docker` as root, `~/docker` otherwise) with zero prompts: the timezone, PUID/PGID and free ports are detected, every other value takes its default, and passwords are generated (or kept, on a re-run). Run over an existing deployment it keeps the services already selected and just upgrades them. It prints the same `PASS` / `PARTIAL` / `FAIL` summary and exit code as `--config`. In the interactive menu, pressing Enter at the "existing deployment" prompt also picks the upgrade.
+
 **Answer file schema** (YAML):
 
 ```yaml

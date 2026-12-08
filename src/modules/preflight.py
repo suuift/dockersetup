@@ -39,6 +39,8 @@ def _build_relaunch_command() -> str:
         idx = sys.argv.index("--config")
         if idx + 1 < len(sys.argv):
             parts += ["--config", f'"{sys.argv[idx + 1]}"']
+    if "--defaults" in sys.argv:
+        parts.append("--defaults")
     return " ".join(parts)
 
 def register_runonce_resume() -> bool:

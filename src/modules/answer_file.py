@@ -141,6 +141,23 @@ def validate_selected_services(answer: AnswerFile) -> List[str]:
     return answer.selected_services
 
 
+def recommended_services() -> List[str]:
+    """The recommended (minimal tier) preset, in registry order, limited to the
+    services the registry actually has."""
+    from src.apps.loader import get_apps_list
+    from src.modules.tier_select import MINIMAL_KEYS
+    return [app.key for app in get_apps_list() if app.key in MINIMAL_KEYS]
+
+
+def build_defaults_answer(deploy_dir: str, existing_services: Optional[List[str]] = None) -> AnswerFile:
+    """AnswerFile for ``--defaults``: the recommended preset (or, over an
+    existing deployment, the services it already has) with every env value left
+    unset, so the wizard's detected values and defaults apply and secrets are
+    generated or kept."""
+    services = list(existing_services) if existing_services else recommended_services()
+    return AnswerFile(deploy_dir=deploy_dir, selected_services=services)
+
+
 def apply_answer_file(answer: AnswerFile) -> str:
     """Feeds an AnswerFile's selections into the existing metadata/env
     mechanisms so the standard pipeline runs with zero prompts. Returns the
