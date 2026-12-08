@@ -177,6 +177,8 @@ You can also verify an existing deployment at any time from the main menu (`Veri
 ### Minimal Setup (Core Media)
 Plex, Jellyfin, Tautulli, Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent, SABnzbd, Seerr, Recyclarr, Watchtower, Docker-Prune, Homepage.
 
+Jellyfin libraries are created for you (Movies, TV, Music, plus Anime with Sonarr and Audiobooks with Audiobookshelf) once the Jellyfin API key exists; existing libraries are never duplicated.
+
 Watchtower runs in monitor-only mode: it reports new images but never updates a container on its own. To let it auto-update, set `WATCHTOWER_MONITOR_ONLY=false` in your `.env` and re-run the setup so the stack files are regenerated.
 
 ### Advanced Add-ons

@@ -53,6 +53,14 @@ class JellyfinApp(BaseApp):
         ]
         if "lidarr" in selected or "navidrome" in selected:
             libraries.append(("Music", "music", "/music"))
+        # directories.py creates the host folders for these two (anime with
+        # Sonarr, audiobooks with Audiobookshelf); both are always mounted into
+        # the container. Jellyfin has no anime type (tvshows) and files
+        # audiobooks under the "books" type.
+        if "sonarr" in selected:
+            libraries.append(("Anime", "tvshows", "/anime"))
+        if "audiobookshelf" in selected:
+            libraries.append(("Audiobooks", "books", "/audiobooks"))
 
         try:
             existing = rest_invoker(f"{base_url}/Library/VirtualFolders", method="GET", headers=headers)
@@ -61,15 +69,22 @@ class JellyfinApp(BaseApp):
             existing = None
 
         existing_paths = set()
+        existing_names = set()
         if isinstance(existing, list):
             for folder in existing:
                 if isinstance(folder, dict):
                     for loc in folder.get("Locations", []) or []:
                         existing_paths.add(loc)
+                    if folder.get("Name"):
+                        existing_names.add(str(folder["Name"]).lower())
 
         for name, collection_type, path in libraries:
             if path in existing_paths:
                 write_log(f"Jellyfin library '{name}' ({path}) already exists; skipping.", level="DEBUG")
+                continue
+            if name.lower() in existing_names:
+                # Jellyfin refuses a second library with the same name.
+                write_log(f"Jellyfin library named '{name}' already exists; skipping.", level="DEBUG")
                 continue
             try:
                 rest_invoker(
