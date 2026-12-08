@@ -157,14 +157,19 @@ def test_next_free_subnet_skips_taken_ones():
 
 class NetDocker:
     """Scripted `docker network` answers on the subprocess boundary."""
-    def __init__(self, existing=None, subnets=None, fail_create_on=()):
+    def __init__(self, existing=None, subnets=None, fail_create_on=(), host=None):
+        self.host = host or {}                # "ip route" / "ip addr" / "powershell" / "route" -> stdout
         self.existing = set(existing or [])
         self.subnets = subnets or {}          # network name -> subnet in use
         self.fail_create_on = set(fail_create_on)
         self.created = []
 
     def run(self, argv, *a, **k):
-        assert argv[0] == "docker", argv
+        if argv[0] != "docker":                   # host probes: unlisted commands fail like a missing tool
+            key = argv[0] + (" " + argv[2] if argv[0] == "ip" else "")
+            if key not in self.host:
+                raise subprocess.CalledProcessError(1, argv, "", "not available")
+            return subprocess.CompletedProcess(argv, 0, self.host[key], "")
         args = argv[1:]
         rc, out, err = 0, "", ""
         if args[:2] == ["network", "ls"] and "-q" in args:
@@ -239,3 +244,50 @@ def test_interactive_clash_still_fails_instead_of_moving_on_its_own(netdocker, m
     monkeypatch.setattr(network.subprocess, "run", run)
     with pytest.raises(RuntimeError, match="npm_proxy"):
         network.setup_networks()
+
+
+# ------------------------------------------------- host routes and existing networks
+
+import json
+
+
+def _linux(monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Linux")
+
+
+def test_linux_host_routes_and_interface_subnets_are_avoided(netdocker, monkeypatch):
+    _linux(monkeypatch)
+    routes = json.dumps([{"dst": "default", "gateway": "10.0.0.1"}, {"dst": "192.168.89.0/24", "dev": "eth0"},
+                         {"dst": "192.168.90.7", "dev": "tun0"}])
+    addrs = json.dumps([{"ifname": "eth0", "addr_info": [{"family": "inet", "local": "192.168.91.4", "prefixlen": 24},
+                                                          {"family": "inet6", "local": "fe80::1", "prefixlen": 64}]}])
+    d, store = netdocker(host={"ip route": routes, "ip addr": addrs})
+    assert network.setup_networks() is True
+    assert dict(d.created) == {"npm_proxy": "192.168.92.0/24", "media-internal": "192.168.93.0/24"}
+
+
+def test_windows_get_netroute_prefixes_are_avoided(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    d, store = netdocker(host={"powershell": json.dumps(["0.0.0.0/0", "192.168.89.0/24", "127.0.0.0/8"])})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.90.0/24", "media-internal": "192.168.91.0/24"}
+
+
+def test_windows_route_print_is_the_fallback(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    table = chr(10).join([
+        "IPv4 Route Table",
+        "  Network Destination        Netmask          Gateway       Interface  Metric",
+        "          0.0.0.0          0.0.0.0      192.168.1.1   192.168.1.50     25",
+        "     192.168.89.0    255.255.255.0         On-link    192.168.89.2    281",
+    ])
+    d, store = netdocker(host={"route": table})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.90.0/24", "media-internal": "192.168.91.0/24"}
+
+
+def test_unreadable_host_routes_keep_the_preferred_subnets(netdocker, monkeypatch):
+    _linux(monkeypatch)
+    d, store = netdocker(host={"ip route": "not json"})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.89.0/24", "media-internal": "192.168.90.0/24"}

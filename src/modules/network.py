@@ -1,5 +1,7 @@
 import ipaddress
+import json
 import os
+import platform
 import subprocess
 from src.utils.logger import write_log, console, write_step
 from src.utils.paths import get_clean_env
@@ -19,7 +21,19 @@ def network_ip(name: str, host: int) -> str:
     return str(ipaddress.ip_network(subnet).network_address + host)
 
 
-def _used_subnets() -> list:
+def _parse_networks(tokens) -> list:
+    nets = []
+    for token in tokens:
+        try:
+            net = ipaddress.ip_network(str(token).strip(), strict=False)
+        except ValueError:
+            continue
+        if net.version == 4 and net.prefixlen > 0:  # the default route overlaps everything
+            nets.append(net)
+    return nets
+
+
+def _docker_subnets() -> list:
     """Subnets of every existing docker network ([] when they cannot be listed)."""
     try:
         ids = subprocess.run(["docker", "network", "ls", "-q"], capture_output=True, text=True,
@@ -32,13 +46,51 @@ def _used_subnets() -> list:
     except Exception as e:
         write_log(f"Could not list existing docker subnets: {str(e)}", level="DEBUG")
         return []
-    used = []
-    for token in out.split():
-        try:
-            used.append(ipaddress.ip_network(token, strict=False))
-        except ValueError:
-            pass
-    return used
+    return _parse_networks(out.split())
+
+
+def _host_subnets() -> list:
+    """IPv4 subnets the host itself uses: its routes and interface addresses
+    (the LAN, VPNs, other bridges). Linux reads `ip -j route` / `ip -j addr`;
+    Windows `Get-NetRoute`, falling back to `route print`. [] when none can be read."""
+    def run(cmd):
+        return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=20,
+                              env=get_clean_env()).stdout
+    tokens = []
+    try:
+        if platform.system() == "Windows":
+            try:
+                out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                           "Get-NetRoute -AddressFamily IPv4 | Select-Object -ExpandProperty DestinationPrefix | ConvertTo-Json -Compress"])
+                data = json.loads(out) if out.strip() else []
+                tokens = [data] if isinstance(data, str) else list(data)
+            except Exception:
+                for line in run(["route", "print", "-4"]).splitlines():
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        try:
+                            tokens.append(f"{ipaddress.ip_address(parts[0])}/{ipaddress.ip_address(parts[1])}")
+                        except ValueError:
+                            pass
+        else:
+            for route in json.loads(run(["ip", "-j", "route"]) or "[]"):
+                dst = route.get("dst")
+                if dst and dst != "default":
+                    tokens.append(dst)
+            for iface in json.loads(run(["ip", "-j", "addr"]) or "[]"):
+                for addr in iface.get("addr_info", []):
+                    if addr.get("family") == "inet" and addr.get("local") and addr.get("prefixlen") is not None:
+                        tokens.append(f"{addr['local']}/{addr['prefixlen']}")
+    except Exception as e:
+        write_log(f"Could not read the host's routes: {str(e)}", level="DEBUG")
+    return _parse_networks(tokens)
+
+
+def _used_subnets() -> list:
+    """Subnets a new docker network must avoid: every existing docker network
+    plus the host's own routes and interface subnets (so a LAN or VPN on the
+    preferred /24 is not shadowed). Each source is [] when it cannot be read."""
+    return _docker_subnets() + _host_subnets()
 
 
 def next_free_subnet(preferred: str, taken) -> str:
@@ -84,7 +136,8 @@ def setup_networks() -> bool:
             if not exists:
                 if headless:
                     # Unattended runs cannot ask: take the next free /24 when the
-                    # preferred one clashes with another network (or the LAN).
+                    # preferred one clashes with a docker network or the host's
+                    # own routes/interfaces (the LAN, a VPN).
                     if taken is None:
                         taken = _used_subnets()
                     attempts = 0
@@ -117,6 +170,7 @@ def setup_networks() -> bool:
                 write_log(f"Network '{net_name}' created", level="DEBUG")
             else:
                 write_log(f"Network '{net_name}' already exists", level="DEBUG")
+
         except subprocess.CalledProcessError as e:
             raise RuntimeError(f"Failed to check or create Docker network: {net_name}. Ensure Docker is running. Error: {str(e)}")
 
