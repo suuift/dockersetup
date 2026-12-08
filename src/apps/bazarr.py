@@ -110,6 +110,56 @@ class BazarrApp(BaseApp):
             return []
         return results
 
+    def _link_arr(self, app_key: str, label: str, arr_key: str, api_url: str, headers: dict, rest_invoker) -> list:
+        """Connects Bazarr to Sonarr or Radarr through POST system/settings.
+
+        Bazarr has no per-service endpoint (the old /api/settings/sonarr does
+        not exist). Its settings form (checked against the Bazarr source,
+        config.py save_settings) uses the keys settings-general-use_<app> and
+        settings-<app>-ip / port / apikey / base_url / ssl, with
+        true/false for booleans. Check before write: nothing is posted when
+        Bazarr already holds these values."""
+        from src.utils.logger import write_log
+        from src.apps.stitch_helpers import record_failure
+        from src.apps.internal_ports import internal_port
+
+        write_log(f"Linking {label} to Bazarr...")
+        wanted = {"ip": app_key, "port": internal_port(app_key), "apikey": arr_key, "base_url": "/", "ssl": False}
+        try:
+            current = rest_invoker(f"{api_url}/system/settings", method="GET", headers=headers)
+        except Exception as e:
+            write_log(f"Bazarr: could not read its settings to link {label}: {str(e)}", level="WARN")
+            record_failure(f"Bazarr: could not read its settings to link {label} ({str(e)})")
+            return []
+        if not isinstance(current, dict):
+            record_failure(f"Bazarr: unexpected reply while reading its settings; {label} not linked")
+            return []
+        general = current.get("general") if isinstance(current.get("general"), dict) else {}
+        have = current.get(app_key) if isinstance(current.get(app_key), dict) else {}
+
+        def _same(key: str) -> bool:
+            if key == "base_url":  # Bazarr stores "" and "/" alike
+                return str(have.get(key, "")).strip("/") == ""
+            if key == "ssl":
+                return str(have.get(key)).strip().lower() == "false"
+            return str(have.get(key)).strip() == str(wanted[key])
+
+        use = general.get(f"use_{app_key}")
+        if (use is True or str(use).strip().lower() == "true") and all(_same(k) for k in wanted):
+            write_log(f"Bazarr: {label} is already linked; nothing to do.", level="DEBUG")
+            return []
+
+        form = [(f"settings-general-use_{app_key}", "true")]
+        for key, value in wanted.items():
+            form.append((f"settings-{app_key}-{key}", str(value).lower() if isinstance(value, bool) else str(value)))
+        try:
+            rest_invoker(f"{api_url}/system/settings", method="POST", headers=headers, form_payload=form)
+        except Exception as e:
+            write_log(f"Failed to link {label} to Bazarr: {str(e)}", level="WARN")
+            record_failure(f"Bazarr: could not link {label} ({str(e)})")
+            return []
+        return [f"Connected {label} to Bazarr"]
+
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log
         import os
@@ -126,38 +176,8 @@ class BazarrApp(BaseApp):
             # series and movies with the default profile.
             results.extend(self._ensure_english_defaults(bazarr_api_url, b_headers, rest_invoker))
 
-            if "sonarr" in keys:
-                write_log("Linking Sonarr to Bazarr...")
-                payload = {
-                    "enabled": True,
-                    "name": "Sonarr",
-                    "host": "sonarr",
-                    "port": 8989,
-                    "apikey": keys["sonarr"],
-                    "ssl": False,
-                    "base_url": ""
-                }
-                try:
-                    rest_invoker(f"{bazarr_api_url}/settings/sonarr", method="POST", json_payload=payload, headers=b_headers)
-                    results.append("Connected Sonarr to Bazarr")
-                except Exception as e:
-                    write_log(f"Failed to link Sonarr to Bazarr: {str(e)}", level="WARN")
-
-            if "radarr" in keys:
-                write_log("Linking Radarr to Bazarr...")
-                payload = {
-                    "enabled": True,
-                    "name": "Radarr",
-                    "host": "radarr",
-                    "port": 7878,
-                    "apikey": keys["radarr"],
-                    "ssl": False,
-                    "base_url": ""
-                }
-                try:
-                    rest_invoker(f"{bazarr_api_url}/settings/radarr", method="POST", json_payload=payload, headers=b_headers)
-                    results.append("Connected Radarr to Bazarr")
-                except Exception as e:
-                    write_log(f"Failed to link Radarr to Bazarr: {str(e)}", level="WARN")
+            for app_key, label in (("sonarr", "Sonarr"), ("radarr", "Radarr")):
+                if app_key in keys:
+                    results.extend(self._link_arr(app_key, label, keys[app_key], bazarr_api_url, b_headers, rest_invoker))
 
         return results

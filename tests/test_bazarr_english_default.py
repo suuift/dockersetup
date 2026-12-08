@@ -166,6 +166,45 @@ def test_a_default_the_user_turned_off_is_not_re_enabled():
     assert server.general["movie_default_enabled"] is True
 
 
+def test_sonarr_and_radarr_are_linked_through_the_real_settings_keys():
+    server = FakeBazarr()
+
+    results = _run_linked(server)
+
+    assert server.general["use_sonarr"] is True and server.general["use_radarr"] is True
+    assert server.sections["sonarr"] == {"ip": "sonarr", "port": 8989, "base_url": "/", "ssl": False, "apikey": "skey"}
+    assert server.sections["radarr"] == {"ip": "radarr", "port": 7878, "base_url": "/", "ssl": False, "apikey": "rkey"}
+    assert "Connected Sonarr to Bazarr" in results and "Connected Radarr to Bazarr" in results
+    assert pop_failures() == []
+
+
+def test_linking_is_checked_before_written():
+    server = FakeBazarr()
+    _run_linked(server)
+    posts = len(server.posts)
+
+    results = _run_linked(server)
+
+    assert len(server.posts) == posts, "a second run must not post again"
+    assert results == []
+
+    server.sections["sonarr"]["apikey"] = "old"
+    results = _run_linked(server)
+    assert server.sections["sonarr"]["apikey"] == "skey"
+    assert results == ["Connected Sonarr to Bazarr"]
+
+
+def test_a_failed_link_is_recorded_and_not_reported_as_connected():
+    server = FakeBazarr(fail_on="POST_LINK")
+
+    results = _run_linked(server)
+
+    assert not any(r.startswith("Connected") for r in results)
+    failures = pop_failures()
+    assert len(failures) == 2 and all(f.startswith("Bazarr:") for f in failures)
+    assert any("Sonarr" in f for f in failures) and any("Radarr" in f for f in failures)
+
+
 def test_rest_helper_sends_form_data(monkeypatch):
     from src.modules import auto_configure
 
