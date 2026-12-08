@@ -377,7 +377,7 @@ def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, en
 
     selected_services = metadata.get("selected_services") or recommended_services()
     deploy_dir = os.environ.get("DEPLOY_DIR") or ("C:/docker" if platform.system() == "Windows" else "/opt/docker")
-    detected_puid, detected_pgid = detect_puid_pgid()
+    detected_puid, detected_pgid = detect_puid_pgid(os.environ.get("DEPLOY_DIR"), env_vars)
     default_datadrive = "D:/Media" if platform.system() == "Windows" else resolve_path_slash(os.path.expanduser("~/media"))
 
     def env_or(key, fallback):

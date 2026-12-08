@@ -115,7 +115,7 @@ class EnvFrame(BaseFrame):
         detected_tz = detect_timezone()
         default_tz = saved_env.get("TZ", detected_tz)
         tz_was_auto_detected = "TZ" not in saved_env
-        detected_puid, detected_pgid = detect_puid_pgid()
+        detected_puid, detected_pgid = detect_puid_pgid(deploy_dir, saved_env)
         default_puid = saved_env.get("PUID", detected_puid)
         default_pgid = saved_env.get("PGID", detected_pgid)
         default_media = saved_env.get("DATADRIVE", "D:/Media" if platform.system() == "Windows" else os.path.expanduser("~/media"))

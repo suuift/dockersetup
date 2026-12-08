@@ -1,0 +1,83 @@
+"""QC fix 2: PUID/PGID when the setup runs as root without a sudo invoker, numeric
+SUDO_* validation, and the passwd primary group of SUDO_UID beating SUDO_GID."""
+import os
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from src.modules import env_wizard
+from tests.test_detect_defaults import FakePwd
+
+
+@pytest.fixture
+def box(monkeypatch):
+    """Linux; uid 4242 until a test makes it root. Returns the captured log lines."""
+    monkeypatch.setattr(env_wizard, "platform", SimpleNamespace(system=lambda: "Linux"))
+    monkeypatch.setattr(os, "getuid", lambda: 4242, raising=False)
+    monkeypatch.setattr(os, "getgid", lambda: 4343, raising=False)
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({4242: 4343, 0: 0}))
+    monkeypatch.delenv("SUDO_UID", raising=False)
+    monkeypatch.delenv("SUDO_GID", raising=False)
+    logged = []
+    monkeypatch.setattr(env_wizard, "write_log", lambda msg, level="INFO": logged.append((level, msg)))
+    return logged
+
+
+def _root(monkeypatch, owner=None):
+    monkeypatch.setattr(os, "getuid", lambda: 0, raising=False)
+    monkeypatch.setattr(os, "getgid", lambda: 0, raising=False)
+    if owner is not None:
+        monkeypatch.setattr(os, "stat", lambda p: SimpleNamespace(st_uid=owner[0], st_gid=owner[1]))
+
+
+def test_root_without_sudo_uses_the_deploy_dir_owner(box, monkeypatch):
+    _root(monkeypatch, owner=(1500, 1600))
+    assert env_wizard.detect_puid_pgid("/opt/docker") == ("1500", "1600")
+    assert any(level == "WARN" for level, _ in box)
+
+
+def test_root_without_sudo_and_root_owned_dir_falls_back_to_1000_with_warning(box, monkeypatch):
+    _root(monkeypatch, owner=(0, 0))
+    assert env_wizard.detect_puid_pgid("/opt/docker") == ("1000", "1000")
+    assert any(level == "WARN" and "1000:1000" in msg for level, msg in box)
+
+
+def test_root_without_sudo_and_missing_dir_falls_back_to_1000(box, monkeypatch):
+    _root(monkeypatch)
+    assert env_wizard.detect_puid_pgid("/definitely/not/here") == ("1000", "1000")
+    assert box
+
+
+def test_root_keeps_existing_env_values_without_a_warning(box, monkeypatch):
+    _root(monkeypatch, owner=(1500, 1600))
+    assert env_wizard.detect_puid_pgid("/opt/docker", {"PUID": "77", "PGID": "88"}) == ("77", "88")
+    assert not box
+
+
+def test_non_numeric_sudo_uid_is_ignored(box, monkeypatch):
+    monkeypatch.setenv("SUDO_UID", "abc")
+    monkeypatch.setenv("SUDO_GID", "1002")
+    assert env_wizard.detect_puid_pgid() == ("4242", "4343")
+
+
+def test_non_numeric_sudo_uid_as_root_takes_the_root_fallback(box, monkeypatch):
+    _root(monkeypatch, owner=(0, 0))
+    monkeypatch.setenv("SUDO_UID", "$(id)")
+    assert env_wizard.detect_puid_pgid("/opt/docker") == ("1000", "1000")
+
+
+def test_sudo_uses_the_passwd_primary_group_not_sudo_gid(box, monkeypatch):
+    _root(monkeypatch)
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({1001: 1005}))
+    monkeypatch.setenv("SUDO_UID", "1001")
+    monkeypatch.setenv("SUDO_GID", "999")
+    assert env_wizard.detect_puid_pgid() == ("1001", "1005")
+
+
+def test_sudo_gid_is_only_the_fallback_when_passwd_has_no_entry(box, monkeypatch):
+    _root(monkeypatch)
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({}))
+    monkeypatch.setenv("SUDO_UID", "1001")
+    monkeypatch.setenv("SUDO_GID", "999")
+    assert env_wizard.detect_puid_pgid() == ("1001", "999")

@@ -399,22 +399,56 @@ def _primary_gid(uid: int):
     except (ImportError, KeyError, OSError):
         return None
 
-def detect_puid_pgid() -> tuple:
-    """(PUID, PGID) defaults for the containers: the invoking user when run
-    through sudo (SUDO_UID/SUDO_GID), otherwise the current user's uid and
-    primary group (passwd database; os.getgid() only when that has no entry)
-    where the OS has them (Linux/macOS), otherwise "1000". The one rule the CLI
-    wizard, the GUI form and the sample answer file share."""
-    if platform.system() != "Windows" and hasattr(os, "getuid"):
-        uid = os.environ.get("SUDO_UID")
-        uid = int(uid) if uid and uid.isdigit() else os.getuid()
-        primary = _primary_gid(uid)
-        fallback_uid = str(os.getuid())
-        fallback_gid = str(primary if primary is not None else os.getgid())
-    else:
-        fallback_uid = "1000"
-        fallback_gid = "1000"
-    return os.environ.get("SUDO_UID", fallback_uid), os.environ.get("SUDO_GID", fallback_gid)
+def _numeric_env(name: str):
+    value = os.environ.get(name, "")
+    return value if value.isdigit() else None
+
+def _root_fallback_ids(deploy_dir, existing_env) -> tuple:
+    """(PUID, PGID) for root with no sudo invoker to learn from: what the .env
+    already has, else the owner of the deploy dir when that is not root, else
+    1000:1000 (with a warning, since root-owned files would be wrong for the
+    containers' user)."""
+    existing_env = existing_env or {}
+    if existing_env.get("PUID") and existing_env.get("PGID"):
+        return existing_env["PUID"], existing_env["PGID"]
+    if deploy_dir:
+        try:
+            st = os.stat(deploy_dir)
+            if st.st_uid != 0:
+                write_log(f"Running as root without sudo: PUID/PGID default to the owner of "
+                          f"{deploy_dir} ({st.st_uid}:{st.st_gid}).", level="WARN")
+                return str(st.st_uid), str(st.st_gid)
+        except OSError:
+            pass
+    write_log("Running as root without sudo and no existing PUID/PGID: defaulting to 1000:1000. "
+              "Set PUID/PGID to the user that should own the media files.", level="WARN")
+    return "1000", "1000"
+
+def detect_puid_pgid(deploy_dir: str = None, existing_env: dict = None) -> tuple:
+    """(PUID, PGID) defaults for the containers. Under sudo: the invoking user
+    (a numeric SUDO_UID) and that user's primary group from the passwd database
+    (SUDO_GID only when passwd has no entry). As root with no sudo invoker:
+    the existing .env values, else the owner of `deploy_dir` when not root,
+    else 1000:1000 with a warning. Otherwise the current user's uid and primary
+    group (os.getgid() only when passwd has no entry) where the OS has them
+    (Linux/macOS), or "1000" on Windows. The one rule the CLI wizard, the GUI
+    form and the sample answer file share."""
+    if platform.system() == "Windows" or not hasattr(os, "getuid"):
+        return "1000", "1000"
+    sudo_uid = _numeric_env("SUDO_UID")
+    if sudo_uid is not None:
+        primary = _primary_gid(int(sudo_uid))
+        if primary is not None:
+            return sudo_uid, str(primary)
+        sudo_gid = _numeric_env("SUDO_GID")
+        if sudo_gid is not None:
+            return sudo_uid, sudo_gid
+        return sudo_uid, sudo_uid
+    uid = os.getuid()
+    if uid == 0:
+        return _root_fallback_ids(deploy_dir, existing_env)
+    primary = _primary_gid(uid)
+    return str(uid), str(primary if primary is not None else os.getgid())
 
 def select_timezone_interactive(detected_tz: str, existing_tz: str = "") -> str:
     # Normalize None / "None" input
@@ -565,7 +599,7 @@ def configure_environment() -> bool:
         return (existing_env.get(key) or builtin) if headless else builtin
 
     tz = select_timezone_interactive(detected_tz, existing_env.get("TZ", "") if headless else "")
-    default_puid, default_pgid = detect_puid_pgid()
+    default_puid, default_pgid = detect_puid_pgid(deploy_dir, existing_env)
     default_puid = headless_default("PUID", default_puid)
     default_pgid = headless_default("PGID", default_pgid)
     puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
