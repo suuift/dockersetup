@@ -87,17 +87,37 @@ def set_seed_opt_in(value: bool) -> None:
     os.environ["DS_SEED_OPT_IN"] = "true" if value else "false"
 
 
+def get_existing_items(list_url: str, rest_invoker) -> dict:
+    """Entries already configured at an additive list-style REST endpoint,
+    keyed by lower-cased name (value: the server's own object). Empty when the
+    list cannot be read."""
+    try:
+        existing = rest_invoker(list_url, method="GET")
+        if isinstance(existing, list):
+            return {item.get("name", "").lower(): item for item in existing if isinstance(item, dict)}
+    except Exception as e:
+        write_log(f"Could not list existing entries at {list_url.split('?')[0]}: {str(e)}", level="DEBUG")
+    return {}
+
+
 def get_existing_names(list_url: str, rest_invoker) -> set:
     """Names already configured at an additive list-style REST endpoint, so
     re-running the wizard doesn't create duplicate entries. Promoted from
     the copy that used to live only in prowlarr.py."""
+    return set(get_existing_items(list_url, rest_invoker))
+
+
+def run_link_test(test_url: str, resource: dict, rest_invoker, description: str) -> bool:
+    """POST a full resource object to an *arr /test endpoint. A failure is
+    recorded (never raised). Used for freshly created entries and for entries
+    that already existed, so a re-run or a second stitching pass cannot hide a
+    link that still does not work."""
     try:
-        existing = rest_invoker(list_url, method="GET")
-        if isinstance(existing, list):
-            return {item.get("name", "").lower() for item in existing if isinstance(item, dict)}
+        rest_invoker(test_url, method="POST", json_payload=resource)
+        return True
     except Exception as e:
-        write_log(f"Could not list existing entries at {list_url.split('?')[0]}: {str(e)}", level="DEBUG")
-    return set()
+        record_failure(f"{description}: post-link connectivity test failed ({str(e)})")
+        return False
 
 
 def port_env_key(app_key: str) -> str:
@@ -309,9 +329,13 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
         list_url = f"http://localhost:{pvr_port}/api/{api_v}/downloadclient?apikey={api_key}"
         test_url = f"http://localhost:{pvr_port}/api/{api_v}/downloadclient/test?apikey={api_key}"
 
-        existing = get_existing_names(list_url, rest_invoker)
+        existing = get_existing_items(list_url, rest_invoker)
         if client_name.lower() in existing:
-            write_log(f"{app} already linked to {client_name}; skipping.", level="DEBUG")
+            # Check-before-create must not skip the connectivity test: a
+            # persistent failure has to stay recorded on a re-run / retry.
+            write_log(f"{app} already linked to {client_name}; testing the existing link.", level="DEBUG")
+            run_link_test(test_url, existing[client_name.lower()], rest_invoker,
+                          f"{client_name} -> {app}")
             continue
 
         payload = {
@@ -334,13 +358,10 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
             record_failure(f"{client_name} -> {app}: link failed ({str(e)})")
             continue
 
-        try:
-            # /test validates a full resource object - use the server's own
-            # created object (with id/defaults), not the creation payload.
-            test_payload = created if isinstance(created, dict) and created.get("id") else payload
-            rest_invoker(test_url, method="POST", json_payload=test_payload)
-        except Exception as e:
-            record_failure(f"{client_name} -> {app}: post-link connectivity test failed ({str(e)})")
+        # /test validates a full resource object - use the server's own
+        # created object (with id/defaults), not the creation payload.
+        test_payload = created if isinstance(created, dict) and created.get("id") else payload
+        run_link_test(test_url, test_payload, rest_invoker, f"{client_name} -> {app}")
 
 
 def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: str, client_name: str):
