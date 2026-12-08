@@ -524,3 +524,43 @@ def test_save_roundtrips_with_a_real_env_frame(saver, make_frame):
     assert env["ENABLE_FEATURE"] == "false"
     assert env["HTTP_PASSWORD"] == pw
     assert env["TZ"] == "Europe/Paris"
+
+
+# ---------------------------------------------------------------------------
+# A4: secrets already in the deployment's .env win over stale metadata
+# ---------------------------------------------------------------------------
+
+def test_form_prefills_secrets_from_env_over_stale_metadata(make_frame, tmp_path):
+    """The user hand-edited .env after the deploy: the form must show the
+    edited values, or saving the page writes the stale ones back."""
+    (tmp_path / ".env").write_text("HTTP_PASSWORD=hand-edited\nAPI_TOKEN=tok-from-env\nTZ=Asia/Tokyo\n",
+                                   encoding="utf-8")
+    frame, _ = make_frame(selected={"fakeapp"},
+                          saved_env={"HTTP_PASSWORD": "stale", "API_TOKEN": "stale-tok", "TZ": "UTC"})
+    assert frame.env_entries["HTTP_PASSWORD"].get() == "hand-edited"
+    assert frame.env_entries["API_TOKEN"].get() == "tok-from-env"
+    assert frame.env_entries["TZ"].get() == "UTC"  # only secrets are taken from .env
+
+
+def test_save_reuses_env_secrets_when_metadata_is_lost(saver, tmp_path):
+    (tmp_path / ".env").write_text("MYSQL_ROOT_PASSWORD=r\nMONGO_PASS=m\nHTTP_PASSWORD=h\n", encoding="utf-8")
+    _, md = saver({"HTTP_PASSWORD": SimpleNamespace(get=lambda: "")})
+    env = md["env_vars"]
+    assert (env["MYSQL_ROOT_PASSWORD"], env["MONGO_PASS"], env["HTTP_PASSWORD"]) == ("r", "m", "h")
+    assert len(env["KOPIA_PASSWORD"]) >= 16  # missing from .env: generated
+
+
+def test_save_env_secret_beats_stale_metadata_and_typed_value_beats_env(saver, tmp_path):
+    (tmp_path / ".env").write_text("MYSQL_ROOT_PASSWORD=from-env\nKOPIA_PASSWORD=env-kopia\n", encoding="utf-8")
+    state.set_metadata({"env_vars": {"MYSQL_ROOT_PASSWORD": "stale", "KOPIA_PASSWORD": "stale"}})
+    _, md = saver({"KOPIA_PASSWORD": SimpleNamespace(get=lambda: "typed")})
+    assert md["env_vars"]["MYSQL_ROOT_PASSWORD"] == "from-env"
+    assert md["env_vars"]["KOPIA_PASSWORD"] == "typed"
+
+
+def test_form_prefills_quoted_secret_without_its_quotes(make_frame, tmp_path):
+    """The GUI writes ` #` passwords quoted; the form must show the password,
+    not the quoted spelling, or every deploy adds a quote layer."""
+    (tmp_path / ".env").write_text('HTTP_PASSWORD="pw #1"\n', encoding="utf-8")
+    frame, _ = make_frame(selected={"fakeapp"}, saved_env={})
+    assert frame.env_entries["HTTP_PASSWORD"].get() == "pw #1"

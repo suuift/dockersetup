@@ -1,3 +1,4 @@
+import errno
 import os
 import shutil
 import platform
@@ -74,17 +75,46 @@ MAX_ALT_PORT_TRIES = 100
 
 
 def _port_in_use(port: int, timeout: float = 0.5) -> bool:
-    """True if something accepts connections on 127.0.0.1:port."""
+    """True if the port is busy: something accepts connections on
+    127.0.0.1:port, or 0.0.0.0:port cannot be bound (a listener on any other
+    local address, which is what a published container port needs free).
+    Windows binds with SO_EXCLUSIVEADDRUSE, otherwise a bind next to a
+    listener on a specific address would wrongly succeed (any bind error counts
+    as busy there). Elsewhere the bind sets SO_REUSEADDR (TIME_WAIT is not
+    busy) and only EADDRINUSE counts as busy (EACCES on a privileged port as
+    non-root is not)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)
         s.connect(("127.0.0.1", port))
         return True
     except OSError:
-        return False
+        pass
     finally:
         try:
             s.close()
+        except Exception:
+            pass
+
+    b = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        windows = hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+        if windows:
+            b.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Like dockerd's own listener: a port in TIME_WAIT is bindable.
+            b.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        b.bind(("0.0.0.0", port))
+        return False
+    except OSError as e:
+        if windows:
+            return True
+        # Elsewhere only EADDRINUSE means busy; EACCES (privileged port probed
+        # as non-root) and the like say nothing about the port being taken.
+        return e.errno == errno.EADDRINUSE
+    finally:
+        try:
+            b.close()
         except Exception:
             pass
 
@@ -211,11 +241,6 @@ def run_deploy_preflight() -> bool:
             for svc, port_num, owner, containers in conflicts:
                 write_log(f"Conflict: Port {port_num} ({svc}) occupied by {owner}", level="WARN")
                 
-                # Headless/Test mode fallback
-                if os.getenv("DS_HEADLESS") == "true" and os.getenv("DS_GUI_MODE") != "true":
-                    write_log(f"Headless mode bypass for {svc} on port {port_num}.", level="WARN")
-                    continue
-                    
                 # 1. Identify container details
                 container_name = containers[0] if containers else ""
                 is_same_type = container_name and svc.lower() in container_name.lower()
@@ -243,6 +268,15 @@ def run_deploy_preflight() -> bool:
                     write_log(msg, level="ERROR")
                     console.print(f"[bold red][!] {msg}[/bold red]")
                     return False
+
+                # Headless (unattended) mode cannot ask: shift to the free
+                # alternative the interactive paths would offer, and record it
+                # in resolved_ports so the .env and compose files use it.
+                if os.getenv("DS_HEADLESS") == "true" and os.getenv("DS_GUI_MODE") != "true":
+                    resolved_ports[svc] = alt_port
+                    write_log(f"Headless mode: port {port_num} ({svc}) is occupied by {owner}; shifted {svc} to port {alt_port}.", level="WARN")
+                    console.print(f"[✓] Reallocated {svc} to port {alt_port}.", style="green")
+                    continue
 
                 resolved_choice = None
                 

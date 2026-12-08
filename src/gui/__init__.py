@@ -52,7 +52,10 @@ from src.modules.network import setup_networks
 from src.modules.compose_build import build_compose_stacks
 from src.modules.deploy_start import deploy_stacks
 from src.modules.auto_configure import auto_stitch_services
-from src.modules.env_wizard import COMMON_ZONES, detect_timezone, new_random_password
+from src.modules.env_wizard import (
+    COMMON_ZONES, detect_timezone, new_random_password, read_env_file, existing_secret,
+    secrets_missing_from, quote_env_value,
+)
 
 # Import modular frames
 from src.gui.welcome_frame import WelcomeFrame
@@ -92,9 +95,7 @@ def format_env_line(key, value) -> str:
     value = "" if value is None else str(value)
     if any(c in value for c in ("\n", "\r", "\x00")):
         raise ValueError(f"Value for {key} contains a newline or control character and cannot be written to .env")
-    if value != value.strip() or value[:1] in ("'", '"') or " #" in value:
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-        value = f'"{escaped}"'
+    value = quote_env_value(value)
     return f"{key}={value}\n"
 
 
@@ -104,8 +105,14 @@ def write_env_file(env_path: str, env_vars: dict) -> None:
 
     Every pair is validated/quoted with format_env_line first, so a bad key or
     a newline/CR/NUL value raises ValueError before the file is touched.
-    replace=True keeps the old overwrite semantics (no stale keys survive).
+    replace=True keeps the old overwrite semantics (no stale keys survive),
+    except for secrets: a secret-named key already in the file that env_vars
+    does not carry (written by stitching, e.g. NPM_ADMIN_PASSWORD or
+    <SVC>_API_KEY, or added by hand) is carried over so it is not lost.
     """
+    env_vars = dict(env_vars)
+    existing = read_env_file(env_path)
+    env_vars.update(secrets_missing_from(env_vars, existing))
     formatted = {}
     for k, v in env_vars.items():
         line = format_env_line(k, v)
@@ -637,11 +644,17 @@ class DockerSetupGUI(ctk.CTk):
                 except Exception:
                     pass
             
-        if not env_dict.get("HTTP_PASSWORD"):
-            env_dict["HTTP_PASSWORD"] = new_random_password()
-            
         deploy_path = self.welcome_frame.entry_deploy_path.get().strip()
         os.environ["DEPLOY_DIR"] = deploy_path
+
+        # Secrets already in the deployment's .env win over generated ones and
+        # over stale metadata (the user may have edited .env, or metadata may
+        # be lost); a value typed in the form still wins over both (a secret
+        # field the user blanked is a deliberate clear and stays blank).
+        existing_env = read_env_file(os.path.join(deploy_path, ".env"))
+
+        if not env_dict.get("HTTP_PASSWORD"):
+            env_dict["HTTP_PASSWORD"] = existing_secret(existing_env, "HTTP_PASSWORD") or new_random_password()
         
         env_dict["DOCKERDIR"] = deploy_path
         env_dict["USERDIR"] = deploy_path
@@ -650,7 +663,9 @@ class DockerSetupGUI(ctk.CTk):
             metadata = get_metadata()
             saved_env = metadata.get("env_vars", {})
             if key not in env_dict or not env_dict[key]:
-                if saved_env.get(key):
+                if existing_secret(existing_env, key):
+                    env_dict[key] = existing_secret(existing_env, key)
+                elif saved_env.get(key):
                     env_dict[key] = saved_env.get(key)
                 elif key == "MYSQL_USER":
                     env_dict[key] = "mediauser"

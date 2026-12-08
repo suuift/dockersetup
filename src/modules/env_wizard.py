@@ -56,6 +56,153 @@ def new_random_password(length: int = 24) -> str:
     chars = string.ascii_letters + string.digits + "!@#_-"
     return "".join(secrets.choice(chars) for _ in range(length))
 
+def unquote_env_value(raw: str) -> str:
+    """Real value of a .env right-hand side, as docker compose reads it: a
+    double-quoted value loses its quotes and its backslash escapes (what
+    format_env_line writes); a single-quoted value loses its quotes; a
+    trailing ` # comment` after a quoted value is dropped; an unquoted value
+    loses an inline comment (whitespace then #) and surrounding whitespace."""
+    m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"(?:\s+#.*)?', raw)
+    if m:
+        return re.sub(r'\\(["\\$])', r"\1", m.group(1))
+    m = re.fullmatch(r"'([^']*)'(?:\s+#.*)?", raw)
+    if m:
+        return m.group(1)
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        return re.sub(r'\\(["\\$])', r"\1", raw[1:-1])
+    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
+        return raw[1:-1]
+    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+
+def quote_env_value(value: str) -> str:
+    """Inverse of unquote_env_value: wraps a value that a dotenv parser would
+    misread when unquoted (leading quote, surrounding whitespace, whitespace
+    then `#` comment marker, or `$`, which compose would expand); other values
+    are returned unchanged. A value with `$` and no `'` goes in single quotes
+    (literal); anything else is double-quoted with backslash, `"` and `$`
+    backslash-escaped."""
+    if "$" in value and "'" not in value:
+        return f"'{value}'"
+    if (value != value.strip() or value[:1] in ("'", '"') or re.search(r"\s#", value)
+            or "$" in value):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+        return f'"{escaped}"'
+    return value
+
+def read_env_file(file_path: str) -> dict:
+    """Parse an existing .env into {key: value} (last occurrence wins). Returns
+    {} when the file is missing or unreadable; never raises. Values are
+    returned unquoted and unescaped (the real secret), so callers re-quote
+    them on write (quote_env_value / format_env_line) and the form shows the
+    password, not its quoted spelling."""
+    values = {}
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            for line in f:
+                match = re.match(r"^([^=#\s][^=]*)=(.*?)\r?\n?$", line)
+                if match:
+                    values[match.group(1).strip()] = unquote_env_value(match.group(2))
+    except OSError:
+        return {}
+    return values
+
+def existing_secret(existing_env: dict, *keys: str) -> str:
+    """First non-blank value among `keys` in an existing .env mapping, or "".
+    The one rule every path (CLI wizard, answer file, GUI) uses to decide
+    whether a secret is reused or generated."""
+    for key in keys:
+        if existing_env.get(key):
+            return existing_env[key]
+    return ""
+
+_schema_secret_names = None
+
+def schema_secret_names() -> set:
+    """Config-field names any app's schema flags is_secret (cached)."""
+    global _schema_secret_names
+    if _schema_secret_names is None:
+        names = set()
+        try:
+            from src.apps.loader import load_apps
+            for app in load_apps().values():
+                for name, info in (getattr(app.config_model, "model_fields", None) or {}).items():
+                    if (info.json_schema_extra or {}).get("is_secret"):
+                        names.add(name)
+        except Exception:
+            # Do not cache a partial or empty set: the next call retries, so a
+            # transient load failure cannot hide schema-flagged secrets for good.
+            return names
+        _schema_secret_names = names
+    return _schema_secret_names
+
+def is_secret_name(name: str) -> bool:
+    """True for .env keys that hold a secret: flagged is_secret in an app
+    schema, or a secret word (PASS, PASSWORD, PASSWD, PWD, PASSPHRASE, KEY, APIKEY,
+    TOKEN, SECRET, PSK, AUTHKEY, CREDENTIALS, SALT) as a whole token of the name."""
+    if name in schema_secret_names():
+        return True
+    if is_secret_field is not None:
+        return is_secret_field(name, {})
+    return False
+
+# Non-secret keys that belong to a secret and must survive with it: the NPM
+# admin login is meaningless without its email.
+CARRIED_WITH_SECRETS = {"NPM_ADMIN_EMAIL"}
+
+def secrets_missing_from(env_vars: dict, existing_env: dict) -> dict:
+    """Secret-named entries of the existing .env that `env_vars` lacks (e.g.
+    keys stitching wrote: NPM_ADMIN_PASSWORD, JELLYFIN_KEY, <SVC>_API_KEY),
+    plus the non-secret keys kept alongside them (NPM_ADMIN_EMAIL)."""
+    return {k: v for k, v in existing_env.items()
+            if v and k not in env_vars and (is_secret_name(k) or k in CARRIED_WITH_SECRETS)}
+
+# env.* answer-file keys the wizard consumes through its own prompts; every
+# other ANSWER_ENV_<KEY> is a pass-through (see answer_file.apply_answer_file).
+ANSWER_ENV_PREFIX = "ANSWER_ENV_"
+ANSWER_ENV_BUILTINS = {"TZ", "PUID", "PGID", "DATADRIVE", "HTTP_USERNAME", "HTTP_PASSWORD"}
+
+def answer_env_override(name: str):
+    """Value the answer file gave for env var `name` (ANSWER_ENV_<NAME>), or
+    None when not in answer-file mode or not provided."""
+    if os.getenv("ANSWER_FILE_MODE") != "true":
+        return None
+    return os.environ.get(ANSWER_ENV_PREFIX + name) or None
+
+# Keys the installer derives itself; an answer file cannot override them
+# (they would desync the compose files and the stack layout).
+ANSWER_ENV_DENYLIST = {"DOCKERDIR", "USERDIR", "MYSQL_USER", "CROWDSEC_ENABLED"}
+# The shared database password lives under two names; giving either sets both.
+DB_PASSWORD_KEYS = ("MYSQL_PASSWORD", "DB_PASS")
+
+def answer_env_extras() -> dict:
+    """Answer-file env.* pass-through keys as {KEY: value}: built-ins and
+    installer-owned keys excluded, MYSQL_PASSWORD/DB_PASS kept in step."""
+    if os.getenv("ANSWER_FILE_MODE") != "true":
+        return {}
+    extras = {}
+    for env_key, value in os.environ.items():
+        if not env_key.startswith(ANSWER_ENV_PREFIX):
+            continue
+        name = env_key[len(ANSWER_ENV_PREFIX):]
+        if name in ANSWER_ENV_BUILTINS or not re.match(r"^[A-Z][A-Z0-9_]*$", name) or not value:
+            continue
+        if name in ANSWER_ENV_DENYLIST:
+            write_log(f"Ignoring answer-file env key {name}: it is set by the installer.", level="WARN")
+            continue
+        if any(c in value for c in ("\n", "\r", "\x00")):
+            write_log(f"Ignoring answer-file env key {name}: the value spans several lines.", level="WARN")
+            continue
+        extras[name] = value
+    given = [k for k in DB_PASSWORD_KEYS if k in extras]
+    if given:
+        shared = extras[given[0]]
+        if len({extras[k] for k in given}) > 1:
+            write_log(f"Answer file gives different values for {' and '.join(given)}; "
+                      f"using {given[0]} for both.", level="WARN")
+        for k in DB_PASSWORD_KEYS:
+            extras[k] = shared
+    return extras
+
 def get_validated_input(prompt: str, default: str, regex: str = None, error_msg: str = "", env_override_key: str = None) -> str:
     if os.getenv("ANSWER_FILE_MODE") == "true" and env_override_key:
         override = os.environ.get(env_override_key)
@@ -373,6 +520,10 @@ def configure_environment() -> bool:
         for notif in port_notifs:
             console.print(f"[i] {notif}", style="green")
 
+    # A re-run must not rotate secrets that live databases and backup repos
+    # already depend on: read what is on disk and reuse it below.
+    existing_env = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
+
     console.print("\n--- System Configuration ---", style="yellow")
 
     # Timezone detection
@@ -394,7 +545,7 @@ def configure_environment() -> bool:
 
     if os.getenv("DS_HEADLESS") == "true":
         answer_pass = os.environ.get("ANSWER_ENV_HTTP_PASSWORD") if os.getenv("ANSWER_FILE_MODE") == "true" else None
-        http_pass = answer_pass if answer_pass else new_random_password()
+        http_pass = answer_pass or existing_env.get("HTTP_PASSWORD") or new_random_password()
     else:
         while True:
             check_keyboard_locks()
@@ -407,6 +558,10 @@ def configure_environment() -> bool:
                 
             # Handle blank input (generate random)
             if not http_pass:
+                if existing_env.get("HTTP_PASSWORD"):
+                    http_pass = existing_env["HTTP_PASSWORD"]
+                    write_log("[!] Keeping the existing management password from .env.", level="WARN")
+                    break
                 http_pass = new_random_password()
                 write_log("[!] Using generated password for this session.", level="WARN")
                 break
@@ -472,19 +627,27 @@ def configure_environment() -> bool:
 
     # Generate secure backend passwords
     write_log("Generating secure application passwords...", level="DEBUG")
-    db_root_pass = new_random_password()
-    db_pass = new_random_password()
-    mongo_pass = new_random_password()
-    kopia_pass = new_random_password()
+    # Existing .env values win; only keys that are missing or blank are generated.
+    def keep_or_new(*keys):
+        return existing_secret(existing_env, *keys) or new_random_password()
+
+    db_root_pass = keep_or_new("MYSQL_ROOT_PASSWORD")
+    # MYSQL_PASSWORD and DB_PASS hold one shared value; each keeps its own
+    # existing entry and falls back to the other (or a new value) when blank.
+    db_pass = keep_or_new("MYSQL_PASSWORD", "DB_PASS")
+    mysql_password = existing_env.get("MYSQL_PASSWORD") or db_pass
+    db_pass_value = existing_env.get("DB_PASS") or db_pass
+    mongo_pass = keep_or_new("MONGO_PASS")
+    kopia_pass = keep_or_new("KOPIA_PASSWORD")
     crowdsec_enabled = "true" if "crowdsec" in selected_services else "false"
-    crowdsec_key = new_random_password() if crowdsec_enabled == "true" else ""
+    crowdsec_key = keep_or_new("CROWDSEC_API_KEY") if crowdsec_enabled == "true" else ""
 
     # Compile environment variables
     vars_dict = {
         "TZ": tz, "PUID": puid, "PGID": pgid, "DOCKERDIR": docker_dir, "DATADRIVE": drive_pool,
         "EXTRA_MOUNTS": extra_mounts, "USERDIR": docker_dir, "MYSQL_ROOT_PASSWORD": db_root_pass,
-        "MYSQL_USER": "mediauser", "MYSQL_PASSWORD": db_pass, "HTTP_USERNAME": http_user,
-        "HTTP_PASSWORD": http_pass, "DB_PASS": db_pass, "MONGO_PASS": mongo_pass,
+        "MYSQL_USER": "mediauser", "MYSQL_PASSWORD": mysql_password, "HTTP_USERNAME": http_user,
+        "HTTP_PASSWORD": http_pass, "DB_PASS": db_pass_value, "MONGO_PASS": mongo_pass,
         "KOPIA_PASSWORD": kopia_pass, "CROWDSEC_ENABLED": crowdsec_enabled, "CROWDSEC_API_KEY": crowdsec_key
     }
 
@@ -534,7 +697,16 @@ def configure_environment() -> bool:
                         # Fallback heuristic (validation.is_secret_field not available)
                         is_secret = bool(extra.get("is_secret", False)) or "pass" in field_name.lower() or "key" in field_name.lower() or "token" in field_name.lower()
 
-                    if os.getenv("DS_HEADLESS") == "true":
+                    # A secret already in .env (API key, token, VPN key) is kept on a
+                    # re-run instead of being reset to the field's blank default.
+                    if is_secret and existing_env.get(field_name):
+                        default_val = existing_env[field_name]
+
+                    answer_val = answer_env_override(field_name)
+                    if answer_val is not None:
+                        # Value given in the answer file (env.<FIELD_NAME>).
+                        val = answer_val
+                    elif os.getenv("DS_HEADLESS") == "true":
                         val = default_val
                     else:
                         if is_secret:
@@ -559,6 +731,10 @@ def configure_environment() -> bool:
 
                     vars_dict[field_name] = str(val)
 
+    # Answer-file env.* keys that are not one of the built-in settings or a
+    # per-service field above (e.g. SONARR_API_KEY) are written to the .env as-is.
+    vars_dict.update(answer_env_extras())
+
     # Inject dynamically resolved alternative ports
     resolved_ports = metadata.get("resolved_ports", {})
     port_vars = {port_env_key(svc): str(alt_port) for svc, alt_port in resolved_ports.items()}
@@ -577,7 +753,9 @@ def configure_environment() -> bool:
             return True
 
     write_log("Writing environment variables...", level="DEBUG")
-    save_env_vars(vars_dict, file_path=env_file)
+    # Values are stored dotenv-safe (quoted when needed) so read_env_file's
+    # unquoting round-trips them on the next run.
+    save_env_vars({k: quote_env_value(str(v)) for k, v in vars_dict.items()}, file_path=env_file)
 
     # Restrict permissions (Edge Case 7 - Windows NTFS icacls, Linux POSIX chmod).
     # save_env_vars() already applies this via state.restrict_file_permissions(),

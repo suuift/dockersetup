@@ -9,16 +9,28 @@ import os
 import re
 
 
-def is_secret_field(field_name: str, extra: dict = None) -> bool:
-    """Heuristic used to decide whether a config field should be masked.
+# Name tokens (the name split on "_" and camelCase) that mark a secret.
+SECRET_NAME_TOKENS = frozenset({
+    "PASS", "PASSWORD", "PASSWD", "PWD", "PASSPHRASE", "KEY", "APIKEY", "TOKEN", "SECRET", "PSK",
+    "AUTHKEY", "CREDENTIALS", "SALT",
+})
 
-    Mirrors the logic previously duplicated in env_frame.py and
-    env_wizard.py: explicit `is_secret` schema flag OR a name containing
-    "pass", "key", or "token".
-    """
+
+def has_secret_name_token(field_name: str) -> bool:
+    """True when a whole token of the name is a secret word, so
+    JELLYFIN_KEY / TS_AUTHKEY / MyToken match but OLD_MONKEY_SETTING does not."""
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", field_name or "")
+    return any(tok in SECRET_NAME_TOKENS for tok in name.upper().split("_"))
+
+
+def is_secret_field(field_name: str, extra: dict = None) -> bool:
+    """Decides whether a config field should be masked / treated as a secret:
+    the explicit `is_secret` schema flag, or a secret word as a whole token of
+    the name (PASS, PASSWORD, PASSWD, PWD, PASSPHRASE, KEY, APIKEY, TOKEN, SECRET,
+    PSK, AUTHKEY, CREDENTIALS, SALT).
+    Substrings do not count: OLD_MONKEY_SETTING is not secret."""
     extra = extra or {}
-    name = (field_name or "").lower()
-    return bool(extra.get("is_secret", False)) or "pass" in name or "key" in name or "token" in name
+    return bool(extra.get("is_secret", False)) or has_secret_name_token(field_name)
 
 
 def is_valid_numeric_id(value: str) -> bool:

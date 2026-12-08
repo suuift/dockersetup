@@ -7,6 +7,7 @@ from tkinter import filedialog
 import webbrowser
 from src.gui.base_frame import BaseFrame
 from src.utils.state import get_metadata
+from src.utils.paths import get_deploy_dir
 from src.utils.validation import (
     is_secret_field,
     is_valid_numeric_id,
@@ -16,7 +17,7 @@ from src.utils.validation import (
     detect_available_windows_drives,
     detect_linux_mount_points,
 )
-from src.modules.env_wizard import COMMON_ZONES, detect_timezone, new_random_password
+from src.modules.env_wizard import COMMON_ZONES, detect_timezone, new_random_password, read_env_file, is_secret_name
 from src.apps.loader import load_apps
 
 ERROR_COLOR = "#E03131"
@@ -102,7 +103,13 @@ class EnvFrame(BaseFrame):
         self.extra_mount_vars = {}
 
         metadata = get_metadata()
-        saved_env = metadata.get("env_vars", {})
+        saved_env = dict(metadata.get("env_vars", {}))
+        # Secrets in the deployment's .env (possibly hand-edited, or newer than
+        # metadata) are what the stack really uses: show those, not stale copies.
+        deploy_dir = get_deploy_dir()
+        if deploy_dir:
+            on_disk = read_env_file(os.path.join(deploy_dir, ".env"))
+            saved_env.update({k: v for k, v in on_disk.items() if v and is_secret_name(k)})
 
         import platform
         detected_tz = detect_timezone()

@@ -126,11 +126,11 @@ def test_item4_env_acl_is_current_user_and_administrators_only(tk_root, make_con
 
 
 def test_item5_deploy_leaves_no_stale_keys(tk_root, make_controller, isolated_deploy):
-    (isolated_deploy / ".env").write_text("STALE_KEY=old\nHTTP_PASSWORD=old\n", encoding="utf-8")
+    (isolated_deploy / ".env").write_text("STALE_SETTING=old\nHTTP_PASSWORD=old\n", encoding="utf-8")
     ctl = make_controller({"HTTP_PASSWORD": Entry("fresh")})
     deploy(tk_root, ctl)
     text = read_env(isolated_deploy)
-    assert "STALE_KEY" not in text
+    assert "STALE_SETTING" not in text
     assert "HTTP_PASSWORD=fresh" in text.splitlines() and "HTTP_PASSWORD=old" not in text
 
 

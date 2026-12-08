@@ -644,13 +644,9 @@ class SummaryFrame(BaseFrame):
         deploy_dir = get_deploy_dir()
         env_path = os.path.join(deploy_dir, ".env")
         
-        current_vars = {}
-        if os.path.exists(env_path):
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    match = re.match(r"^([^=]+)=(.*)$", line)
-                    if match:
-                        current_vars[match.group(1).strip()] = match.group(2).strip()
+        # Unquoted like every other .env reader (read_env_file returns {} when missing).
+        from src.modules.env_wizard import read_env_file
+        current_vars = read_env_file(env_path)
                         
         for var_name, name, hint in manual_services:
             lbl_name = ctk.CTkLabel(scroll, text=f"{name} ({var_name}):", font=ctk.CTkFont(weight="bold"))
