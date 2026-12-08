@@ -256,3 +256,58 @@ def test_backups_folder_is_restricted_on_windows(deploy, monkeypatch):
     assert "/inheritance:r" in folder[0]
     assert all(("(OI)(CI)F" in g) for g in folder[0] if g.endswith(":(OI)(CI)F") or g.endswith("-544:(OI)(CI)F"))
     assert sum("(OI)(CI)F" in g for g in folder[0]) == 2, "new backups inherit the owner-only access"
+
+
+def _fail_replace_on(monkeypatch, nth):
+    """os.replace fails on its nth call (1-based) with PermissionError."""
+    real = cb.os.replace
+    count = {"n": 0}
+
+    def flaky(src, dst):
+        count["n"] += 1
+        if count["n"] == nth:
+            raise PermissionError("target in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(cb.os, "replace", flaky)
+
+
+def test_a_failed_replace_rolls_back_and_names_the_pre_restore_backup(deploy, monkeypatch):
+    zip_path = _backup_then_change(deploy)
+    before = {f: (deploy / f).read_bytes() for f in _tree(deploy) if not f.startswith("backups")}
+    _fail_replace_on(monkeypatch, 3)
+
+    code, output = _cli(["--restore-config", zip_path, "--yes"], deploy, headless=True)
+
+    assert code == 1
+    assert "Traceback" not in output
+    pre = [n for n in os.listdir(deploy / "backups") if n.startswith("dockersetup-pre-restore-")]
+    assert len(pre) == 1 and pre[0] in output, output
+    after = {f: (deploy / f).read_bytes() for f in _tree(deploy) if not f.startswith("backups")}
+    assert after == before, "files replaced before the failure must be put back"
+    assert not [f for f in _tree(deploy) if ".restore-" in f]
+
+
+def test_a_failed_replace_on_a_fresh_folder_removes_what_the_restore_created(deploy, tmp_path, monkeypatch):
+    zip_path = cb.backup_config(str(deploy))
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    _fail_replace_on(monkeypatch, 3)
+
+    with pytest.raises(cb.RestoreFailed) as excinfo:
+        cb.restore_config(zip_path, str(fresh))
+
+    assert "no pre-restore backup" in str(excinfo.value)
+    assert os.listdir(fresh) == [], "restored files, temp files and stack folders are all removed"
+
+
+def test_a_failed_replace_keeps_folders_that_existed_before(deploy, monkeypatch):
+    zip_path = _backup_then_change(deploy)
+    (deploy / "stacks" / "extra").mkdir()
+    _fail_replace_on(monkeypatch, 1)
+
+    with pytest.raises(cb.RestoreFailed):
+        cb.restore_config(zip_path, str(deploy))
+
+    assert (deploy / "stacks" / "extra").is_dir() and (deploy / "stacks" / "media").is_dir()
+

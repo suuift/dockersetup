@@ -114,9 +114,15 @@ def _read_backup(zip_path: str) -> dict:
         raise ValueError(f"Not a valid zip file: {zip_path}")
 
 
-def _write_private_temp(target: str, data: bytes) -> str:
+class RestoreFailed(OSError):
+    """A restore could not finish. The message is meant to be shown as is: it
+    says what failed, what was rolled back and which pre-restore zip holds the
+    previous files."""
+
+
+def _write_temp(target: str, data: bytes) -> str:
     """Writes data to a new temp file in target's folder and returns its path.
-    The file is created owner-only (mkstemp: mode 600) and, on Windows, its
+    mkstemp creates it owner-only (mode 600) and, on Windows, its
     ACL is restricted while it is still empty, so the contents are never
     readable by anyone else. The ACL travels with the file through os.replace."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".restore-", suffix=".tmp")
@@ -138,33 +144,119 @@ def _remove_quietly(path: str):
         pass
 
 
+def _make_dirs(path: str, created: list):
+    """makedirs that records which folders it had to create (outermost first)."""
+    missing = []
+    while path and not os.path.isdir(path):
+        missing.append(path)
+        parent = os.path.dirname(path)
+        if parent == path:
+            break
+        path = parent
+    if missing:
+        os.makedirs(missing[0], exist_ok=True)
+    created.extend(reversed(missing))
+
+
+def _remove_created_dirs(created: list):
+    for path in reversed(created):  # innermost first; rmdir only removes empty folders
+        try:
+            os.rmdir(path)
+        except OSError:
+            pass
+
+
+def _roll_back(deploy_dir: str, replaced: list, new_names: set, saved) -> list:
+    """Puts back every file in `replaced` (archive names): from the pre-restore
+    zip when it held the file, else it is deleted when the restore created it
+    (`new_names`). Returns the names that could not be put back."""
+    previous = {}
+    if saved:
+        try:
+            previous = _read_backup(saved)
+        except (ValueError, OSError) as e:
+            write_log(f"Could not read the pre-restore backup {saved}: {str(e)}", level="ERROR")
+            return list(replaced)
+    failed = []
+    for name in reversed(replaced):
+        target = os.path.join(deploy_dir, *name.split("/"))
+        try:
+            if name in previous:
+                tmp = _write_temp(target, previous[name])
+                try:
+                    os.replace(tmp, target)
+                except BaseException:
+                    _remove_quietly(tmp)
+                    raise
+            elif name in new_names:
+                os.remove(target)  # created by this restore
+            else:
+                failed.append(name)  # existed but was not in a pre-restore backup
+        except OSError as e:
+            write_log(f"Rollback of {target} failed: {str(e)}", level="ERROR")
+            failed.append(name)
+    return failed
+
+
 def restore_config(zip_path: str, deploy_dir: str) -> list:
     """Writes the backup's files into deploy_dir (overwriting) and returns the
     restored names. The caller has already confirmed. The current files are
-    saved first as a pre-restore backup so a wrong restore can be undone."""
+    saved first as a pre-restore backup so a wrong restore can be undone.
+    Raises RestoreFailed (after rolling back) when a file cannot be replaced."""
     contents = _read_backup(zip_path)
+    saved = None
     try:
         saved = backup_config(deploy_dir, prefix=PRE_RESTORE_PREFIX)
         write_log(f"Saved the current config to {saved} before restoring.", level="INFO")
     except ValueError:
         pass  # nothing there yet (restoring onto a fresh folder)
-    # Phase 1: every file goes to its own private temp file next to its target
-    # (owner-only before any data is written). Phase 2: replace. A failure in
-    # phase 1 leaves the deployment untouched and removes the temp files.
+    # Phase 1: every file goes to its own temp file next to its target (secrets
+    # owner-only before any data is written). Phase 2: replace. A failure in
+    # phase 1 leaves the deployment untouched and removes the temp files and
+    # the folders created for them. A failure in phase 2 rolls back the files
+    # already replaced from the pre-restore backup.
     staged = []
+    created_dirs = []
     try:
         for name, data in contents.items():
             target = os.path.join(deploy_dir, *name.split("/"))
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            staged.append((_write_private_temp(target, data), target))
+            _make_dirs(os.path.dirname(target), created_dirs)
+            staged.append((name, _write_temp(target, data), target))
     except BaseException:
-        for tmp, _ in staged:
+        for _, tmp, _ in staged:
             _remove_quietly(tmp)
+        _remove_created_dirs(created_dirs)
         raise
-    for tmp, target in staged:
-        os.replace(tmp, target)
+    replaced = []
+    new_names = {name for name, _, target in staged if not os.path.exists(target)}
+    for name, tmp, target in staged:
+        try:
+            os.replace(tmp, target)
+        except OSError as e:
+            for _, leftover, _ in staged:
+                _remove_quietly(leftover)  # already replaced ones no longer exist
+            failed = _roll_back(deploy_dir, replaced, new_names, saved)
+            _remove_created_dirs(created_dirs)
+            clear_metadata_cache()
+            write_log(f"Restore failed replacing {target}: {str(e)}", level="ERROR")
+            raise RestoreFailed(_failure_message(name, e, replaced, failed, saved)) from e
+        replaced.append(name)
     clear_metadata_cache()
     return sorted(contents)
+
+
+def _failure_message(name: str, error: Exception, replaced: list, failed: list, saved) -> str:
+    text = f"Restore failed while replacing {name}: {error}."
+    if failed:
+        text += f" Could not put back {', '.join(failed)}; the deployment is only partly restored."
+    else:
+        text += (f" The {len(replaced)} file(s) already replaced were put back; the configuration is as it was."
+                 if replaced else " Nothing was changed.")
+    if saved:
+        text += f" The previous files are in the pre-restore backup {saved}."
+    else:
+        text += " There was no .env to back up, so there is no pre-restore backup."
+    return text
 
 
 def _cli_value(argv: list, flag: str):
@@ -215,7 +307,11 @@ def run_config_cli(argv: list, default_dir: str, headless: bool, confirm=None, o
         if confirm is None or not confirm(message):
             out("Restore cancelled; nothing was changed.")
             return 1
-    restored = restore_config(zip_path, deploy_dir)
+    try:
+        restored = restore_config(zip_path, deploy_dir)
+    except RestoreFailed as e:
+        out(f"[!] {e}")
+        return 1
     out(f"[OK] Restored {len(restored)} file(s) into {deploy_dir}.")
     out("[!] The restored .env contains secrets. Re-run the setup (or 'docker compose up -d' in each stack) to apply it.")
     return 0
