@@ -28,22 +28,22 @@ def setup_directories() -> bool:
     if not os.path.exists(env_path):
         raise FileNotFoundError(f"Configuration file (.env) missing in {deploy_dir}. Please run the environment wizard.")
 
-    # Load environment variables manually to extract paths
+    # Same reader as every other .env consumer: quotes and inline comments are
+    # removed from the values, as docker compose does.
+    from src.modules.env_wizard import read_env_file
+    all_vars = read_env_file(env_path)
     env_vars = {}
-    with open(env_path, "r", encoding="utf-8") as f:
-        for line in f:
-            match = re.match(r"^([^=]+)=(.*)$", line)
-            if match:
-                k = match.group(1).strip()
-                v = match.group(2).strip()
-                if k in ["DOCKERDIR", "DATADRIVE"]:
-                    v = resolve_path_slash(v)
-                    # Cross-platform drive letter mapping to standard Unix mount paths
-                    if platform.system() != "Windows":
-                        match_drive = re.match(r"^([A-Za-z]):(.*)$", v)
-                        if match_drive:
-                            v = f"/mnt/{match_drive.group(1).lower()}{match_drive.group(2)}"
-                env_vars[k] = v
+    for k in ("DOCKERDIR", "DATADRIVE"):
+        v = all_vars.get(k)
+        if v is None:
+            continue
+        v = resolve_path_slash(v)
+        # Cross-platform drive letter mapping to standard Unix mount paths
+        if platform.system() != "Windows":
+            match_drive = re.match(r"^([A-Za-z]):(.*)$", v)
+            if match_drive:
+                v = f"/mnt/{match_drive.group(1).lower()}{match_drive.group(2)}"
+        env_vars[k] = v
 
     docker_dir = env_vars.get("DOCKERDIR")
     drive_pool = env_vars.get("DATADRIVE")
