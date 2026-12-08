@@ -294,6 +294,26 @@ def test_generate_sample_config_round_trip(tmp_path):
     assert answer.flags.seed_opt_in is True
 
 
+def test_generate_sample_config_defaults_seed_opt_in_to_true_without_metadata(tmp_path):
+    """No recorded choice means a deploy would seed, so the sample says so."""
+    from src.modules.answer_file import generate_sample_config
+
+    out_path = str(tmp_path / "generated.yml")
+    for metadata in (None, {}, {"selected_services": ["sonarr"]}):
+        generate_sample_config(out_path, metadata=metadata)
+        content = open(out_path, "r", encoding="utf-8").read()
+        assert "  seed_opt_in: true" in content
+        assert "  seed_opt_in: false" not in content
+
+
+def test_generate_sample_config_keeps_an_explicit_false(tmp_path):
+    from src.modules.answer_file import generate_sample_config
+
+    out_path = str(tmp_path / "generated.yml")
+    generate_sample_config(out_path, metadata={"seed_opt_in": False})
+    assert "  seed_opt_in: false" in open(out_path, "r", encoding="utf-8").read()
+
+
 def test_generate_sample_config_restricts_permissions_on_posix(tmp_path, monkeypatch):
     from src.modules.answer_file import generate_sample_config
     import platform
