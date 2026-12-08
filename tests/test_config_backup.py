@@ -54,6 +54,21 @@ def test_backup_holds_config_files_and_no_appdata(deploy):
         "stacks/media/.env", "stacks/media/docker-compose.yml"])
 
 
+def test_backup_zip_is_restricted_to_the_owner(deploy, monkeypatch):
+    """The zip holds secrets: restrict_file_permissions must be applied to it
+    (to the finished file, which exists by then)."""
+    seen = []
+
+    def record(path):
+        seen.append((os.path.normcase(os.path.abspath(path)), os.path.isfile(path)))
+
+    monkeypatch.setattr(cb, "restrict_file_permissions", record)
+
+    path = cb.backup_config(str(deploy), now=datetime(2026, 12, 8, 13, 4, 5))
+
+    assert (os.path.normcase(os.path.abspath(path)), True) in seen
+
+
 def test_two_backups_in_one_second_do_not_overwrite(deploy):
     when = datetime(2026, 12, 8, 13, 4, 5)
     first = cb.backup_config(str(deploy), now=when)
