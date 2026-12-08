@@ -304,3 +304,61 @@ def test_existing_network_subnet_feeds_the_npm_static_ip(netdocker, monkeypatch)
     from src.apps.loader import load_apps
     tpl = load_apps()["npm plus (+goaccess)"].get_compose_template()
     assert "ipv4_address: 192.168.91.254" in tpl
+
+
+# ---------------------------------------------- GUI-safe call and existing NVIDIA deployments
+
+@pytest.fixture
+def deploy_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))
+    return tmp_path
+
+
+def _existing_nvidia(deploy_dir, where=".env"):
+    if where == ".env":
+        (deploy_dir / ".env").write_text("TZ=UTC\nNVIDIA_VISIBLE_DEVICES=all\n", encoding="utf-8")
+    else:
+        stack = deploy_dir / "stacks" / "media"
+        stack.mkdir(parents=True)
+        (stack / "docker-compose.yml").write_text(
+            "services:\n  plex:\n    runtime: nvidia\n    environment:\n      - NVIDIA_VISIBLE_DEVICES=all\n",
+            encoding="utf-8")
+
+
+def test_interactive_false_never_prompts_even_when_ds_headless_is_unset(monkeypatch, md, deploy_dir):
+    _gpu(monkeypatch, nvidia=True, dri=True)
+    monkeypatch.setenv("DS_HEADLESS", "false")
+    monkeypatch.delenv("DS_GUI_MODE", raising=False)
+    monkeypatch.setattr(gpu, "safe_confirm", lambda *a, **k: pytest.fail("prompted"))
+    assert gpu.configure_hw_transcoding(["plex"], interactive=False) == "dri"   # /dev/dri auto, NVIDIA off
+    md.clear()
+    _gpu(monkeypatch, nvidia=True)
+    assert gpu.configure_hw_transcoding(["plex"], interactive=False) == ""
+
+
+@pytest.mark.parametrize("where", [".env", "compose"])
+def test_existing_nvidia_plex_deployment_keeps_nvidia_headless(monkeypatch, md, deploy_dir, where):
+    _existing_nvidia(deploy_dir, where)
+    _gpu(monkeypatch, nvidia=True)
+    monkeypatch.setenv("DS_HEADLESS", "true")
+    assert gpu.configure_hw_transcoding(["plex"]) == "nvidia"
+
+
+def test_existing_nvidia_is_not_kept_without_nvidia_smi_or_a_fresh_folder(monkeypatch, md, deploy_dir):
+    monkeypatch.setenv("DS_HEADLESS", "true")
+    _gpu(monkeypatch, nvidia=True)
+    assert gpu.configure_hw_transcoding(["plex"]) == ""              # nothing on disk
+    _existing_nvidia(deploy_dir)
+    md.clear()
+    _gpu(monkeypatch, nvidia=False, dri=True)
+    assert gpu.configure_hw_transcoding(["plex"]) == "dri"           # nvidia-smi gone: no NVIDIA
+
+
+def test_existing_nvidia_becomes_the_interactive_default(monkeypatch, md, deploy_dir):
+    _existing_nvidia(deploy_dir)
+    _gpu(monkeypatch, nvidia=True)
+    monkeypatch.setenv("DS_HEADLESS", "false")
+    asked = []
+    monkeypatch.setattr(gpu, "safe_confirm", lambda msg, default=True: asked.append(default) or True)
+    assert gpu.configure_hw_transcoding(["plex"]) == "nvidia"
+    assert asked == [True]

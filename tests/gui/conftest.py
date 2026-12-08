@@ -118,7 +118,7 @@ def make_controller(tk_root, guarded_tk, fake_docker, monkeypatch, isolated_depl
 
     def _make(env_entries=None, selected=(), real_preflight=False, real_navigation=False):
         phases = []
-        stubs = ["setup_directories", "setup_networks", "build_compose_stacks",
+        stubs = ["setup_directories", "setup_networks", "configure_hw_transcoding", "build_compose_stacks",
                  "deploy_stacks", "auto_stitch_services"]
         if not real_preflight:
             stubs.append("run_system_preflight")
