@@ -24,6 +24,24 @@ class SeerrApp(BaseApp):
       <<: *default-tz-puid-pgid
 """
 
+    @staticmethod
+    def _first_signin_steps(selected: list) -> str:
+        """Action Needed text (kept recognisable by verify_deploy's
+        "requires first sign-in" marker) with the exact steps for the media
+        server(s) that are selected."""
+        steps = []
+        if "plex" in selected:
+            steps.append("Plex: put your Plex token in .env as PLEX_TOKEN and re-run DockerSetup, or open "
+                         "http://localhost:5055, choose 'Sign in with Plex' and sign in")
+        if "jellyfin" in selected:
+            steps.append("Jellyfin: open http://localhost:5055, choose 'Use your Jellyfin account', enter "
+                         "server 'jellyfin' port 8096 and sign in as the Jellyfin admin "
+                         "(HTTP_USERNAME / HTTP_PASSWORD from .env)")
+        if not steps:
+            steps.append("open http://localhost:5055 and sign in with your Plex or Jellyfin account")
+        return ("Seerr: requires first sign-in before Sonarr/Radarr can be auto-linked. "
+                + " | ".join(steps) + ". Then re-run DockerSetup to link Sonarr/Radarr.")
+
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log
         from src.apps.stitch_helpers import resolve_quality_profile_id, resolve_port, record_failure
@@ -43,10 +61,8 @@ class SeerrApp(BaseApp):
         except Exception:
             initialized = False
 
-        try:
-            rest_invoker(f"{base_url}/settings/initialize", method="POST")
-        except Exception as e:
-            write_log(f"Seerr: initialize call skipped/failed (may already be initialized): {str(e)}", level="DEBUG")
+        # POST /settings/initialize (ends the browser setup wizard) needs an
+        # admin session or API key, so it is called after the sign-in below.
 
         # --- 2. Media server backend: Plex takes precedence, else Jellyfin.
         # Seerr's /settings/* endpoints require an authenticated session, and
@@ -63,6 +79,12 @@ class SeerrApp(BaseApp):
             res = session.get(f"{base_url}/settings/main", timeout=10, verify=False)
             res.raise_for_status()
             return res.json().get("apiKey")
+
+        def _hostname_already_configured(res) -> bool:
+            try:
+                return "hostname already configured" in str(res.json().get("error", "")).lower()
+            except Exception:
+                return False
 
         if "plex" in selected:
             plex_token = os.getenv("PLEX_TOKEN")
@@ -97,7 +119,7 @@ class SeerrApp(BaseApp):
                         }, timeout=15, verify=False)
                     except Exception:
                         pass
-                    res = session.post(f"{base_url}/auth/jellyfin", json={
+                    login = {
                         "username": jf_user,
                         "password": jf_pass,
                         "hostname": "jellyfin",
@@ -105,7 +127,14 @@ class SeerrApp(BaseApp):
                         "useSsl": False,
                         "email": f"{jf_user}@local.host",
                         "serverType": 2,
-                    }, timeout=15, verify=False)
+                    }
+                    res = session.post(f"{base_url}/auth/jellyfin", json=login, timeout=15, verify=False)
+                    if res.status_code >= 400 and _hostname_already_configured(res):
+                        # Re-run: Seerr already stores the Jellyfin host and
+                        # rejects a login that sends it again.
+                        for field in ("hostname", "port", "useSsl"):
+                            login.pop(field)
+                        res = session.post(f"{base_url}/auth/jellyfin", json=login, timeout=15, verify=False)
                     res.raise_for_status()
                     seerr_headers = {"X-Api-Key": _authenticated_api_key()}
                     results.append("Linked Seerr to Jellyfin media server")
@@ -124,8 +153,15 @@ class SeerrApp(BaseApp):
         if not seerr_headers:
             # Without a media-server sign-in Seerr's settings API is
             # unreachable - a documented first-run step, not a failure.
-            record_failure("Seerr: requires first sign-in (Plex or Jellyfin) before Sonarr/Radarr can be auto-linked")
+            record_failure(self._first_signin_steps(selected))
             return results
+
+        # Mark Seerr as set up so the browser opens the dashboard, not the
+        # setup wizard. Needs the admin session/API key from the sign-in above.
+        try:
+            rest_invoker(f"{base_url}/settings/initialize", method="POST", headers=seerr_headers)
+        except Exception as e:
+            write_log(f"Seerr: initialize call failed: {str(e)}", level="WARN")
 
         # --- 3. Link Sonarr/Radarr with resolved quality profiles ---
         for app in ["sonarr", "radarr"]:

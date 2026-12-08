@@ -404,6 +404,34 @@ def auto_link_jellyfin(deploy_dir: str, env_path: str) -> tuple:
     return True, "Jellyfin: API key created and saved automatically"
 
 
+def _complete_jellyfin_setup(selected, deploy_dir, env_path, config_results, stitch_failures):
+    """Completes Jellyfin's startup wizard and creates its API key (once: skipped
+    when JELLYFIN_KEY is already in the .env). On success the key is also
+    exported to the process environment for the Jellyfin plugin's library step."""
+    if "jellyfin" not in selected:
+        return
+    match = re.search(r"^JELLYFIN_KEY=(.+)$", _read_env_content(env_path), re.MULTILINE)
+    if match:
+        return
+    try:
+        port = int(os.getenv("JELLYFIN_PORT", "8096"))
+    except ValueError:
+        port = 8096
+    wait_for_service("jellyfin", port, max_timeout_seconds=120)
+    try:
+        ok, msg = auto_link_jellyfin(deploy_dir, env_path)
+    except Exception as e:
+        stitch_failures.append(f"Jellyfin: unexpected error ({str(e)})")
+        return
+    if not ok:
+        stitch_failures.append(msg)
+        return
+    config_results.append(msg)
+    match = re.search(r"^JELLYFIN_KEY=(.+)$", _read_env_content(env_path), re.MULTILINE)
+    if match:
+        os.environ["JELLYFIN_KEY"] = match.group(1).strip().strip("'\"")
+
+
 def auto_link_portainer(deploy_dir: str, env_path: str) -> tuple:
     """
     Attempts to script Portainer's first-run admin init + API token creation.
@@ -631,6 +659,11 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # --- 3. Execute Strategies dynamically via App Plugins ---
     os.environ["HTTP_USERNAME"] = http_user
     os.environ["HTTP_PASSWORD"] = http_pass
+    # --- 2b. Jellyfin first-run wizard ---
+    # Has to be completed before any plugin runs: Seerr signs in with the
+    # Jellyfin admin account and Jellyfin's own library step needs the key.
+    if os.getenv("TEST_MODE") != "true":
+        _complete_jellyfin_setup(selected, deploy_dir, env_path, config_results, stitch_failures)
     tier = metadata.get("tier", "1")
     os.environ["DEPLOY_TIER"] = tier
 
@@ -687,18 +720,8 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     for failures in app_failures.values():
         stitch_failures.extend(failures)
 
-    # --- 3b. Token Automation: Jellyfin / Portainer / Tautulli ---
+    # --- 3b. Token Automation: Portainer / Tautulli (Jellyfin ran in step 2b) ---
     if os.getenv("TEST_MODE") != "true":
-        if "jellyfin" in selected and not re.search(r"^JELLYFIN_KEY=.+$", _read_env_content(env_path), re.MULTILINE):
-            try:
-                ok, msg = auto_link_jellyfin(deploy_dir, env_path)
-                if ok:
-                    config_results.append(msg)
-                else:
-                    stitch_failures.append(msg)
-            except Exception as e:
-                stitch_failures.append(f"Jellyfin: unexpected error ({str(e)})")
-
         if "portainer" in selected and not re.search(r"^PORTAINER_KEY=.+$", _read_env_content(env_path), re.MULTILINE):
             try:
                 ok, msg = auto_link_portainer(deploy_dir, env_path)
