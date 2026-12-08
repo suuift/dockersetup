@@ -389,6 +389,19 @@ COMMON_ZONES = [
     "Pacific/Fiji"
 ]
 
+def detect_puid_pgid() -> tuple:
+    """(PUID, PGID) defaults for the containers: the invoking user when run
+    through sudo (SUDO_UID/SUDO_GID), otherwise the current user's uid/gid where
+    the OS has them (Linux/macOS), otherwise "1000". The one rule the CLI wizard,
+    the GUI form and the sample answer file share."""
+    if platform.system() != "Windows" and hasattr(os, "getuid"):
+        fallback_uid = str(os.getuid())
+        fallback_gid = str(os.getgid())
+    else:
+        fallback_uid = "1000"
+        fallback_gid = "1000"
+    return os.environ.get("SUDO_UID", fallback_uid), os.environ.get("SUDO_GID", fallback_gid)
+
 def select_timezone_interactive(detected_tz: str) -> str:
     # Normalize None / "None" input
     if not detected_tz or detected_tz == "None":
@@ -529,14 +542,7 @@ def configure_environment() -> bool:
     # Timezone detection
     detected_tz = detect_timezone()
     tz = select_timezone_interactive(detected_tz)
-    if platform.system() != "Windows" and hasattr(os, "getuid"):
-        fallback_uid = str(os.getuid())
-        fallback_gid = str(os.getgid())
-    else:
-        fallback_uid = "1000"
-        fallback_gid = "1000"
-    default_puid = os.environ.get("SUDO_UID", fallback_uid)
-    default_pgid = os.environ.get("SUDO_GID", fallback_gid)
+    default_puid, default_pgid = detect_puid_pgid()
     puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
     pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
 

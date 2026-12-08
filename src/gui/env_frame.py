@@ -17,7 +17,7 @@ from src.utils.validation import (
     detect_available_windows_drives,
     detect_linux_mount_points,
 )
-from src.modules.env_wizard import COMMON_ZONES, detect_timezone, new_random_password, read_env_file, is_secret_name
+from src.modules.env_wizard import COMMON_ZONES, detect_timezone, detect_puid_pgid, new_random_password, read_env_file, is_secret_name
 from src.apps.loader import load_apps
 
 ERROR_COLOR = "#E03131"
@@ -115,8 +115,9 @@ class EnvFrame(BaseFrame):
         detected_tz = detect_timezone()
         default_tz = saved_env.get("TZ", detected_tz)
         tz_was_auto_detected = "TZ" not in saved_env
-        default_puid = saved_env.get("PUID", os.environ.get("SUDO_UID", "1000"))
-        default_pgid = saved_env.get("PGID", os.environ.get("SUDO_GID", "1000"))
+        detected_puid, detected_pgid = detect_puid_pgid()
+        default_puid = saved_env.get("PUID", detected_puid)
+        default_pgid = saved_env.get("PGID", detected_pgid)
         default_media = saved_env.get("DATADRIVE", "D:/Media" if platform.system() == "Windows" else os.path.expanduser("~/media"))
 
         row_idx = 0
@@ -184,6 +185,9 @@ class EnvFrame(BaseFrame):
         add_standard_row("HTTP_USERNAME", "Management Username (Default: admin)", "admin")
 
         # ---- HTTP_PASSWORD + confirm ----
+        # No saved password: pre-fill a generated one (and its confirmation) so
+        # the user has nothing to type; they can still replace it.
+        initial_password = saved_env.get("HTTP_PASSWORD") or new_random_password()
         lbl_pass = ctk.CTkLabel(self.env_scroll, text="HTTP_PASSWORD:", font=ctk.CTkFont(size=12, weight="bold"))
         lbl_pass.grid(row=row_idx, column=0, padx=10, pady=5, sticky="w")
 
@@ -191,7 +195,7 @@ class EnvFrame(BaseFrame):
         pass_frame.grid(row=row_idx, column=1, padx=10, pady=5, sticky="ew")
 
         entry_pass = ctk.CTkEntry(pass_frame, placeholder_text="Management Password (leave blank to generate)", show="*", width=250, corner_radius=6)
-        entry_pass.insert(0, saved_env.get("HTTP_PASSWORD", ""))
+        entry_pass.insert(0, initial_password)
         entry_pass.grid(row=0, column=0, sticky="ew")
 
         def toggle_pass():
@@ -218,7 +222,7 @@ class EnvFrame(BaseFrame):
         confirm_frame.grid(row=row_idx, column=1, padx=10, pady=5, sticky="ew")
 
         entry_confirm = ctk.CTkEntry(confirm_frame, placeholder_text="Re-enter password to confirm", show="*", width=250, corner_radius=6)
-        entry_confirm.insert(0, saved_env.get("HTTP_PASSWORD", ""))
+        entry_confirm.insert(0, initial_password)
         entry_confirm.grid(row=0, column=0, sticky="ew")
 
         def generate_rand():

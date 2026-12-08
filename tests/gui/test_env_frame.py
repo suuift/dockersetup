@@ -54,6 +54,8 @@ def fixed_environment(monkeypatch):
     monkeypatch.setattr(ef, "detect_timezone", lambda: "Europe/Paris")
     monkeypatch.delenv("SUDO_UID", raising=False)
     monkeypatch.delenv("SUDO_GID", raising=False)
+    # Hermetic: the real uid/gid of whoever runs the suite must not leak in.
+    monkeypatch.setattr(ef, "detect_puid_pgid", lambda: ("1000", "1000"), raising=False)
 
 
 @pytest.fixture
@@ -113,14 +115,48 @@ def test_default_fields_and_values(make_frame):
     assert e["TZ"].get() == "Europe/Paris"
     assert (e["PUID"].get(), e["PGID"].get()) == ("1000", "1000")
     assert e["HTTP_USERNAME"].get() == "admin"
-    assert e["HTTP_PASSWORD"].get() == ""
+    assert len(e["HTTP_PASSWORD"].get()) >= 16  # pre-generated when nothing is saved
     expected_media = "D:/Media" if platform.system() == "Windows" else None
     if expected_media:
         assert e["DATADRIVE"].get() == expected_media
     assert e["HTTP_PASSWORD"].cget("show") == "*"
 
 
+def test_puid_pgid_default_to_the_detected_ids(make_frame, monkeypatch):
+    monkeypatch.setattr(ef, "detect_puid_pgid", lambda: ("4242", "4343"))
+    frame, _ = make_frame()
+    assert (frame.env_entries["PUID"].get(), frame.env_entries["PGID"].get()) == ("4242", "4343")
+
+
+def test_gui_puid_pgid_follow_the_real_uid_gid_on_linux(make_frame, monkeypatch):
+    """No stubbing of the helper: the form must read os.getuid()/os.getgid()."""
+    from src.modules import env_wizard
+    monkeypatch.setattr(ef, "detect_puid_pgid", env_wizard.detect_puid_pgid)  # the real helper
+    monkeypatch.setattr(env_wizard, "platform", SimpleNamespace(system=lambda: "Linux"))
+    monkeypatch.setattr(os, "getuid", lambda: 4242, raising=False)
+    monkeypatch.setattr(os, "getgid", lambda: 4343, raising=False)
+    monkeypatch.delenv("SUDO_UID", raising=False)
+    monkeypatch.delenv("SUDO_GID", raising=False)
+    frame, _ = make_frame()
+    assert (frame.env_entries["PUID"].get(), frame.env_entries["PGID"].get()) == ("4242", "4343")
+
+
+def test_prefilled_password_matches_its_confirmation_and_next_is_enabled(make_frame):
+    frame, _ = make_frame()
+    assert frame.env_entries["HTTP_PASSWORD"].get() == confirm_entry(frame).get() != ""
+    assert frame.field_validity["HTTP_PASSWORD_CONFIRM"] is True
+    assert next_state(frame) == "normal"
+
+
+def test_saved_password_is_kept_not_regenerated(make_frame):
+    frame, _ = make_frame(saved_env={"HTTP_PASSWORD": "keep-me-123"})
+    assert frame.env_entries["HTTP_PASSWORD"].get() == "keep-me-123"
+    assert confirm_entry(frame).get() == "keep-me-123"
+
+
 def test_sudo_ids_become_the_puid_pgid_defaults(make_frame, monkeypatch):
+    from src.modules import env_wizard
+    monkeypatch.setattr(ef, "detect_puid_pgid", env_wizard.detect_puid_pgid)  # the real helper
     monkeypatch.setenv("SUDO_UID", "1234")
     monkeypatch.setenv("SUDO_GID", "5678")
     frame, _ = make_frame()
@@ -204,6 +240,7 @@ def test_password_mismatch_blocks_next(make_frame):
 def test_blank_password_with_blank_confirm_is_valid(make_frame):
     frame, _ = make_frame()
     type_into(frame.env_entries["HTTP_PASSWORD"], "")
+    type_into(confirm_entry(frame), "")
     assert frame.field_validity["HTTP_PASSWORD_CONFIRM"] is True
 
 
