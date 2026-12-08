@@ -435,6 +435,18 @@ def _jellyfin_key_from_env_file(env_path: str):
     return match.group(1).strip().strip("'\"") if match else None
 
 
+def _export_jellyfin_key(env_path: str):
+    """Makes this process's JELLYFIN_KEY match the current deployment's .env:
+    set when the .env has one, removed when it does not, so a key from an
+    earlier deploy directory in the same process is never reused."""
+    key = _jellyfin_key_from_env_file(env_path)
+    if key:
+        os.environ["JELLYFIN_KEY"] = key
+    else:
+        os.environ.pop("JELLYFIN_KEY", None)
+    return key
+
+
 def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None) -> tuple:
     """Completes Jellyfin's startup wizard and creates its API key (once: skipped
     when JELLYFIN_KEY is already in the .env). Waits for a real ready response
@@ -443,7 +455,7 @@ def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None) -> tupl
     Returns (results, failures)."""
     if "jellyfin" not in selected:
         return [], []
-    if _jellyfin_key_from_env_file(env_path):
+    if _export_jellyfin_key(env_path):
         return [], []
     sleep = sleep or time.sleep
     try:
@@ -463,9 +475,7 @@ def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None) -> tupl
         except Exception as e:
             ok, msg = False, f"Jellyfin: unexpected error ({str(e)})"
         if ok:
-            key = _jellyfin_key_from_env_file(env_path)
-            if key:
-                os.environ["JELLYFIN_KEY"] = key
+            _export_jellyfin_key(env_path)
             return [msg], []
         if attempt < JELLYFIN_WIZARD_ATTEMPTS:
             write_log(f"Jellyfin wizard attempt {attempt} of {JELLYFIN_WIZARD_ATTEMPTS} failed: {msg}", level="WARN")
@@ -706,6 +716,7 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # --- 2b. Jellyfin first-run wizard ---
     # Has to be completed before any plugin runs: Seerr signs in with the
     # Jellyfin admin account and Jellyfin's own library step needs the key.
+    _export_jellyfin_key(env_path)  # also drops a key left over from another deploy dir
     # Failures are tracked per app so a second pass can replace (not append
     # to) an app's first-pass failures.
     app_failures = {}
