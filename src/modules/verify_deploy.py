@@ -9,6 +9,7 @@ PASS/PARTIAL/FAIL summary line suitable for unattended/config-driven runs.
 """
 
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 from rich.table import Table
@@ -129,10 +130,16 @@ def verify_service(svc: str, reg_port: Optional[str], metadata: Dict[str, Any]) 
         # Failures belong to the acting service named before the first ':'
         # (or before '->' for "X -> Y" link messages). Substring matching
         # over the whole prose over-attributes (e.g. Seerr's message
-        # mentioning "Sonarr/Radarr" is not a sonarr failure).
+        # mentioning "Sonarr/Radarr" is not a sonarr failure). The match is
+        # exact: a prefix match let "qBittorrent-VPN: ..." count against
+        # qbittorrent. Two real message forms are normalised first: a
+        # "<App> library '<name>'" owner (Jellyfin/Plex library creation) and
+        # a registry key with a parenthetical suffix ("npm plus (+goaccess)"
+        # is reported as "npm plus").
         owner = msg.split(":", 1)[0].split("->", 1)[0].strip().lower()
+        owner = re.sub(r"\s+library\s+'.*'$", "", owner)
         s = svc.lower()
-        return owner == s or owner.startswith(s) or s.startswith(owner)
+        return owner in (s, re.sub(r"\s*\(.*\)$", "", s))
 
     stitch_ok = any(svc.lower() in r.lower() for r in stitch_results)
     stitch_fail = any(_owned_by(r) for r in stitch_failures if not _is_action_needed(r))
