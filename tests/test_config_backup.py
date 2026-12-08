@@ -3,6 +3,7 @@ files and .metadata.json (never appdata) and a confirmed restore."""
 
 import json
 import os
+import stat
 import zipfile
 from datetime import datetime
 
@@ -185,9 +186,10 @@ def _tree(root):
 
 
 def test_restore_writes_through_private_temp_files_then_replaces(deploy, monkeypatch):
-    """Every restored file is written to a temp file that is made owner-only
-    while still empty (before the secrets are written to it), then replaced
-    over its target; no temp file is left behind."""
+    """Every restored secrets file (.env, .metadata.json) is written to a temp
+    file that is made owner-only while still empty (before the secrets are
+    written to it), then replaced over its target; the compose files are not
+    restricted; no temp file is left behind."""
     zip_path = _backup_then_change(deploy)
     calls = []
     real = cb.restrict_file_permissions
@@ -201,7 +203,7 @@ def test_restore_writes_through_private_temp_files_then_replaces(deploy, monkeyp
     cb.restore_config(zip_path, str(deploy))
 
     temps = [c for c in calls if c[0].startswith(".restore-")]
-    assert len(temps) == 5, calls
+    assert len(temps) == 3, f"only .env (x2) and .metadata.json are restricted: {calls}"
     assert all(size == 0 for _, size in temps), "restricted before the data is written"
     assert not [f for f in _tree(deploy) if ".restore-" in f]
     assert (deploy / ".env").read_text(encoding="utf-8") == "HTTP_PASSWORD=s3cret\n"
@@ -311,3 +313,36 @@ def test_a_failed_replace_keeps_folders_that_existed_before(deploy, monkeypatch)
 
     assert (deploy / "stacks" / "extra").is_dir() and (deploy / "stacks" / "media").is_dir()
 
+
+def test_restored_compose_files_keep_normal_permissions_and_only_secrets_are_private(deploy, monkeypatch):
+    """A compose file gets the mode of the file it replaces, else 0644; .env
+    and .metadata.json stay owner-only (0600)."""
+    zip_path = _backup_then_change(deploy)
+    media_compose = deploy / "stacks" / "media" / "docker-compose.yml"
+    os.chmod(media_compose, 0o664)
+    expected_existing = stat.S_IMODE(os.stat(media_compose).st_mode)
+    (deploy / "stacks" / "maintenance" / "docker-compose.yml").unlink()  # restored as a new file
+
+    monkeypatch.setattr(cb.platform, "system", lambda: "Linux")  # chmod path, also on a Windows host
+    modes = {}
+    real_chmod, real_replace = os.chmod, os.replace
+
+    def chmod(path, mode):
+        modes[path] = mode
+        real_chmod(path, mode)
+
+    final = {}
+
+    def replace(src, dst):
+        final[os.path.relpath(dst, deploy).replace(os.sep, "/")] = modes.get(src)
+        real_replace(src, dst)
+
+    monkeypatch.setattr(cb.os, "chmod", chmod)
+    monkeypatch.setattr(cb.os, "replace", replace)
+
+    cb.restore_config(zip_path, str(deploy))
+
+    assert final[".env"] == 0o600 and final[".metadata.json"] == 0o600
+    assert final["stacks/media/.env"] == 0o600
+    assert final["stacks/media/docker-compose.yml"] == expected_existing
+    assert final["stacks/maintenance/docker-compose.yml"] == 0o644

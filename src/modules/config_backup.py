@@ -10,6 +10,7 @@ command warns about it.
 import os
 import platform
 import re
+import stat
 import subprocess
 import tempfile
 import zipfile
@@ -114,6 +115,12 @@ def _read_backup(zip_path: str) -> dict:
         raise ValueError(f"Not a valid zip file: {zip_path}")
 
 
+# Files that hold secrets: owner-only. Every other restored file (the compose
+# files) keeps normal permissions.
+_PRIVATE_NAMES = (".env", ".metadata.json")
+_DEFAULT_MODE = 0o644
+
+
 class RestoreFailed(OSError):
     """A restore could not finish. The message is meant to be shown as is: it
     says what failed, what was rolled back and which pre-restore zip holds the
@@ -122,13 +129,26 @@ class RestoreFailed(OSError):
 
 def _write_temp(target: str, data: bytes) -> str:
     """Writes data to a new temp file in target's folder and returns its path.
-    mkstemp creates it owner-only (mode 600) and, on Windows, its
-    ACL is restricted while it is still empty, so the contents are never
-    readable by anyone else. The ACL travels with the file through os.replace."""
+    mkstemp creates it owner-only (mode 600). A secrets file (.env,
+    .metadata.json) keeps that and, on Windows, its ACL is restricted while it
+    is still empty, so the contents are never readable by anyone else. Any
+    other file (compose) gets the mode of the file it replaces, else 0644 (on
+    Windows it keeps the folder's inherited ACL). Permissions travel with the
+    file through os.replace."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".restore-", suffix=".tmp")
     try:
         os.close(fd)
-        restrict_file_permissions(tmp)
+        if os.path.basename(target) in _PRIVATE_NAMES:
+            restrict_file_permissions(tmp)
+        else:
+            try:
+                mode = stat.S_IMODE(os.stat(target).st_mode)
+            except OSError:
+                mode = _DEFAULT_MODE
+            try:
+                os.chmod(tmp, mode)
+            except OSError as e:
+                write_log(f"Failed to set permissions on {tmp}: {str(e)}", level="WARN")
         with open(tmp, "wb") as f:
             f.write(data)
     except BaseException:

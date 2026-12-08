@@ -205,7 +205,7 @@ dockersetup.exe --restore-config C:/docker/backups/dockersetup-config-20261208-1
 ```
 
 *   The zip goes to `<deploy dir>/backups/` and **contains secrets** (the `.env` passwords and API keys): keep it private and do not commit it. The zip and the `backups/` folder are restricted to the owner.
-*   A restore first saves the current files as `dockersetup-pre-restore-*.zip` in the same folder, then overwrites `.env`, `.metadata.json` and the stack files (all written owner-only, and none is replaced unless every file could be written first). If a file cannot be replaced (for example it is locked by another program), the files already replaced are put back from that pre-restore zip, leftover temporary files and folders the restore created are removed, and the command exits with a message naming the zip. Re-run the setup afterwards to apply them.
+*   A restore first saves the current files as `dockersetup-pre-restore-*.zip` in the same folder, then overwrites `.env`, `.metadata.json` and the stack files (`.env` and `.metadata.json` are written owner-only, the compose files keep the permissions of the file they replace, or 0644 for a new one; and none is replaced unless every file could be written first). If a file cannot be replaced (for example it is locked by another program), the files already replaced are put back from that pre-restore zip, leftover temporary files and folders the restore created are removed, and the command exits with a message naming the zip. Re-run the setup afterwards to apply them.
 *   Your apps' own data (`appdata`) is not part of this backup; Kopia (if selected) covers that.
 
 ---
