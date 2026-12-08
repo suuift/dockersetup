@@ -179,6 +179,8 @@ Plex, Jellyfin, Tautulli, Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, FlareSolverr
 
 Jellyfin libraries are created for you (Movies, TV, Music, plus Anime with Sonarr and Audiobooks with Audiobookshelf) once the Jellyfin API key exists; existing libraries are never duplicated.
 
+Bazarr is set up with an English subtitle profile as the default for series and movies. It does not add subtitle providers (they need accounts): pick yours under Bazarr Settings > Providers.
+
 Watchtower runs in monitor-only mode: it reports new images but never updates a container on its own. To let it auto-update, set `WATCHTOWER_MONITOR_ONLY=false` in your `.env` and re-run the setup so the stack files are regenerated.
 
 ### Advanced Add-ons
