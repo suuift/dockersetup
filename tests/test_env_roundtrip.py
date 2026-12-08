@@ -50,13 +50,14 @@ def test_read_env_file_unquotes_and_unescapes(env_path):
 
 def test_gui_writer_round_trip_is_stable_over_three_runs(env_path):
     write_env_file(env_path, dict(TRICKY))
-    first = open(env_path, encoding="utf-8").read()
+    first = open(env_path, encoding="utf-8").read().splitlines()
     assert read_env_file(env_path) == {**TRICKY}
     for _ in range(3):
-        # form blanks the secrets -> they are carried over from the .env
-        write_env_file(env_path, {k: "" for k in TRICKY})
-        assert open(env_path, encoding="utf-8").read() == first
-        assert read_env_file(env_path) == {**TRICKY}
+        # the form did not carry the secrets -> they are carried over from the .env
+        write_env_file(env_path, {"TZ": "UTC"})
+        lines = open(env_path, encoding="utf-8").read().splitlines()
+        assert [l for l in lines if not l.startswith("TZ=")] == first
+        assert read_env_file(env_path) == {**TRICKY, "TZ": "UTC"}
 
 
 def test_cli_wizard_rerun_keeps_quoted_values_stable(env_path, monkeypatch):
