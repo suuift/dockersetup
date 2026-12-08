@@ -93,6 +93,19 @@ def _used_subnets() -> list:
     return _docker_subnets() + _host_subnets()
 
 
+def _network_subnet(name: str):
+    """The IPv4 subnet an existing docker network really uses, or None."""
+    try:
+        out = subprocess.run(
+            ["docker", "network", "inspect", name, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"],
+            capture_output=True, text=True, check=True, env=get_clean_env()).stdout
+    except Exception as e:
+        write_log(f"Could not read the subnet of docker network {name}: {str(e)}", level="DEBUG")
+        return None
+    nets = _parse_networks(out.split())
+    return str(nets[0]) if nets else None
+
+
 def next_free_subnet(preferred: str, taken) -> str:
     """`preferred` when it overlaps nothing in `taken`, otherwise the next /24
     after it (same /16, wrapping) that does. None when the /16 is full."""
@@ -116,7 +129,8 @@ def setup_networks() -> bool:
     headless = os.getenv("DS_HEADLESS") == "true"
     required_networks = [{"name": n, "subnet": s} for n, s in DEFAULT_SUBNETS.items()]
     taken = None  # subnets in use, listed lazily (only when a network must be created)
-    created = {}
+    created = {}   # network -> subnet we created
+    existing_subnets = {}   # network -> real subnet of one that was already there
 
     for net in required_networks:
         net_name = net["name"]
@@ -170,16 +184,22 @@ def setup_networks() -> bool:
                 write_log(f"Network '{net_name}' created", level="DEBUG")
             else:
                 write_log(f"Network '{net_name}' already exists", level="DEBUG")
-
+                # Static addresses (the NPM plus container) must match the subnet
+                # the existing network really has, not the preferred default.
+                real = _network_subnet(net_name)
+                if real:
+                    existing_subnets[net_name] = real
         except subprocess.CalledProcessError as e:
             raise RuntimeError(f"Failed to check or create Docker network: {net_name}. Ensure Docker is running. Error: {str(e)}")
 
-    if created:
+    recorded = {**existing_subnets, **created}
+    if recorded:
         metadata = get_metadata()
         subnets = dict(metadata.get("network_subnets") or {})
-        subnets.update(created)
-        metadata["network_subnets"] = subnets
-        set_metadata(metadata)
+        if any(subnets.get(k) != v for k, v in recorded.items()):
+            subnets.update(recorded)
+            metadata["network_subnets"] = subnets
+            set_metadata(metadata)
 
     console.print("[✓] Docker networks configured", style="green")
     return True

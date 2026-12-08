@@ -291,3 +291,16 @@ def test_unreadable_host_routes_keep_the_preferred_subnets(netdocker, monkeypatc
     d, store = netdocker(host={"ip route": "not json"})
     network.setup_networks()
     assert dict(d.created) == {"npm_proxy": "192.168.89.0/24", "media-internal": "192.168.90.0/24"}
+
+
+def test_existing_network_subnet_feeds_the_npm_static_ip(netdocker, monkeypatch):
+    d, store = netdocker(existing=["npm_proxy", "media-internal"],
+                         subnets={"npm_proxy": "192.168.91.0/24", "media-internal": "192.168.92.0/24"})
+    monkeypatch.setattr(network, "set_metadata", lambda m: store.update(m))
+    network.setup_networks()
+    assert d.created == []
+    assert store["network_subnets"] == {"npm_proxy": "192.168.91.0/24", "media-internal": "192.168.92.0/24"}
+    assert network.network_ip("npm_proxy", 254) == "192.168.91.254"
+    from src.apps.loader import load_apps
+    tpl = load_apps()["npm plus (+goaccess)"].get_compose_template()
+    assert "ipv4_address: 192.168.91.254" in tpl
