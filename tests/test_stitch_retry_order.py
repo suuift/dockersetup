@@ -56,3 +56,22 @@ def test_retry_runs_wizard_then_jellyfin_then_others_with_seerr_last(tmp_path, m
     assert [name for name, _ in pass2][-1] == "seerr"
     assert ("jellyfin", True) in pass2
     assert pass2.index(("jellyfin", True)) < pass2.index(("seerr", True))
+
+
+def test_retry_skips_selected_services_without_a_plugin(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))
+    monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "_logs"))
+    monkeypatch.setenv("TEST_MODE", "false")
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    monkeypatch.setenv("JELLYFIN_KEY", "x")
+    monkeypatch.delenv("JELLYFIN_KEY")
+    order = []
+    # jellyfin is selected (so its wizard runs and fails) but has no plugin
+    # registered, like seerr: the retry pass must not KeyError on them.
+    monkeypatch.setattr("src.apps.loader.load_apps", lambda: {"sonarr": _Probe("sonarr", order)})
+    set_metadata({"selected_services": ["jellyfin", "seerr", "sonarr"]})
+    monkeypatch.setattr(auto_configure, "auto_link_jellyfin",
+                        lambda *a: (False, "Jellyfin: setup wizard not complete or auth failed (503)"))
+    monkeypatch.setattr(auto_configure, "wait_for_jellyfin_ready", lambda *a, **k: True)
+
+    assert auto_configure.auto_stitch_services(retry_delay=0, sleep=lambda s: None) is True
