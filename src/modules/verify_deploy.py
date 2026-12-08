@@ -31,12 +31,23 @@ STATUS_INFO = "INFO"
 # probes every still-pending service once.
 VERIFY_BACKOFF_SECONDS = (2, 4, 8, 16, 30)
 
+# Overall wall-clock budget (seconds) for the work verification adds on top of
+# one probe per service: retry rounds, backoff pauses and `docker logs` fetches
+# all draw on it. Retries stop _LOG_RESERVE_SECONDS before the deadline so the
+# FAIL rows can still get their log tail; a log fetch is skipped once the
+# deadline has passed and never runs longer than the time left. The first
+# probe round is not cut short (every service needs a row).
+VERIFY_DEADLINE_SECONDS = 120
+_LOG_RESERVE_SECONDS = 15
+
 # Lines of `docker logs` attached to a FAIL row, and the cap per line.
 LOG_TAIL_LINES = 20
 _LOG_LINE_MAX_CHARS = 300
+_LOG_FETCH_TIMEOUT_SECONDS = 10
 
 # Injectable for tests so nothing really waits.
 _sleep = time.sleep
+_clock = time.monotonic
 
 _STATUS_STYLE = {STATUS_OK: "green", STATUS_WARN: "yellow", STATUS_FAIL: "red", STATUS_INFO: "cyan"}
 
@@ -157,14 +168,14 @@ def redact_secrets(text: str) -> str:
     return _LONG_HEX.sub(_REDACTED, text)
 
 
-def _docker_logs_tail(svc: str, lines: int = LOG_TAIL_LINES) -> str:
+def _docker_logs_tail(svc: str, lines: int = LOG_TAIL_LINES, timeout: float = _LOG_FETCH_TIMEOUT_SECONDS) -> str:
     """Last `lines` lines of `docker logs` for the service's container (stdout
     then stderr), or "" if they cannot be read. Never raises."""
     try:
         proc = subprocess.run(
             ["docker", "logs", "--tail", str(lines), _container_name(svc)],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=10, env=get_clean_env()
+            timeout=timeout, env=get_clean_env()
         )
     except Exception as e:
         write_log(f"docker logs failed for '{svc}': {str(e)}", level="DEBUG")
@@ -211,7 +222,8 @@ def _needs_retry(svc: str, probe: Dict[str, Any], metadata: Dict[str, Any]) -> b
     return not (stitch_action_needed and not stitch_fail)
 
 
-def _build_row(svc: str, probe: Dict[str, Any], metadata: Dict[str, Any], attempts: int = 1) -> Dict[str, Any]:
+def _build_row(svc: str, probe: Dict[str, Any], metadata: Dict[str, Any], attempts: int = 1,
+               deadline: Optional[float] = None) -> Dict[str, Any]:
     running, port, http_ok = probe["running"], probe["port"], probe["http_ok"]
     stitch_ok, stitch_fail, stitch_action_needed = _stitch_flags(svc, metadata)
 
@@ -243,9 +255,13 @@ def _build_row(svc: str, probe: Dict[str, Any], metadata: Dict[str, Any], attemp
         "attempts": attempts,
     }
     if status == STATUS_FAIL:
-        tail = _docker_logs_tail(svc)
-        if tail:
-            row["logs_tail"] = tail
+        left = _LOG_FETCH_TIMEOUT_SECONDS if deadline is None else deadline - _clock()
+        if left > 0:
+            tail = _docker_logs_tail(svc, timeout=min(_LOG_FETCH_TIMEOUT_SECONDS, left))
+            if tail:
+                row["logs_tail"] = tail
+        else:
+            write_log(f"Verification deadline reached; not fetching docker logs for '{svc}'.", level="DEBUG")
     return row
 
 
@@ -256,8 +272,12 @@ def verify_services(entries: List[tuple], metadata: Dict[str, Any],
     Services that are not up (container not running, or port closed) are
     re-probed after each pause in `backoff` (default VERIFY_BACKOFF_SECONDS),
     so a slow first boot is not reported as a failure. One shared budget: each
-    round pauses once and re-probes every still-pending service."""
+    round pauses once and re-probes every still-pending service. The whole
+    thing (retry probes, pauses, docker logs) also stops at
+    VERIFY_DEADLINE_SECONDS after the first probe round starts."""
     backoff = VERIFY_BACKOFF_SECONDS if backoff is None else backoff
+    deadline = _clock() + VERIFY_DEADLINE_SECONDS
+    probe_deadline = deadline - _LOG_RESERVE_SECONDS
     probes = [_probe(svc, reg_port, metadata) for svc, reg_port in entries]
     attempts = [1] * len(entries)
     pending = [i for i, (svc, _) in enumerate(entries) if _needs_retry(svc, probes[i], metadata)]
@@ -265,9 +285,16 @@ def verify_services(entries: List[tuple], metadata: Dict[str, Any],
     for pause in backoff:
         if not pending:
             break
-        _sleep(pause)
+        left = probe_deadline - _clock()
+        if left <= 0:
+            write_log("Verification deadline reached; reporting the services that are still not up.", level="DEBUG")
+            break
+        _sleep(min(pause, left))
         still_pending = []
-        for i in pending:
+        for n, i in enumerate(pending):
+            if _clock() >= probe_deadline:
+                still_pending.extend(pending[n:])  # out of time: keep their last result
+                break
             svc, reg_port = entries[i]
             probes[i] = _probe(svc, reg_port, metadata)
             attempts[i] += 1
@@ -275,7 +302,7 @@ def verify_services(entries: List[tuple], metadata: Dict[str, Any],
                 still_pending.append(i)
         pending = still_pending
 
-    return [_build_row(svc, probes[i], metadata, attempts[i]) for i, (svc, _) in enumerate(entries)]
+    return [_build_row(svc, probes[i], metadata, attempts[i], deadline) for i, (svc, _) in enumerate(entries)]
 
 
 def verify_service(svc: str, reg_port: Optional[str], metadata: Dict[str, Any],

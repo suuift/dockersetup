@@ -30,7 +30,7 @@ def isolated_deploy(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def no_docker_logs(monkeypatch):
     # FAIL rows read `docker logs`; every docker probe in this file is mocked.
-    monkeypatch.setattr(vd, "_docker_logs_tail", lambda svc, lines=20: "")
+    monkeypatch.setattr(vd, "_docker_logs_tail", lambda svc, lines=20, **kw: "")
 
 
 def _probes(monkeypatch, running=True, http=True):
