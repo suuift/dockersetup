@@ -140,7 +140,10 @@ def _linux_resume_unit_text(argv: list, unit_path: str, systemctl: list, wanted_
         "Wants=network-online.target\n"
         "\n"
         "[Service]\n"
-        "Type=oneshot\n"
+        # exec, not oneshot: a oneshot unit is "started" only when its process exits, and
+        # multi-user.target is ordered After= the units it Wants=, so a long setup run would
+        # hold back boot (systemd.service Type=, systemd.target Implicit Dependencies).
+        "Type=exec\n"
         # Not a quoted word like the Exec lines: systemd takes the rest of the line as the
         # path and only expands specifiers in it, so just `%` needs doubling.
         f"WorkingDirectory={os.getcwd().replace('%', '%%')}\n"
@@ -155,7 +158,7 @@ def _linux_resume_unit_text(argv: list, unit_path: str, systemctl: list, wanted_
 
 
 def register_linux_resume() -> bool:
-    """Linux counterpart of register_runonce_resume: a systemd oneshot unit that
+    """Linux counterpart of register_runonce_resume: a run-once systemd unit that
     re-runs this setup with the same answer file once, then removes itself.
     Only for answer-file runs (a prompt-driven run cannot resume unattended)."""
     if platform.system() != "Linux":

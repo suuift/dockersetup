@@ -68,3 +68,20 @@ def test_qc5_runonce_command_over_260_chars_is_not_registered(monkeypatch, lengt
         warned = " ".join(str(c.args[0]) for c in log.call_args_list if c.kwargs.get("level") == "WARN")
         assert "260" in warned and "by hand" in warned
         assert "x" * length in warned  # the command to run by hand is shown
+
+
+# --- 3: the root system unit must not hold back boot -------------------------------
+# multi-user.target is ordered After= every unit it Wants= (systemd.target); a
+# Type=oneshot unit counts as started only when its process exits, so a long setup run
+# would hold the target (boot) back. Type=exec counts as started right after execve
+# (systemd.service, Type=).
+
+@pytest.mark.parametrize("wanted_by", ["multi-user.target", "default.target"])
+def test_qc3_unit_does_not_wait_for_the_setup_run_to_finish(wanted_by):
+    from src.modules import preflight
+    text = preflight._linux_resume_unit_text(["/usr/bin/python3", "/opt/ds.py", "--resumed"],
+                                             "/etc/systemd/system/x.service", ["systemctl"], wanted_by)
+    types = [line for line in text.splitlines() if line.startswith("Type=")]
+    assert types == ["Type=exec"]
+    assert f"WantedBy={wanted_by}" in text
+    assert "ExecStopPost=-/bin/rm -f" in text  # still removes itself once the run ends

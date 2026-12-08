@@ -145,7 +145,7 @@ def test_g2_linux_registers_a_oneshot_unit_that_removes_itself(linux_unit, tmp_p
     assert preflight.register_linux_resume() is True
 
     text = unit.read_text(encoding="utf-8")
-    assert "Type=oneshot" in text
+    assert "Type=exec" in text and "Type=oneshot" not in text
     assert preflight._systemd_quote(os.path.abspath(str(cfg))) in text and preflight.RESUMED_FLAG in text
     assert f"ExecStopPost=-/bin/rm -f {preflight._systemd_quote(str(unit))}" in text
     assert "ExecStopPost=-/usr/bin/env systemctl --user disable dockersetup-resume.service" in text
