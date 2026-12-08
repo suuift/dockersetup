@@ -211,11 +211,6 @@ def run_deploy_preflight() -> bool:
             for svc, port_num, owner, containers in conflicts:
                 write_log(f"Conflict: Port {port_num} ({svc}) occupied by {owner}", level="WARN")
                 
-                # Headless/Test mode fallback
-                if os.getenv("DS_HEADLESS") == "true" and os.getenv("DS_GUI_MODE") != "true":
-                    write_log(f"Headless mode bypass for {svc} on port {port_num}.", level="WARN")
-                    continue
-                    
                 # 1. Identify container details
                 container_name = containers[0] if containers else ""
                 is_same_type = container_name and svc.lower() in container_name.lower()
@@ -243,6 +238,15 @@ def run_deploy_preflight() -> bool:
                     write_log(msg, level="ERROR")
                     console.print(f"[bold red][!] {msg}[/bold red]")
                     return False
+
+                # Headless (unattended) mode cannot ask: shift to the free
+                # alternative the interactive paths would offer, and record it
+                # in resolved_ports so the .env and compose files use it.
+                if os.getenv("DS_HEADLESS") == "true" and os.getenv("DS_GUI_MODE") != "true":
+                    resolved_ports[svc] = alt_port
+                    write_log(f"Headless mode: port {port_num} ({svc}) is occupied by {owner}; shifted {svc} to port {alt_port}.", level="WARN")
+                    console.print(f"[✓] Reallocated {svc} to port {alt_port}.", style="green")
+                    continue
 
                 resolved_choice = None
                 
