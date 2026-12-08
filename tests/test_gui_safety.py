@@ -57,7 +57,9 @@ def test_linux_launch_variants():
 
 def test_env_line_plain_values_unchanged():
     assert format_env_line("PUID", "1000") == "PUID=1000\n"
-    assert format_env_line("PASS", 'ab"c$d') == 'PASS=ab"c$d\n'
+    assert format_env_line("PASS", 'ab"c') == 'PASS=ab"c\n'
+    # $ would be expanded by compose, so it is written single-quoted (literal)
+    assert format_env_line("PASS", 'ab"c$d') == "PASS='ab\"c$d'\n"
     assert format_env_line("EMPTY", None) == "EMPTY=\n"
 
 
