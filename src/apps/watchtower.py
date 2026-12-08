@@ -20,5 +20,8 @@ class WatchtowerApp(BaseApp):
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       DOCKER_API_VERSION: 1.44
+      # Monitor-only: Watchtower reports new images but never restarts a
+      # container. Set WATCHTOWER_MONITOR_ONLY=false in the .env to auto-update.
+      WATCHTOWER_MONITOR_ONLY: ${WATCHTOWER_MONITOR_ONLY:-true}
       <<: *default-tz-puid-pgid
 """

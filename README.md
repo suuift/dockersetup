@@ -177,6 +177,8 @@ You can also verify an existing deployment at any time from the main menu (`Veri
 ### Minimal Setup (Core Media)
 Plex, Jellyfin, Tautulli, Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent, SABnzbd, Seerr, Recyclarr, Watchtower, Docker-Prune, Homepage.
 
+Watchtower runs in monitor-only mode: it reports new images but never updates a container on its own. To let it auto-update, set `WATCHTOWER_MONITOR_ONLY=false` in your `.env` and re-run the setup so the stack files are regenerated.
+
 ### Advanced Add-ons
 *   **Security:** CrowdSec (LAPI + NPM Integration), Vaultwarden (Bitwarden), Authelia, Authentik, Pocket ID.
 *   **Networking:** Nginx Proxy Manager Plus (NPMplus), Caddy, Tailscale VPN, Cloudflare DDNS, Cloudflare Tunnel, Home Assistant, Dashy, Glance, Homarr.
