@@ -28,7 +28,8 @@ yaml_rt.preserve_quotes = True
 
 GENERATE_SENTINEL = "generate"
 ENV_OVERRIDE_PREFIX = "ANSWER_ENV_"
-# Names accepted for env.* keys beyond the built-in six (written to .env as-is).
+# Names accepted for env.* keys beyond the built-in six (written to .env as-is);
+# other names are ignored with a warning.
 ENV_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
@@ -47,15 +48,33 @@ class AnswerFileEnv(BaseModel):
 
     @model_validator(mode="after")
     def _validate_extra_keys(self):
-        """Any other env.* key is written to the .env verbatim (per-service
-        fields such as SONARR_API_KEY), so it must be a valid variable name."""
-        bad = [k for k in (self.model_extra or {}) if not ENV_KEY_PATTERN.match(str(k))]
-        if bad:
-            raise ValueError(
-                f"Invalid env key name(s): {', '.join(map(str, bad))}. "
-                "Extra env keys must be UPPER_SNAKE_CASE (^[A-Z][A-Z0-9_]*$), "
-                "e.g. SONARR_API_KEY."
-            )
+        """Any other env.* key is written to the .env (per-service fields such
+        as SONARR_API_KEY), so it must be a plain scalar that cannot inject
+        extra .env lines. Keys the pass-through does not accept are warned
+        about and ignored, as they were before the pass-through existed."""
+        from src.modules.env_wizard import ANSWER_ENV_DENYLIST
+
+        extras = self.model_extra if self.model_extra is not None else {}
+        for key in list(extras):
+            value = extras[key]
+            if not ENV_KEY_PATTERN.match(str(key)):
+                write_log(f"Ignoring env key {str(key)!r} in the answer file: extra env keys must be "
+                          "UPPER_SNAKE_CASE (^[A-Z][A-Z0-9_]*$), e.g. SONARR_API_KEY.", level="WARN")
+                del extras[key]
+            elif key in ANSWER_ENV_DENYLIST:
+                write_log(f"Ignoring env key {key} in the answer file: it is set by the installer "
+                          "(deploy_dir / selected services) and cannot be overridden.", level="WARN")
+                del extras[key]
+            elif value is not None and not isinstance(value, (str, int, float, bool)):
+                raise ValueError(
+                    f"env.{key} must be a single string, number or boolean, not "
+                    f"{type(value).__name__}. Quote the value if it is meant to be text."
+                )
+            elif isinstance(value, str) and any(c in value for c in ("\n", "\r", "\x00")):
+                raise ValueError(
+                    f"env.{key} contains a newline, carriage return or NUL character; "
+                    "a .env value must be a single line (it would inject extra .env entries)."
+                )
         return self
 
 

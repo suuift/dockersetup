@@ -106,13 +106,88 @@ def test_answer_file_extra_env_key_overrides_existing_env_value(tmp_path):
 
 
 @pytest.mark.parametrize("bad", ["lowercase_key", "1STARTS_DIGIT", "HAS-DASH", "HAS SPACE", "A.B"])
-def test_answer_file_rejects_invalid_env_key_names(tmp_path, bad):
+def test_answer_file_ignores_invalid_env_key_names_with_a_warning(tmp_path, bad):
+    """Keys the pass-through does not accept were silently ignored before it
+    existed: they must not fail validation now, only warn."""
     from src.modules.answer_file import load_answer_file
     p = tmp_path / "bad.yml"
     p.write_text(f"deploy_dir: {TEST_DEPLOY_DIR}\nselected_services:\n  - sonarr\n"
-                 f"env:\n  \"{bad}\": x\n", encoding="utf-8")
-    with pytest.raises(ValueError):
-        load_answer_file(str(p))
+                 f"env:\n  \"{bad}\": x\n  GOOD_KEY: y\n", encoding="utf-8")
+    with patch("src.modules.answer_file.write_log") as log:
+        answer = load_answer_file(str(p))
+    assert dict(answer.env.model_extra) == {"GOOD_KEY": "y"}
+    assert any(bad in str(c.args[0]) and c.kwargs.get("level") == "WARN" for c in log.call_args_list)
+
+
+def _load_yaml(tmp_path, env_yaml):
+    from src.modules.answer_file import load_answer_file
+    p = tmp_path / "a.yml"
+    p.write_text(f"deploy_dir: {TEST_DEPLOY_DIR}\nselected_services:\n  - sonarr\nenv:\n{env_yaml}",
+                 encoding="utf-8")
+    return load_answer_file(str(p))
+
+
+def test_answer_file_rejects_newline_value_that_would_inject_env_lines(tmp_path):
+    """Reproducer: a block scalar smuggled MYSQL_ROOT_PASSWORD=evil into the .env."""
+    with pytest.raises(ValueError, match="SONARR_API_KEY.*newline"):
+        _load_yaml(tmp_path, "  SONARR_API_KEY: |\n    abc\n    MYSQL_ROOT_PASSWORD=evil\n")
+
+
+def test_answer_file_rejects_quoted_multiline_value(tmp_path):
+    with pytest.raises(ValueError, match="newline"):
+        _load_yaml(tmp_path, "  B: \"x\\ny\"\n")
+
+
+@pytest.mark.parametrize("raw", ["a\rb", "a\x00b", "a\nb"])
+def test_answer_file_model_rejects_cr_nul_and_lf_in_values(raw):
+    from src.modules.answer_file import AnswerFile
+    with pytest.raises(ValueError, match="newline"):
+        AnswerFile.model_validate({"deploy_dir": "x", "selected_services": ["sonarr"],
+                                   "env": {"SOME_KEY": raw}})
+
+
+@pytest.mark.parametrize("env_yaml", ["  SOME_KEY: [a, b]\n", "  SOME_KEY:\n    nested: x\n"])
+def test_answer_file_rejects_non_scalar_values(tmp_path, env_yaml):
+    with pytest.raises(ValueError, match="SOME_KEY.*single string"):
+        _load_yaml(tmp_path, env_yaml)
+
+
+def test_answer_file_extras_cannot_override_structural_keys(tmp_path):
+    """Reproducer: DOCKERDIR/USERDIR/MYSQL_USER/CROWDSEC_ENABLED from the file
+    replaced the values the installer derives."""
+    _seed_services(["sonarr"])
+    with patch("src.modules.answer_file.write_log") as log:
+        _apply_answer(tmp_path, "  DOCKERDIR: /elsewhere\n  USERDIR: /elsewhere\n"
+                                "  MYSQL_USER: evil\n  CROWDSEC_ENABLED: 'true'\n  KEEP_ME: yes\n")
+    assert sum(1 for c in log.call_args_list if c.kwargs.get("level") == "WARN") >= 4
+    assert "ANSWER_ENV_DOCKERDIR" not in os.environ
+    _run_wizard()
+    env = _read_env()
+    assert env["DOCKERDIR"] == env["USERDIR"] != "/elsewhere"
+    assert env["MYSQL_USER"] == "mediauser"
+    assert env["CROWDSEC_ENABLED"] == "false"
+    assert env["KEEP_ME"] == "yes"
+
+
+def test_answer_env_extras_ignores_structural_keys_set_directly(monkeypatch):
+    from src.modules.env_wizard import answer_env_extras
+    monkeypatch.setenv("ANSWER_FILE_MODE", "true")
+    monkeypatch.setenv("ANSWER_ENV_DOCKERDIR", "/elsewhere")
+    monkeypatch.setenv("ANSWER_ENV_FINE_KEY", "ok")
+    monkeypatch.setenv("ANSWER_ENV_MULTI_LINE", "a\nb")
+    assert answer_env_extras() == {"FINE_KEY": "ok"}
+
+
+@pytest.mark.parametrize("given", ["MYSQL_PASSWORD", "DB_PASS"])
+def test_answer_file_db_password_sets_both_names(tmp_path, given):
+    """Reproducer: only the named key changed; the other kept a generated value
+    and the database and its clients disagreed."""
+    _seed_services(["sonarr"])
+    _apply_answer(tmp_path, f"  {given}: shared-secret\n")
+    _run_wizard()
+    env = _read_env()
+    assert env["MYSQL_PASSWORD"] == "shared-secret"
+    assert env["DB_PASS"] == "shared-secret"
 
 
 def test_answer_file_builtin_keys_still_work_and_are_not_double_handled(tmp_path):

@@ -136,8 +136,15 @@ def answer_env_override(name: str):
         return None
     return os.environ.get(ANSWER_ENV_PREFIX + name) or None
 
+# Keys the installer derives itself; an answer file cannot override them
+# (they would desync the compose files and the stack layout).
+ANSWER_ENV_DENYLIST = {"DOCKERDIR", "USERDIR", "MYSQL_USER", "CROWDSEC_ENABLED"}
+# The shared database password lives under two names; giving either sets both.
+DB_PASSWORD_KEYS = ("MYSQL_PASSWORD", "DB_PASS")
+
 def answer_env_extras() -> dict:
-    """Answer-file env.* pass-through keys as {KEY: value}, built-ins excluded."""
+    """Answer-file env.* pass-through keys as {KEY: value}: built-ins and
+    installer-owned keys excluded, MYSQL_PASSWORD/DB_PASS kept in step."""
     if os.getenv("ANSWER_FILE_MODE") != "true":
         return {}
     extras = {}
@@ -147,7 +154,21 @@ def answer_env_extras() -> dict:
         name = env_key[len(ANSWER_ENV_PREFIX):]
         if name in ANSWER_ENV_BUILTINS or not re.match(r"^[A-Z][A-Z0-9_]*$", name) or not value:
             continue
+        if name in ANSWER_ENV_DENYLIST:
+            write_log(f"Ignoring answer-file env key {name}: it is set by the installer.", level="WARN")
+            continue
+        if any(c in value for c in ("\n", "\r", "\x00")):
+            write_log(f"Ignoring answer-file env key {name}: the value spans several lines.", level="WARN")
+            continue
         extras[name] = value
+    given = [k for k in DB_PASSWORD_KEYS if k in extras]
+    if given:
+        shared = extras[given[0]]
+        if len({extras[k] for k in given}) > 1:
+            write_log(f"Answer file gives different values for {' and '.join(given)}; "
+                      f"using {given[0]} for both.", level="WARN")
+        for k in DB_PASSWORD_KEYS:
+            extras[k] = shared
     return extras
 
 def get_validated_input(prompt: str, default: str, regex: str = None, error_msg: str = "", env_override_key: str = None) -> str:
