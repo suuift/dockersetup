@@ -32,6 +32,7 @@ RUNONCE_VALUE_NAME = "DockerSetupResume"
 # Marker args added to a re-launched copy of this setup. They are plain sys.argv
 # checks, like the other flags in dockersetup.py.
 RESUMED_FLAG = "--resumed"      # started by a resume entry (RunOnce / systemd): never register another one
+ELEVATED_FLAG = "--elevated"    # started by the UAC re-launch: never ask for elevation again
 
 LINUX_RESUME_UNIT = "dockersetup-resume.service"
 
@@ -195,6 +196,41 @@ def register_resume() -> bool:
 def clear_resume() -> None:
     clear_runonce_resume()
     clear_linux_resume()
+
+
+def relaunch_elevated() -> bool:
+    """Windows: re-launches this setup with the same arguments through the UAC
+    consent prompt (ShellExecuteW "runas"). True when the elevated copy was
+    started; False when UAC was declined/unavailable or on non-Windows."""
+    if platform.system() != "Windows":
+        return False
+    try:
+        args = _self_argv()
+        exe, params = args[0], args[1:]
+        if ELEVATED_FLAG not in params:
+            params.append(ELEVATED_FLAG)
+        shell_execute = ctypes.windll.shell32.ShellExecuteW
+        shell_execute.restype = ctypes.c_void_p
+        # > 32 means started; 5 (access denied) is what a declined prompt reports.
+        result = shell_execute(None, "runas", exe, subprocess.list2cmdline(params), os.getcwd(), 1)
+        return int(result or 0) > 32
+    except Exception as e:
+        write_log(f"UAC elevation failed: {e}", level="WARN")
+        return False
+
+
+def ensure_elevated() -> None:
+    """Windows entry-point helper: when not Administrator, ask UAC to start an
+    elevated copy and end this process. If the prompt is declined (or this is
+    already the elevated copy) it returns, and run_system_preflight raises the
+    usual "Administrative privileges required" error."""
+    if platform.system() != "Windows" or is_admin() or ELEVATED_FLAG in sys.argv:
+        return
+    write_log("Not running as Administrator: requesting elevation (UAC prompt)...", level="INFO")
+    if relaunch_elevated():
+        write_log("Elevated copy started; this window can be closed.", level="INFO")
+        sys.exit(0)
+    write_log("Elevation was declined or is unavailable.", level="WARN")
 
 
 def _parse_wsl_status(raw_bytes: bytes) -> str:
@@ -510,7 +546,8 @@ def run_system_preflight() -> bool:
     if platform.system() == "Windows":
         if not is_admin():
             raise PermissionError(
-                "Administrative privileges required. Please restart this script as Administrator."
+                "Administrative privileges required. Please restart this script as Administrator "
+                "(the UAC prompt was declined or could not be shown)."
             )
         write_log("Running as Administrator", level="DEBUG")
     else:

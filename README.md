@@ -9,7 +9,7 @@ The fastest way to deploy DockerSetup is using the pre-compiled standalone binar
 By default, the application will automatically launch the **Graphical Setup Suite (GUI)** if a display environment is available. To force the command-line wizard (e.g. in SSH or headless mode), append the `--cli` parameter.
 
 ### Windows (PowerShell)
-Download and run the executable. Note that running this command will trigger a User Account Control (UAC) prompt to grant the installer necessary Administrator permissions.
+Download and run the executable. Note that running this command will trigger a User Account Control (UAC) prompt to grant the installer necessary Administrator permissions. When started from a non-elevated terminal (for example `python dockersetup.py`), the setup asks for that prompt itself and continues in the elevated copy (a new window, so a scripted caller does not get its exit code; start it from an elevated shell for that). If the prompt is declined it stops with the usual "Administrative privileges required" error.
 ```powershell
 Invoke-WebRequest -Uri "https://github.com/suuift/dockersetup/releases/latest/download/dockersetup.exe" -OutFile "dockersetup.exe"; .\dockersetup.exe
 ```

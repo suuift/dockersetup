@@ -361,6 +361,12 @@ def main():
             os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
             sys.exit(run_generate_config(project_root))
 
+        # Windows: ask for Administrator through the UAC prompt (README) instead of failing
+        # later in preflight; a declined prompt falls through to preflight's clear error.
+        if os.getenv("TEST_MODE") != "true":
+            from src.modules.preflight import ensure_elevated
+            ensure_elevated()
+
         config_path = _get_cli_arg("--config")
         if config_path:
             os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
