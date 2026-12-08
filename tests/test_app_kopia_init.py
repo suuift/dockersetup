@@ -168,3 +168,20 @@ def test_snapshot_start_timeout_is_not_a_setup_failure(kopia_env, docker, monkey
     _run_kopia(kopia_env)
 
     assert stitch_helpers.pop_failures() == []
+
+
+def test_setup_script_applies_the_daily_snapshot_interval(kopia_env):
+    """snapshot-policy.json says 86400 s, but only kopia-setup.sh reaches kopia: the
+    interval has to be on the `policy set --global` line or the server never
+    snapshots on a schedule (`--snapshot-interval` is a Go duration flag)."""
+    _run_kopia(kopia_env)
+
+    cfg = os.path.join(kopia_env, "appdata", "kopia", "config")
+    script = open(os.path.join(cfg, "kopia-setup.sh"), encoding="utf-8").read()
+    # as sh reads it: continuation lines joined, so a dropped backslash is caught
+    logical = script.replace("\\\n", " ").splitlines()
+    policy_set = next(l for l in logical if "policy set --global" in l)
+    assert "--snapshot-interval=24h" in policy_set and "--keep-monthly=6" in policy_set
+    import json
+    assert json.load(open(os.path.join(cfg, "snapshot-policy.json"), encoding="utf-8"))["scheduling"]["intervalSeconds"] == 86400
+
