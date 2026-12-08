@@ -132,7 +132,9 @@ def _linux_resume_unit_text(argv: list, unit_path: str, systemctl: list, wanted_
         "\n"
         "[Service]\n"
         "Type=oneshot\n"
-        f"WorkingDirectory={_systemd_quote(os.getcwd())}\n"
+        # Not a quoted word like the Exec lines: systemd takes the rest of the line as the
+        # path and only expands specifiers in it, so just `%` needs doubling.
+        f"WorkingDirectory={os.getcwd().replace('%', '%%')}\n"
         f"ExecStart={exec_start}\n"
         "# Runs whether or not the setup succeeded, so the unit never fires twice.\n"
         f"ExecStopPost=-/usr/bin/env {disable}\n"
