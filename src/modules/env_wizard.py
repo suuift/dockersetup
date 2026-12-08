@@ -57,14 +57,22 @@ def new_random_password(length: int = 24) -> str:
     return "".join(secrets.choice(chars) for _ in range(length))
 
 def unquote_env_value(raw: str) -> str:
-    """Real value of a .env right-hand side: a double-quoted value loses its
-    quotes and its backslash escapes (what format_env_line writes); a
-    single-quoted value loses its quotes; anything else is returned as is."""
+    """Real value of a .env right-hand side, as docker compose reads it: a
+    double-quoted value loses its quotes and its backslash escapes (what
+    format_env_line writes); a single-quoted value loses its quotes; a
+    trailing ` # comment` after a quoted value is dropped; an unquoted value
+    loses an inline comment (whitespace then #) and surrounding whitespace."""
+    m = re.fullmatch(r'"((?:[^"\\]|\\.)*)"(?:\s+#.*)?', raw)
+    if m:
+        return re.sub(r'\\(["\\])', r"\1", m.group(1))
+    m = re.fullmatch(r"'([^']*)'(?:\s+#.*)?", raw)
+    if m:
+        return m.group(1)
     if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
         return re.sub(r'\\(["\\])', r"\1", raw[1:-1])
     if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
         return raw[1:-1]
-    return raw
+    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
 
 def quote_env_value(value: str) -> str:
     """Inverse of unquote_env_value: wraps (and escapes) a value that a dotenv
