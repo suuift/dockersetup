@@ -85,3 +85,29 @@ def test_qc3_unit_does_not_wait_for_the_setup_run_to_finish(wanted_by):
     assert types == ["Type=exec"]
     assert f"WantedBy={wanted_by}" in text
     assert "ExecStopPost=-/bin/rm -f" in text  # still removes itself once the run ends
+
+
+# --- 4: a per-user unit runs at the next login, and the output says so --------------
+
+def _register(monkeypatch, tmp_path, systemctl, wanted_by):
+    from src.modules import preflight
+    unit = tmp_path / "systemd" / preflight.LINUX_RESUME_UNIT
+    monkeypatch.setattr(preflight, "_linux_resume_scope", lambda: (str(unit), systemctl, wanted_by))
+    monkeypatch.setattr(preflight.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(preflight.subprocess, "run", lambda cmd, **kw: MagicMock(returncode=0))
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--config", "a.yml"])
+    with patch.object(preflight, "write_log") as log:
+        assert preflight.register_linux_resume() is True
+    return " ".join(str(c.args[0]) for c in log.call_args_list)
+
+
+def test_qc4_user_unit_output_says_it_runs_at_the_next_login(monkeypatch, tmp_path):
+    said = _register(monkeypatch, tmp_path, ["systemctl", "--user"], "default.target")
+    assert "next login" in said
+    assert "not at boot" in said
+
+
+def test_qc4_system_unit_output_says_it_runs_at_the_next_boot(monkeypatch, tmp_path):
+    said = _register(monkeypatch, tmp_path, ["systemctl"], "multi-user.target")
+    assert "next boot" in said
+    assert "login" not in said

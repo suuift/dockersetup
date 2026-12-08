@@ -173,7 +173,14 @@ def register_linux_resume() -> bool:
             f.write(_linux_resume_unit_text(_resume_argv(), unit_path, systemctl, wanted_by))
         for cmd in (systemctl + ["daemon-reload"], systemctl + ["enable", LINUX_RESUME_UNIT]):
             subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        write_log(f"Registered systemd resume unit: {unit_path}", level="INFO")
+        if "--user" in systemctl:
+            # A user manager only exists while the user is logged in (unless lingering is
+            # enabled, which this setup deliberately leaves alone), so this is not a boot-time resume.
+            when = ("It is a per-user unit: the resume runs at your next login, not at boot. "
+                    "If nobody logs in after the reboot, re-run this setup by hand.")
+        else:
+            when = "It runs once at the next boot."
+        write_log(f"Registered systemd resume unit: {unit_path}. {when}", level="INFO")
         return True
     except Exception as e:
         write_log(f"Failed to register systemd resume unit: {e}", level="WARN")
