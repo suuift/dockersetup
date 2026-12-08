@@ -8,7 +8,10 @@ command warns about it.
 """
 
 import os
+import platform
 import re
+import subprocess
+import tempfile
 import zipfile
 from datetime import datetime
 
@@ -23,7 +26,36 @@ PRE_RESTORE_PREFIX = "dockersetup-pre-restore-"
 # The only names a backup may contain (and a restore may write). Anything else,
 # including absolute paths and "..", is rejected before a single file is
 # written, so a hand-made zip cannot write outside the deployment folder.
-_ALLOWED_NAME = re.compile(r"^(\.env|\.metadata\.json|stacks/[^/\\:]+/(docker-compose\.yml|\.env))$")
+# A stack name may not contain control characters or end in a dot or space, so
+# "." and ".." (and "..." on Windows) cannot be used as one. Matched with
+# fullmatch: "$" would also accept a trailing newline.
+_STACK_NAME = r"[^/\\:\x00-\x1f]*[^/\\:\x00-\x1f. ]"
+_ALLOWED_NAME = re.compile(rf"\.env|\.metadata\.json|stacks/{_STACK_NAME}/(docker-compose\.yml|\.env)")
+
+
+def _is_allowed(name: str) -> bool:
+    return _ALLOWED_NAME.fullmatch(name) is not None
+
+
+def _restrict_dir(path: str):
+    """Owner-only folder: chmod 700 on POSIX; on Windows the inheritance is
+    reset and the current user and Administrators get full control, passed on
+    to new files and folders inside (OI)(CI). Best-effort, like
+    restrict_file_permissions: a failure is logged, never raised."""
+    try:
+        if platform.system() == "Windows":
+            import getpass
+            result = subprocess.run(
+                ["icacls", path, "/inheritance:r",
+                 "/grant", f"{getpass.getuser()}:(OI)(CI)F", "/grant", "*S-1-5-32-544:(OI)(CI)F"],
+                capture_output=True, text=True)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                write_log(f"icacls failed (exit {result.returncode}) restricting {path}: {detail}", level="WARN")
+        else:
+            os.chmod(path, 0o700)
+    except Exception as e:
+        write_log(f"Failed to restrict permissions on {path}: {str(e)}", level="WARN")
 
 
 def _collect(deploy_dir: str) -> list:
@@ -40,7 +72,7 @@ def _collect(deploy_dir: str) -> list:
                 path = os.path.join(stacks, stack, name)
                 if os.path.isfile(path):
                     found.append((path, f"stacks/{stack}/{name}"))
-    return [(p, a) for p, a in found if _ALLOWED_NAME.match(a)]
+    return [(p, a) for p, a in found if _is_allowed(a)]
 
 
 def backup_config(deploy_dir: str, prefix: str = BACKUP_PREFIX, now: datetime = None) -> str:
@@ -51,6 +83,7 @@ def backup_config(deploy_dir: str, prefix: str = BACKUP_PREFIX, now: datetime = 
         raise ValueError(f"No .env found in {deploy_dir}; there is no deployment configuration to back up.")
     backups = os.path.join(deploy_dir, BACKUP_DIR_NAME)
     os.makedirs(backups, exist_ok=True)
+    _restrict_dir(backups)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
     zip_path = os.path.join(backups, f"{prefix}{stamp}.zip")
     counter = 1
@@ -71,7 +104,7 @@ def _read_backup(zip_path: str) -> dict:
     try:
         with zipfile.ZipFile(zip_path) as zf:
             names = [i.filename for i in zf.infolist() if not i.is_dir()]
-            bad = [n for n in names if not _ALLOWED_NAME.match(n)]
+            bad = [n for n in names if not _is_allowed(n)]
             if bad:
                 raise ValueError(f"Not a DockerSetup config backup (unexpected entries: {', '.join(bad[:3])}).")
             if ".env" not in names:
@@ -79,6 +112,30 @@ def _read_backup(zip_path: str) -> dict:
             return {n: zf.read(n) for n in names}
     except zipfile.BadZipFile:
         raise ValueError(f"Not a valid zip file: {zip_path}")
+
+
+def _write_private_temp(target: str, data: bytes) -> str:
+    """Writes data to a new temp file in target's folder and returns its path.
+    The file is created owner-only (mkstemp: mode 600) and, on Windows, its
+    ACL is restricted while it is still empty, so the contents are never
+    readable by anyone else. The ACL travels with the file through os.replace."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".restore-", suffix=".tmp")
+    try:
+        os.close(fd)
+        restrict_file_permissions(tmp)
+        with open(tmp, "wb") as f:
+            f.write(data)
+    except BaseException:
+        _remove_quietly(tmp)
+        raise
+    return tmp
+
+
+def _remove_quietly(path: str):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def restore_config(zip_path: str, deploy_dir: str) -> list:
@@ -91,15 +148,21 @@ def restore_config(zip_path: str, deploy_dir: str) -> list:
         write_log(f"Saved the current config to {saved} before restoring.", level="INFO")
     except ValueError:
         pass  # nothing there yet (restoring onto a fresh folder)
-    for name, data in contents.items():
-        target = os.path.join(deploy_dir, *name.split("/"))
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        tmp = target + ".restore-tmp"
-        with open(tmp, "wb") as f:
-            f.write(data)
+    # Phase 1: every file goes to its own private temp file next to its target
+    # (owner-only before any data is written). Phase 2: replace. A failure in
+    # phase 1 leaves the deployment untouched and removes the temp files.
+    staged = []
+    try:
+        for name, data in contents.items():
+            target = os.path.join(deploy_dir, *name.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            staged.append((_write_private_temp(target, data), target))
+    except BaseException:
+        for tmp, _ in staged:
+            _remove_quietly(tmp)
+        raise
+    for tmp, target in staged:
         os.replace(tmp, target)
-        if os.path.basename(name) in (".env", ".metadata.json"):
-            restrict_file_permissions(target)
     clear_metadata_cache()
     return sorted(contents)
 

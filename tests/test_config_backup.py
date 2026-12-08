@@ -134,7 +134,11 @@ def test_interactive_restore_follows_the_answer(deploy):
     assert (deploy / ".env").read_text(encoding="utf-8") == "HTTP_PASSWORD=s3cret\n"
 
 
-@pytest.mark.parametrize("bad_name", ["../evil.txt", "appdata/x/config.xml", "stacks/a/../../.env", "/abs/.env", "stacks/a/b/.env"])
+@pytest.mark.parametrize("bad_name", [
+    "../evil.txt", "appdata/x/config.xml", "stacks/a/../../.env", "/abs/.env", "stacks/a/b/.env",
+    # "." and ".." as a stack name, and a name ending in a newline ("$" used to accept it)
+    "stacks/../docker-compose.yml", "stacks/./.env", "stacks/.../.env", ".metadata.json\n", "stacks/a\n/.env",
+])
 def test_restore_rejects_zips_with_other_entries(deploy, tmp_path, bad_name):
     evil = tmp_path / "evil.zip"
     with zipfile.ZipFile(evil, "w") as zf:
@@ -174,3 +178,81 @@ def test_main_routes_the_flags_without_running_the_wizard(deploy, monkeypatch):
 
     assert exit_info.value.code == 0 and "--backup-config" in seen["argv"]
     assert seen["headless"] is True
+
+
+def _tree(root):
+    return sorted(os.path.relpath(os.path.join(d, f), root) for d, _, files in os.walk(root) for f in files)
+
+
+def test_restore_writes_through_private_temp_files_then_replaces(deploy, monkeypatch):
+    """Every restored file is written to a temp file that is made owner-only
+    while still empty (before the secrets are written to it), then replaced
+    over its target; no temp file is left behind."""
+    zip_path = _backup_then_change(deploy)
+    calls = []
+    real = cb.restrict_file_permissions
+
+    def record(path):
+        calls.append((os.path.basename(path), os.path.getsize(path)))
+        real(path)
+
+    monkeypatch.setattr(cb, "restrict_file_permissions", record)
+
+    cb.restore_config(zip_path, str(deploy))
+
+    temps = [c for c in calls if c[0].startswith(".restore-")]
+    assert len(temps) == 5, calls
+    assert all(size == 0 for _, size in temps), "restricted before the data is written"
+    assert not [f for f in _tree(deploy) if ".restore-" in f]
+    assert (deploy / ".env").read_text(encoding="utf-8") == "HTTP_PASSWORD=s3cret\n"
+
+
+def test_a_failure_while_staging_leaves_the_deployment_unchanged(deploy, monkeypatch):
+    zip_path = _backup_then_change(deploy)
+    before = {f: (deploy / f).read_bytes() for f in _tree(deploy) if not f.startswith("backups")}
+    real = cb.tempfile.mkstemp
+    count = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        count["n"] += 1
+        if count["n"] == 3:
+            raise OSError("disk full")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cb.tempfile, "mkstemp", flaky)
+
+    with pytest.raises(OSError):
+        cb.restore_config(zip_path, str(deploy))
+
+    after = {f: (deploy / f).read_bytes() for f in _tree(deploy) if not f.startswith("backups")}
+    assert after == before, "no file may be replaced when staging fails"
+    assert not [f for f in _tree(deploy) if ".restore-" in f]
+
+
+def test_backups_folder_is_restricted_on_posix(deploy, monkeypatch):
+    modes = []
+    monkeypatch.setattr(cb.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(cb.os, "chmod", lambda path, mode: modes.append((os.path.basename(path), mode)))
+
+    cb.backup_config(str(deploy))
+
+    assert ("backups", 0o700) in modes
+
+
+def test_backups_folder_is_restricted_on_windows(deploy, monkeypatch):
+    runs = []
+
+    class Done:
+        returncode = 0
+        stdout = stderr = ""
+
+    monkeypatch.setattr(cb.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(cb.subprocess, "run", lambda cmd, **kw: runs.append(cmd) or Done())
+
+    cb.backup_config(str(deploy))
+
+    folder = [c for c in runs if os.path.basename(c[1]) == "backups"]
+    assert len(folder) == 1
+    assert "/inheritance:r" in folder[0]
+    assert all(("(OI)(CI)F" in g) for g in folder[0] if g.endswith(":(OI)(CI)F") or g.endswith("-544:(OI)(CI)F"))
+    assert sum("(OI)(CI)F" in g for g in folder[0]) == 2, "new backups inherit the owner-only access"
