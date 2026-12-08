@@ -11,6 +11,9 @@ from src.utils.logger import write_log
 
 # Caching variables
 _metadata_cache = None
+# Path of the .metadata.json the cache was read from / written to, so a
+# different deploy directory in the same process never sees another one's data.
+_metadata_cache_path = None
 _env_cache = {}
 
 def get_metadata_path() -> str:
@@ -18,11 +21,11 @@ def get_metadata_path() -> str:
     return resolve_path_slash(os.path.join(deploy_dir, ".metadata.json"))
 
 def get_metadata() -> Dict[str, Any]:
-    global _metadata_cache
-    if _metadata_cache is not None:
+    global _metadata_cache, _metadata_cache_path
+    path = get_metadata_path()
+    if _metadata_cache is not None and _metadata_cache_path == path:
         return _metadata_cache
 
-    path = get_metadata_path()
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -30,6 +33,7 @@ def get_metadata() -> Dict[str, Any]:
             if not isinstance(data, dict):
                 raise ValueError("metadata root is not a JSON object")
             _metadata_cache = data
+            _metadata_cache_path = path
             return data
         except ValueError as e:
             # Corrupt/non-object JSON (JSONDecodeError and UnicodeDecodeError are
@@ -106,8 +110,9 @@ def export_port_overrides(env_path: str = None):
 def clear_metadata_cache():
     """Invalidate the in-process metadata cache after .metadata.json is
     deleted or replaced outside of set_metadata() (e.g. Full Reset)."""
-    global _metadata_cache
+    global _metadata_cache, _metadata_cache_path
     _metadata_cache = None
+    _metadata_cache_path = None
 
 def restrict_file_permissions(file_path: str):
     """Restrict a sensitive file (secrets/tokens/metadata) to the owner only.
@@ -141,7 +146,7 @@ def restrict_file_permissions(file_path: str):
             write_log(f"Failed to restrict permissions on {file_path} via chmod: {str(e)}", level="WARN")
 
 def set_metadata(data: Dict[str, Any]):
-    global _metadata_cache
+    global _metadata_cache, _metadata_cache_path
     path = get_metadata_path()
     # Stamp every metadata write with an ownership marker so other tooling (e.g.
     # uninstall) can distinguish a real DockerSetup deployment dir from a folder
@@ -151,6 +156,7 @@ def set_metadata(data: Dict[str, Any]):
     try:
         _atomic_write_text(path, json.dumps(data, indent=4))
         _metadata_cache = data
+        _metadata_cache_path = path
         restrict_file_permissions(path)
     except Exception as e:
         write_log(f"Failed to save .metadata.json: {str(e)}", level="ERROR")
