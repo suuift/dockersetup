@@ -9,18 +9,45 @@ PASS/PARTIAL/FAIL summary line suitable for unattended/config-driven runs.
 """
 
 import os
+import subprocess
+import time
 from typing import Any, Dict, List, Optional
 
 from rich.table import Table
 
 from src.utils.logger import write_log, write_step, console
 from src.utils.paths import get_clean_env
+from src.utils.redaction import redact_secrets
 from src.utils.state import get_metadata, set_metadata
 
 STATUS_OK = "OK"
 STATUS_WARN = "WARN"
 STATUS_FAIL = "FAIL"
 STATUS_INFO = "INFO"
+
+# Pauses (seconds) between probe rounds. A service that is not up yet gets one
+# more probe after each pause, so a slow first boot has sum() = 60 s in total
+# before it is reported WARN/FAIL. All services share this budget: each round
+# probes every still-pending service once.
+VERIFY_BACKOFF_SECONDS = (2, 4, 8, 16, 30)
+
+# Overall wall-clock budget (seconds) for the work verification adds on top of
+# one probe per service: retry rounds, backoff pauses and `docker logs` fetches
+# all draw on it. Retries stop _LOG_RESERVE_SECONDS before the deadline so the
+# FAIL rows can still get their log tail; a log fetch is skipped once the
+# deadline has passed and never runs longer than the time left. The first
+# probe round is not cut short (every service needs a row).
+VERIFY_DEADLINE_SECONDS = 120
+_LOG_RESERVE_SECONDS = 15
+
+# Lines of `docker logs` attached to a FAIL row, and the cap per line.
+LOG_TAIL_LINES = 20
+_LOG_LINE_MAX_CHARS = 300
+_LOG_FETCH_TIMEOUT_SECONDS = 10
+
+# Injectable for tests so nothing really waits.
+_sleep = time.sleep
+_clock = time.monotonic
 
 _STATUS_STYLE = {STATUS_OK: "green", STATUS_WARN: "yellow", STATUS_FAIL: "red", STATUS_INFO: "cyan"}
 
@@ -113,12 +140,25 @@ def _http_responds(port: Optional[int], timeout: int = 2) -> bool:
     return test_port("127.0.0.1", port, timeout=timeout)
 
 
-def verify_service(svc: str, reg_port: Optional[str], metadata: Dict[str, Any]) -> Dict[str, Any]:
-    """Probes a single service and returns a structured result row."""
-    running = _container_running(svc)
-    port = _resolved_port(svc, reg_port, metadata)
-    http_ok = _http_responds(port) if running else False
+def _docker_logs_tail(svc: str, lines: int = LOG_TAIL_LINES, timeout: float = _LOG_FETCH_TIMEOUT_SECONDS) -> str:
+    """Last `lines` lines of `docker logs` for the service's container (stdout
+    then stderr), or "" if they cannot be read. Never raises."""
+    try:
+        proc = subprocess.run(
+            ["docker", "logs", "--tail", str(lines), _container_name(svc)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=get_clean_env()
+        )
+    except Exception as e:
+        write_log(f"docker logs failed for '{svc}': {str(e)}", level="DEBUG")
+        return ""
+    text = redact_secrets((proc.stdout or "") + (proc.stderr or ""))
+    tail = text.splitlines()[-lines:]
+    return "\n".join(line[:_LOG_LINE_MAX_CHARS] for line in tail)
 
+
+def _stitch_flags(svc: str, metadata: Dict[str, Any]) -> tuple:
+    """(stitch_ok, stitch_fail, stitch_action_needed) for one service."""
     stitch_results = metadata.get("auto_config_results", []) or []
     stitch_failures = metadata.get("auto_config_failures", []) or []
 
@@ -134,6 +174,30 @@ def verify_service(svc: str, reg_port: Optional[str], metadata: Dict[str, Any]) 
     stitch_ok = any(svc.lower() in r.lower() for r in stitch_results)
     stitch_fail = any(_owned_by(r) for r in stitch_failures if not _is_action_needed(r))
     stitch_action_needed = any(_owned_by(r) for r in stitch_failures if _is_action_needed(r))
+    return stitch_ok, stitch_fail, stitch_action_needed
+
+
+def _probe(svc: str, reg_port: Optional[str], metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """One container + port check."""
+    running = _container_running(svc)
+    port = _resolved_port(svc, reg_port, metadata)
+    http_ok = _http_responds(port) if running else False
+    return {"running": running, "port": port, "http_ok": http_ok}
+
+
+def _needs_retry(svc: str, probe: Dict[str, Any], metadata: Dict[str, Any]) -> bool:
+    """Not running or port closed, unless a documented manual step already
+    decides the row (INFO regardless of the probe)."""
+    if probe["running"] and (not probe["port"] or probe["http_ok"]):
+        return False
+    _, stitch_fail, stitch_action_needed = _stitch_flags(svc, metadata)
+    return not (stitch_action_needed and not stitch_fail)
+
+
+def _build_row(svc: str, probe: Dict[str, Any], metadata: Dict[str, Any], attempts: int = 1,
+               deadline: Optional[float] = None) -> Dict[str, Any]:
+    running, port, http_ok = probe["running"], probe["port"], probe["http_ok"]
+    stitch_ok, stitch_fail, stitch_action_needed = _stitch_flags(svc, metadata)
 
     if stitch_action_needed and not stitch_fail:
         # A documented one-time manual step is pending (e.g. Kopia repo init,
@@ -153,14 +217,71 @@ def verify_service(svc: str, reg_port: Optional[str], metadata: Dict[str, Any]) 
         if stitch_ok:
             reason += ", stitched"
 
-    return {
+    row = {
         "service": svc,
         "status": status,
         "reason": reason,
         "container_running": running,
         "port": port,
         "http_ok": http_ok,
+        "attempts": attempts,
     }
+    if status == STATUS_FAIL:
+        left = _LOG_FETCH_TIMEOUT_SECONDS if deadline is None else deadline - _clock()
+        if left > 0:
+            tail = _docker_logs_tail(svc, timeout=min(_LOG_FETCH_TIMEOUT_SECONDS, left))
+            if tail:
+                row["logs_tail"] = tail
+        else:
+            write_log(f"Verification deadline reached; not fetching docker logs for '{svc}'.", level="DEBUG")
+    return row
+
+
+def verify_services(entries: List[tuple], metadata: Dict[str, Any],
+                    backoff: Optional[tuple] = None) -> List[Dict[str, Any]]:
+    """Probes (svc, reg_port) entries and returns one result row each.
+
+    Services that are not up (container not running, or port closed) are
+    re-probed after each pause in `backoff` (default VERIFY_BACKOFF_SECONDS),
+    so a slow first boot is not reported as a failure. One shared budget: each
+    round pauses once and re-probes every still-pending service. The whole
+    thing (retry probes, pauses, docker logs) also stops at
+    VERIFY_DEADLINE_SECONDS after the first probe round starts."""
+    backoff = VERIFY_BACKOFF_SECONDS if backoff is None else backoff
+    deadline = _clock() + VERIFY_DEADLINE_SECONDS
+    probe_deadline = deadline - _LOG_RESERVE_SECONDS
+    probes = [_probe(svc, reg_port, metadata) for svc, reg_port in entries]
+    attempts = [1] * len(entries)
+    pending = [i for i, (svc, _) in enumerate(entries) if _needs_retry(svc, probes[i], metadata)]
+
+    for pause in backoff:
+        if not pending:
+            break
+        left = probe_deadline - _clock()
+        if left <= 0:
+            write_log("Verification deadline reached; reporting the services that are still not up.", level="DEBUG")
+            break
+        _sleep(min(pause, left))
+        still_pending = []
+        for n, i in enumerate(pending):
+            if _clock() >= probe_deadline:
+                still_pending.extend(pending[n:])  # out of time: keep their last result
+                break
+            svc, reg_port = entries[i]
+            probes[i] = _probe(svc, reg_port, metadata)
+            attempts[i] += 1
+            if _needs_retry(svc, probes[i], metadata):
+                still_pending.append(i)
+        pending = still_pending
+
+    return [_build_row(svc, probes[i], metadata, attempts[i], deadline) for i, (svc, _) in enumerate(entries)]
+
+
+def verify_service(svc: str, reg_port: Optional[str], metadata: Dict[str, Any],
+                   backoff: Optional[tuple] = None) -> Dict[str, Any]:
+    """Probes a single service (with backoff, see verify_services) and returns
+    a structured result row."""
+    return verify_services([(svc, reg_port)], metadata, backoff)[0]
 
 
 def run_verification(selected_services: Optional[List[str]] = None, print_report: bool = True) -> Dict[str, Any]:
@@ -178,9 +299,7 @@ def run_verification(selected_services: Optional[List[str]] = None, print_report
     from src.apps.loader import load_apps
     port_by_key = {key: app.port for key, app in load_apps().items()}
 
-    results = []
-    for svc in services:
-        results.append(verify_service(svc, port_by_key.get(svc), metadata))
+    results = verify_services([(svc, port_by_key.get(svc)) for svc in services], metadata)
 
     n_ok = sum(1 for r in results if r["status"] == STATUS_OK)
     n_warn = sum(1 for r in results if r["status"] == STATUS_WARN)
@@ -216,6 +335,11 @@ def run_verification(selected_services: Optional[List[str]] = None, print_report
             style = _STATUS_STYLE.get(r["status"], "white")
             table.add_row(r["service"], f"[{style}]{r['status']}[/{style}]", r["reason"])
         console.print(table)
+
+        for r in results:
+            if r.get("logs_tail"):
+                console.print(f"\nLast container log lines for {r['service']}:", style="red")
+                console.print(r["logs_tail"], style="grey50", markup=False, highlight=False)
 
         summary_style = {"PASS": "green", "PARTIAL": "yellow", "FAIL": "red"}[summary]
         console.print(

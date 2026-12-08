@@ -27,7 +27,7 @@ class ProwlarrApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log, write_step
         from src.utils.state import get_metadata
-        from src.apps.stitch_helpers import get_existing_names, resolve_port, get_seed_opt_in, record_failure
+        from src.apps.stitch_helpers import get_existing_items, get_existing_names, resolve_port, get_seed_opt_in, record_failure, run_link_test, is_retry_pass
         import os
         results = []
         if self.key in keys:
@@ -40,7 +40,7 @@ class ProwlarrApp(BaseApp):
             metadata = get_metadata()
             selected = metadata.get("selected_services", [])
 
-            existing_apps = get_existing_names(p_url, rest_invoker)
+            existing_apps = get_existing_items(p_url, rest_invoker)
 
             pvr_categories = {
                 "sonarr":  {"sync": [5000, 5010, 5020, 5030, 5040, 5045, 5050], "anime": [5070], "port": 8989},
@@ -52,7 +52,10 @@ class ProwlarrApp(BaseApp):
             for app, cats in pvr_categories.items():
                 if app in selected and app in keys:
                     if app.lower() in existing_apps:
-                        write_log(f"Prowlarr already linked to {app}; skipping.", level="DEBUG")
+                        # Check-before-create must not skip the connectivity
+                        # test, or a persistent failure is lost on a re-run.
+                        write_log(f"Prowlarr already linked to {app}; testing the existing link.", level="DEBUG")
+                        run_link_test(p_test_url, existing_apps[app.lower()], rest_invoker, f"Prowlarr -> {app}")
                         continue
                     write_log(f"Stitching Prowlarr to {app}...")
                     fields = [
@@ -81,14 +84,11 @@ class ProwlarrApp(BaseApp):
                         record_failure(f"Prowlarr -> {app}: link failed ({str(e)})")
                         continue
 
-                    try:
-                        # The /test endpoint validates a full resource object -
-                        # use the server's own created object (with id/defaults),
-                        # not our creation payload (400s otherwise).
-                        test_payload = created if isinstance(created, dict) and created.get("id") else payload
-                        rest_invoker(p_test_url, method="POST", json_payload=test_payload)
-                    except Exception as e:
-                        record_failure(f"Prowlarr -> {app}: post-link connectivity test failed ({str(e)})")
+                    # The /test endpoint validates a full resource object -
+                    # use the server's own created object (with id/defaults),
+                    # not our creation payload (400s otherwise).
+                    test_payload = created if isinstance(created, dict) and created.get("id") else payload
+                    run_link_test(p_test_url, test_payload, rest_invoker, f"Prowlarr -> {app}")
 
             proxy_url = f"http://localhost:{port}/api/v1/indexerproxy?apikey={p_key}"
             if "flaresolverr" in selected and "flaresolverr" not in get_existing_names(proxy_url, rest_invoker):
@@ -188,7 +188,8 @@ class ProwlarrApp(BaseApp):
             else:
                 write_log("Skipping free indexer seeding (opt-in declined).", level="DEBUG")
 
-            if os.getenv("DS_HEADLESS") != "true":
+            # Prompted once: the second stitching pass must not ask again.
+            if os.getenv("DS_HEADLESS") != "true" and not is_retry_pass():
                 from src.utils.logger import safe_confirm, console
                 import questionary
                 console.print("\n----------------------------------------------------------", style="cyan")
@@ -224,11 +225,14 @@ class ProwlarrApp(BaseApp):
                                         {"name": "apiKey", "value": api_key.strip()}
                                     ]
                                 }
-                                try:
-                                    rest_invoker(prowlarr_indexers_url, method="POST", json_payload=premium_payload)
-                                    results.append(f"Successfully configured premium indexer: {prov}")
-                                    console.print(f"[✓] Linked {prov} to Prowlarr", style="green")
-                                except Exception as e:
-                                    write_log(f"Failed to add premium indexer {prov}: {str(e)}", level="WARN")
+                                if prov.lower() in get_existing_names(prowlarr_indexers_url, rest_invoker):
+                                    write_log(f"Prowlarr already has an indexer named {prov}; not adding it again.", level="DEBUG")
+                                else:
+                                    try:
+                                        rest_invoker(prowlarr_indexers_url, method="POST", json_payload=premium_payload)
+                                        results.append(f"Successfully configured premium indexer: {prov}")
+                                        console.print(f"[✓] Linked {prov} to Prowlarr", style="green")
+                                    except Exception as e:
+                                        write_log(f"Failed to add premium indexer {prov}: {str(e)}", level="WARN")
 
         return results

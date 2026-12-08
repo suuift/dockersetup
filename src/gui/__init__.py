@@ -936,7 +936,8 @@ class DockerSetupGUI(ctk.CTk):
             # 6. Auto config
             self._set_step_status("Stitch", "Running", "#FFCC00")
             self.log_message("[INFO] Commencing automated API token alignment and dashboard stitching...")
-            auto_stitch_services()
+            # Cancel also ends the stitching retry wait (the worker polls the flag).
+            auto_stitch_services(should_cancel=lambda: self.deployment_cancel_requested)
             self._set_step_status("Stitch", "Completed", "green")
             self._set_progress(1.0)
             # Cancel pressed during the last step: nothing is left to skip, but the

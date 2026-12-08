@@ -168,7 +168,7 @@ Notes:
 *   `--config` runs the full pipeline (preflight -> service selection -> environment -> directories -> networks -> compose build -> deploy -> stitching -> verification) with console output but zero prompts, then prints a `PASS` / `PARTIAL` / `FAIL` summary and exits with a matching status code (0 for `PASS`, 1 otherwise).
 *   If a Windows WSL2 install requires a reboot mid-setup, DockerSetup can register a one-time Windows `RunOnce` entry (under `auto_install: true`, or by confirming the interactive prompt) that automatically relaunches the same setup - with the same `--config` argument, if any - after your next login. The entry is cleared automatically on the next successful preflight.
 
-You can also verify an existing deployment at any time from the main menu (`Verify Deployment`), which checks each selected service's container status, HTTP responsiveness, and any auto-stitch results, and prints a color-coded report.
+You can also verify an existing deployment at any time from the main menu (`Verify Deployment`), which checks each selected service's container status, HTTP responsiveness, and any auto-stitch results, and prints a color-coded report. Services that are still starting are re-checked for up to a minute before they count as failed, and a failed service includes the last 20 lines of its container log (with passwords, tokens and API keys masked). The extra checks, pauses and log fetches share a 2 minute limit.
 
 ---
 

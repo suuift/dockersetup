@@ -29,7 +29,7 @@ class SabnzbdApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log, write_step
         from src.utils.state import get_metadata
-        from src.apps.stitch_helpers import link_download_client_to_pvrs
+        from src.apps.stitch_helpers import link_download_client_to_pvrs, is_retry_pass
         import os
         import re
         results = []
@@ -55,7 +55,8 @@ class SabnzbdApp(BaseApp):
                     with open(sab_ini, "w", encoding="utf-8") as f:
                         f.write(default_ini)
 
-                if os.getenv("DS_HEADLESS") != "true":
+                # Prompted once: the second stitching pass must not ask again.
+                if os.getenv("DS_HEADLESS") != "true" and not is_retry_pass():
                     import questionary
                     from src.utils.logger import safe_confirm, console
                     if safe_confirm("\nWould you like to configure your USENET news server details now?", default=True):
@@ -69,13 +70,16 @@ class SabnzbdApp(BaseApp):
                             try:
                                 with open(sab_ini, "r", encoding="utf-8") as f:
                                     content = f.read()
-                                if "[servers]" in content:
-                                    content = content.replace("[servers]", f"[servers]\n{server_section}")
+                                if f"[[{host}]]" in content:
+                                    write_log(f"SABnzbd already has a server block for {host}; not adding it again.", level="DEBUG")
                                 else:
-                                    content += f"\n[servers]\n{server_section}"
-                                with open(sab_ini, "w", encoding="utf-8") as f:
-                                    f.write(content)
-                                results.append("Configured primary USENET Server connection in SABnzbd")
+                                    if "[servers]" in content:
+                                        content = content.replace("[servers]", f"[servers]\n{server_section}")
+                                    else:
+                                        content += f"\n[servers]\n{server_section}"
+                                    with open(sab_ini, "w", encoding="utf-8") as f:
+                                        f.write(content)
+                                    results.append("Configured primary USENET Server connection in SABnzbd")
                             except Exception as e:
                                 write_log(f"Failed to pre-seed USENET server configuration: {str(e)}", level="WARN")
 

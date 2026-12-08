@@ -506,7 +506,51 @@ def auto_link_tautulli(deploy_dir: str, plex_token: str) -> tuple:
     return True, "Tautulli: Plex token injected into config.ini automatically"
 
 
-def auto_stitch_services() -> bool:
+# Seconds to wait before the single second stitching pass. Slow first boots
+# (config rewrites, DB migrations) often finish within this window.
+STITCH_RETRY_DELAY_SECONDS = 30
+
+
+def _run_app_stitching(app, keys: dict, deploy_dir: str) -> tuple:
+    """Runs one app's stitching and returns (results, failures). Failures
+    include a raised exception plus any granular ones recorded by shared
+    stitching helpers (e.g. link_download_client_to_pvrs test failures)."""
+    from src.apps.stitch_helpers import pop_failures
+
+    results, failures = [], []
+    try:
+        results = app.run_stitching(keys, deploy_dir, invoke_robust_rest_method) or []
+    except Exception as e:
+        write_log(f"Stitching failed for service {app.key}: {str(e)}", level="ERROR")
+        failures.append(f"{app.key}: {str(e)}")
+    finally:
+        failures.extend(pop_failures())
+    return list(results), failures
+
+
+def _wait_before_retry(seconds, sleep=None, should_cancel=None) -> bool:
+    """Waits `seconds` before the second stitching pass. Without should_cancel
+    it is one sleep; with it the wait is cut into 1 s slices so a Cancel press
+    ends it promptly. Returns False if cancelled."""
+    sleep = sleep or time.sleep
+    if should_cancel is None:
+        sleep(seconds)
+        return True
+    remaining = seconds
+    while remaining > 0:
+        if should_cancel():
+            return False
+        step = min(1, remaining)
+        sleep(step)
+        remaining -= step
+    return not should_cancel()
+
+
+def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bool:
+    """retry_delay / sleep make the second-pass delay injectable (tests).
+    retry_delay=None means STITCH_RETRY_DELAY_SECONDS (0 under TEST_MODE).
+    should_cancel (the GUI passes its Cancel flag) is polled during the delay
+    and between retried apps; once it returns True the second pass is skipped."""
     write_step("Running automated service configuration and stitching")
 
     from src.utils.state import export_port_overrides
@@ -590,22 +634,58 @@ def auto_stitch_services() -> bool:
     tier = metadata.get("tier", "1")
     os.environ["DEPLOY_TIER"] = tier
 
-    from src.apps.stitch_helpers import pop_failures
-
+    # Failures are tracked per app so a second pass can replace (not append
+    # to) an app's first-pass failures.
+    app_failures = {}
     for svc in selected:
         app = apps_dict.get(svc)
         if app:
+            results, failures = _run_app_stitching(app, keys, deploy_dir)
+            config_results.extend(results)
+            if failures:
+                app_failures[svc] = failures
+
+    # --- 3a. Second pass: retry apps that recorded failures, once ---
+    # Expected one-time manual steps (Kopia init, Seerr sign-in, ...) cannot be
+    # fixed by retrying, so they do not trigger a pass or the delay.
+    from src.modules.verify_deploy import _is_action_needed
+    retry_apps = [svc for svc, fails in app_failures.items()
+                  if not all(_is_action_needed(f) for f in fails)]
+    if retry_apps:
+        if retry_delay is None:
+            retry_delay = 0 if os.getenv("TEST_MODE") == "true" else STITCH_RETRY_DELAY_SECONDS
+        # Plain INFO line (not write_step): ">>" step lines are hidden in the
+        # GUI at normal verbosity, and this is a visible 30 s pause.
+        suffix = f" in {retry_delay} s" if retry_delay > 0 else ""
+        cancel_hint = " (press Cancel to skip)" if should_cancel is not None and retry_delay > 0 else ""
+        write_log(f"Retrying stitching{suffix} for {len(retry_apps)} app(s) that reported failures: "
+                  f"{', '.join(retry_apps)}{cancel_hint}", level="INFO")
+        proceed = True
+        if retry_delay > 0:
+            proceed = _wait_before_retry(retry_delay, sleep, should_cancel)
+        if not proceed:
+            write_log("Cancel requested: skipping the stitching retry.", level="WARN")
+        else:
+            from src.apps.stitch_helpers import set_retry_pass
+            set_retry_pass(True)  # plugins skip their interactive prompts
             try:
-                results = app.run_stitching(keys, deploy_dir, invoke_robust_rest_method)
-                if results:
-                    config_results.extend(results)
-            except Exception as e:
-                write_log(f"Stitching failed for service {svc}: {str(e)}", level="ERROR")
-                stitch_failures.append(f"{svc}: {str(e)}")
+                for svc in retry_apps:
+                    if should_cancel is not None and should_cancel():
+                        write_log("Cancel requested: skipping the remaining stitching retries.", level="WARN")
+                        break
+                    results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
+                    # The re-run repeats the lines for work the first pass
+                    # already reported; only add the ones that are new.
+                    config_results.extend(r for r in results if r not in config_results)
+                    if failures:
+                        app_failures[svc] = failures
+                    else:
+                        del app_failures[svc]
+                        write_log(f"Stitching for {svc} succeeded on the second pass.", level="INFO")
             finally:
-                # Pick up any granular failures recorded by shared stitching
-                # helpers (e.g. link_download_client_to_pvrs test failures).
-                stitch_failures.extend(pop_failures())
+                set_retry_pass(False)
+    for failures in app_failures.values():
+        stitch_failures.extend(failures)
 
     # --- 3b. Token Automation: Jellyfin / Portainer / Tautulli ---
     if os.getenv("TEST_MODE") != "true":
