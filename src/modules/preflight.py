@@ -4,6 +4,8 @@ import shutil
 import platform
 import subprocess
 import ctypes
+import shlex
+import threading
 from src.utils.logger import write_log, console, write_step, safe_confirm
 from src.utils.paths import get_clean_env
 
@@ -27,19 +29,44 @@ def _should_auto_install() -> bool:
 RUNONCE_KEY = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
 RUNONCE_VALUE_NAME = "DockerSetupResume"
 
-def _build_relaunch_command() -> str:
-    """Builds the command line to relaunch this setup (frozen exe or python
-    script) with the same --config argument, if one was passed."""
-    exe = sys.executable
-    parts = [f'"{exe}"']
+# Marker args added to a re-launched copy of this setup. They are plain sys.argv
+# checks, like the other flags in dockersetup.py.
+RESUMED_FLAG = "--resumed"      # started by a resume entry (RunOnce / systemd): never register another one
+
+LINUX_RESUME_UNIT = "dockersetup-resume.service"
+
+
+def _is_resumed() -> bool:
+    return RESUMED_FLAG in sys.argv
+
+
+def _self_argv() -> list:
+    """Interpreter/exe plus script (when not a frozen exe) plus the current args."""
+    argv = [sys.executable]
     if not getattr(sys, "frozen", False):
-        script = os.path.abspath(sys.argv[0])
-        parts.append(f'"{script}"')
+        argv.append(os.path.abspath(sys.argv[0]))
+    return argv + sys.argv[1:]
+
+
+def _resume_argv() -> list:
+    """Command line for a resume entry: this setup with the same --config, as an
+    absolute path (a RunOnce/systemd job does not start in the current directory),
+    plus the --resumed marker."""
+    argv = [sys.executable]
+    if not getattr(sys, "frozen", False):
+        argv.append(os.path.abspath(sys.argv[0]))
     if "--config" in sys.argv:
         idx = sys.argv.index("--config")
         if idx + 1 < len(sys.argv):
-            parts += ["--config", f'"{sys.argv[idx + 1]}"']
-    return " ".join(parts)
+            argv += ["--config", os.path.abspath(sys.argv[idx + 1])]
+    argv.append(RESUMED_FLAG)
+    return argv
+
+
+def _build_relaunch_command() -> str:
+    """Builds the command line to relaunch this setup (frozen exe or python
+    script) with the same --config argument, if one was passed."""
+    return " ".join(f'"{a}"' if not a.startswith("--") else a for a in _resume_argv())
 
 def register_runonce_resume() -> bool:
     """Registers a Windows RunOnce entry to relaunch this setup after the
@@ -74,6 +101,101 @@ def clear_runonce_resume() -> None:
         winreg.CloseKey(key)
     except Exception as e:
         write_log(f"Failed to clear RunOnce resume entry: {e}", level="DEBUG")
+
+
+def _systemd_quote(arg: str) -> str:
+    """Quotes one ExecStart word (systemd.syntax: double quotes, C-style escapes;
+    `%` and `$` are expanded by systemd unless doubled)."""
+    arg = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    return f'"{arg}"'
+
+
+def _linux_resume_scope() -> tuple:
+    """(unit path, systemctl base command, WantedBy target): a system unit when
+    running as root, otherwise a per-user unit that starts with the user's manager."""
+    if os.geteuid() == 0:
+        return (os.path.join("/etc/systemd/system", LINUX_RESUME_UNIT), ["systemctl"], "multi-user.target")
+    return (os.path.join(os.path.expanduser("~"), ".config", "systemd", "user", LINUX_RESUME_UNIT),
+            ["systemctl", "--user"], "default.target")
+
+
+def _linux_resume_unit_text(argv: list, unit_path: str, systemctl: list, wanted_by: str) -> str:
+    exec_start = " ".join(_systemd_quote(a) for a in argv)
+    disable = " ".join(systemctl + ["disable", LINUX_RESUME_UNIT])
+    return (
+        "[Unit]\n"
+        "Description=DockerSetup resume after reboot (runs once, then removes itself)\n"
+        "After=network-online.target docker.service\n"
+        "Wants=network-online.target\n"
+        "\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"WorkingDirectory={_systemd_quote(os.getcwd())}\n"
+        f"ExecStart={exec_start}\n"
+        "# Runs whether or not the setup succeeded, so the unit never fires twice.\n"
+        f"ExecStopPost=-/usr/bin/env {disable}\n"
+        f"ExecStopPost=-/bin/rm -f {_systemd_quote(unit_path)}\n"
+        "\n"
+        "[Install]\n"
+        f"WantedBy={wanted_by}\n"
+    )
+
+
+def register_linux_resume() -> bool:
+    """Linux counterpart of register_runonce_resume: a systemd oneshot unit that
+    re-runs this setup with the same answer file once, then removes itself.
+    Only for answer-file runs (a prompt-driven run cannot resume unattended)."""
+    if platform.system() != "Linux":
+        return False
+    if "--config" not in sys.argv:
+        write_log("Not registering a systemd resume unit: this run has no --config answer file.", level="DEBUG")
+        return False
+    try:
+        unit_path, systemctl, wanted_by = _linux_resume_scope()
+        os.makedirs(os.path.dirname(unit_path), exist_ok=True)
+        with open(unit_path, "w", encoding="utf-8") as f:
+            f.write(_linux_resume_unit_text(_resume_argv(), unit_path, systemctl, wanted_by))
+        for cmd in (systemctl + ["daemon-reload"], systemctl + ["enable", LINUX_RESUME_UNIT]):
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        write_log(f"Registered systemd resume unit: {unit_path}", level="INFO")
+        return True
+    except Exception as e:
+        write_log(f"Failed to register systemd resume unit: {e}", level="WARN")
+        return False
+
+
+def clear_linux_resume() -> None:
+    """Removes the systemd resume unit if it is present (normal completion)."""
+    if platform.system() != "Linux":
+        return
+    try:
+        unit_path, systemctl, _ = _linux_resume_scope()
+        if not os.path.exists(unit_path):
+            return
+        subprocess.run(systemctl + ["disable", LINUX_RESUME_UNIT],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.remove(unit_path)
+        subprocess.run(systemctl + ["daemon-reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        write_log(f"Failed to clear systemd resume unit: {e}", level="DEBUG")
+
+
+def register_resume() -> bool:
+    """Registers whichever resume mechanism this OS has (RunOnce / systemd).
+    Refuses inside a run that was itself started by a resume entry, so a setup
+    that keeps needing a reboot cannot loop."""
+    if _is_resumed():
+        write_log("This run was started by a resume entry; not registering another one.", level="WARN")
+        return False
+    if platform.system() == "Windows":
+        return register_runonce_resume()
+    return register_linux_resume()
+
+
+def clear_resume() -> None:
+    clear_runonce_resume()
+    clear_linux_resume()
+
 
 def _parse_wsl_status(raw_bytes: bytes) -> str:
     """
@@ -173,7 +295,10 @@ def _ensure_wsl2_ready() -> None:
     )
 
     do_resume = False
-    if _is_headless():
+    if _is_resumed():
+        write_log("This run was started by a resume entry and still needs a reboot; "
+                  "not registering another one.", level="WARN")
+    elif _is_headless():
         do_resume = _should_auto_install()
     else:
         do_resume = safe_confirm(
@@ -408,6 +533,10 @@ def run_system_preflight() -> bool:
 
         docker_cmd = shutil.which("docker")
         if not docker_cmd:
+            # Unattended: pick the run up again after the next login/reboot instead of
+            # leaving the user to remember to start it.
+            if _is_headless() and _should_auto_install():
+                register_resume()
             raise FileNotFoundError(
                 "Docker was installed but is not yet available on PATH. Please log out and back in "
                 "(or reboot), then re-run this setup."
@@ -563,6 +692,6 @@ def run_system_preflight() -> bool:
         except Exception as e:
             write_log(f"Failed to query/write Long Paths Registry settings: {str(e)}", level="WARN")
 
-    clear_runonce_resume()
+    clear_resume()
     console.print("[✓] System preflight checks completed", style="green")
     return True
