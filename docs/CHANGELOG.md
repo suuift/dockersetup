@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 ### Added
 - **[Plex]** Without a `PLEX_TOKEN` the Plex step now records an Action Needed entry that explains how to get the token (library creation, the Sonarr/Radarr notification and the watchlist are skipped until it is set). Verification shows it as INFO, not a failure.
+- **[qBittorrent]** The web UI no longer starts with a random password you have to read from `docker logs`. When neither `HTTP_PASSWORD` nor the legacy login works on a first boot, dockersetup stops the `qbit` container, writes `WebUI\Username` and `WebUI\Password_PBKDF2` (PBKDF2-HMAC-SHA512, as qBittorrent stores it) into `appdata/qbit/config/qBittorrent/qBittorrent.conf`, and starts it again. It does this at most once (marker file `.dockersetup-qbit-seeded`) and never touches a conf that already has a password. Applies to the linuxserver `qbittorrent` app only, not `qbittorrent-vpn`.
+- **[qBittorrent]** The qBittorrent stitching step (login securing and the Sonarr/Radarr/Lidarr download-client link) was never running: it required an API key that qBittorrent does not have. It now runs for any selected qBittorrent app. With the minimal tier or SSO the link still uses the legacy `admin/adminadmin` login, which current images do not accept, so the post-link test can now report a failure there.
 
 ### Fixed
 - **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed, and the metadata records `true` in that case.
