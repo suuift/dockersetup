@@ -29,12 +29,52 @@ def test_ready_requires_200_with_json_server_info(monkeypatch):
     assert sleeps == [5, 5]
 
 
+class _FakeTime:
+    """Wall clock that only moves when the code sleeps or a request 'takes time'."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
 def test_never_ready_returns_false_without_real_sleeping(monkeypatch):
     monkeypatch.setattr(requests, "get", lambda url, **kw: _Resp(200, bad_json=True))
-    sleeps = []
+    t = _FakeTime()
 
-    assert auto_configure.wait_for_jellyfin_ready(8096, 20, sleep=sleeps.append) is False
-    assert len(sleeps) == 3
+    assert auto_configure.wait_for_jellyfin_ready(8096, 20, sleep=t.sleep, clock=t.clock) is False
+    assert t.now == 20 and t.sleeps == [5, 5, 5, 5]
+
+
+def test_wait_is_bounded_by_the_total_including_request_time(monkeypatch):
+    t = _FakeTime()
+    timeouts = []
+
+    def slow_get(url, timeout=None, **kw):
+        timeouts.append(timeout)
+        t.now += timeout  # the request hangs until its timeout
+        raise requests.ConnectionError("timed out")
+
+    monkeypatch.setattr(requests, "get", slow_get)
+
+    assert auto_configure.wait_for_jellyfin_ready(8096, 120, sleep=t.sleep, clock=t.clock) is False
+    assert t.now <= 120
+    assert max(timeouts) <= 5
+
+
+def test_wait_stops_when_cancel_is_pressed(monkeypatch):
+    monkeypatch.setattr(requests, "get", lambda url, **kw: _Resp(503, {}))
+    t = _FakeTime()
+
+    assert auto_configure.wait_for_jellyfin_ready(8096, 120, sleep=t.sleep, clock=t.clock,
+                                                  should_cancel=lambda: t.now >= 2) is False
+    assert t.now < 5  # ended within a one-second slice of the press, not after the 120 s
 
 
 @pytest.fixture
@@ -137,3 +177,23 @@ def test_persistent_wizard_failure_is_reported_once(wizard_env, monkeypatch):
     assert _run() is True
 
     assert get_metadata()["auto_config_failures"] == ["Jellyfin: setup wizard not complete or auth failed (503)"]
+
+
+def test_gui_cancel_reaches_the_jellyfin_wait_and_no_wizard_runs(wizard_env, monkeypatch):
+    seen = {}
+
+    def fake_wait(port, timeout, sleep=None, should_cancel=None, **kw):
+        seen["cancel"] = should_cancel
+        return False
+
+    monkeypatch.setattr(auto_configure, "wait_for_jellyfin_ready", fake_wait)
+    monkeypatch.setattr(auto_configure, "auto_link_jellyfin",
+                        lambda *a: wizard_env.attempts.append(1) or (True, "unexpected"))
+    cancel = lambda: True  # noqa: E731
+
+    auto_configure.auto_stitch_services(retry_delay=0, sleep=lambda s: None, should_cancel=cancel)
+
+    assert seen["cancel"] is cancel
+    assert wizard_env.attempts == []
+    failures = get_metadata()["auto_config_failures"]
+    assert len(failures) == 1 and "cancelled" in failures[0]

@@ -409,25 +409,38 @@ JELLYFIN_WIZARD_ATTEMPTS = 3
 JELLYFIN_WIZARD_RETRY_PAUSE = 5
 
 
-def wait_for_jellyfin_ready(port: int, max_timeout_seconds: int = 120, sleep=None) -> bool:
+def wait_for_jellyfin_ready(port: int, max_timeout_seconds: int = 120, sleep=None,
+                            should_cancel=None, clock=None) -> bool:
     """True once Jellyfin answers /System/Info/Public with 200 and a JSON
     server description. Unlike wait_for_service this does not accept any HTTP
-    reply (a 503 while the server is still starting would count there)."""
+    reply (a 503 while the server is still starting would count there).
+    The wait is bounded by a wall-clock deadline of max_timeout_seconds that
+    includes the request time (a hanging request cannot stretch it), and
+    should_cancel (the GUI's Cancel flag) ends it early with False.
+    sleep / clock are injectable for tests."""
     sleep = sleep or time.sleep
+    clock = clock or time.monotonic
     url = f"http://127.0.0.1:{port}/System/Info/Public"
-    polls = max(1, max_timeout_seconds // 5)
-    for poll in range(polls):
+    deadline = clock() + max_timeout_seconds
+    while True:
+        if should_cancel is not None and should_cancel():
+            return False
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
         try:
-            res = requests.get(url, timeout=5)
+            res = requests.get(url, timeout=min(5, remaining))
             if res.status_code == 200:
                 data = res.json()
                 if isinstance(data, dict) and (data.get("Version") or data.get("Id")):
                     return True
         except Exception:
             pass
-        if poll < polls - 1:
-            sleep(5)
-    return False
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        if not _wait_before_retry(min(5, remaining), sleep, should_cancel):
+            return False
 
 
 def _jellyfin_key_from_env_file(env_path: str):
@@ -447,7 +460,7 @@ def _export_jellyfin_key(env_path: str):
     return key
 
 
-def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None) -> tuple:
+def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None, should_cancel=None) -> tuple:
     """Completes Jellyfin's startup wizard and creates its API key (once: skipped
     when JELLYFIN_KEY is already in the .env). Waits for a real ready response
     and retries a few times. On success the key is also exported to the process
@@ -463,7 +476,11 @@ def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None) -> tupl
     except ValueError:
         port = 8096
     console.print("Waiting for jellyfin to become ready... ", end="", style="white")
-    if not wait_for_jellyfin_ready(port, 120, sleep=sleep):
+    if not wait_for_jellyfin_ready(port, 120, sleep=sleep, should_cancel=should_cancel):
+        if should_cancel is not None and should_cancel():
+            console.print("[CANCELLED]", style="yellow")
+            return [], ["Jellyfin: cancelled while waiting for it to become ready; "
+                        "first-run wizard and API key were not created"]
         console.print("[TIMEOUT]", style="yellow")
         return [], [f"Jellyfin: did not become ready on port {port} (/System/Info/Public); "
                     f"first-run wizard and API key were not created"]
@@ -721,7 +738,7 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # to) an app's first-pass failures. The wizard step is one of them.
     app_failures = {}
     if os.getenv("TEST_MODE") != "true":
-        results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep)
+        results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep, should_cancel)
         config_results.extend(results)
         if failures:
             app_failures[JELLYFIN_WIZARD] = failures
@@ -775,7 +792,7 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
                         write_log("Cancel requested: skipping the remaining stitching retries.", level="WARN")
                         break
                     if svc == JELLYFIN_WIZARD:
-                        results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep)
+                        results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep, should_cancel)
                     else:
                         results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
                     # The re-run repeats the lines for work the first pass
