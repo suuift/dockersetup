@@ -36,3 +36,17 @@ def test_qc1_only_exec_lines_carry_quotes(monkeypatch):
             assert line == 'WorkingDirectory=/srv/my stack/"q"'  # a quote in the path is just a character
         else:
             assert '"' not in line, line
+
+
+# --- 6: the stop message names the real knob (auto_install defaults to true) -------
+
+def test_qc6_wsl2_stop_message_says_to_remove_auto_install_false():
+    from src.modules import preflight
+    with patch.dict(os.environ, {"DS_HEADLESS": "true", "AUTO_INSTALL": "false"}), \
+         patch.object(preflight, "_check_wsl2_status", return_value=False), \
+         patch.object(preflight.platform, "system", return_value="Windows"):
+        with pytest.raises(RuntimeError) as err:
+            preflight._ensure_wsl2_ready()
+    msg = str(err.value)
+    assert "auto_install: false" in msg and "remove" in msg.lower()
+    assert "auto_install: true" not in msg  # true is already the default; telling people to set it misleads

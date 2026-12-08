@@ -296,7 +296,7 @@ def _ensure_wsl2_ready() -> None:
         raise RuntimeError(
             "WSL2 is not installed or not the default version. Docker Desktop requires it. "
             "Run 'wsl --install --no-distribution' and reboot, then re-run this setup. "
-            "(Set 'auto_install: true' in your answer file to allow this automatically.)"
+            "(Your answer file has 'auto_install: false'; remove that line to let the setup install it automatically.)"
         )
 
     write_log("WSL2 was not detected. Docker Desktop requires it to run on Windows.", level="WARN")
