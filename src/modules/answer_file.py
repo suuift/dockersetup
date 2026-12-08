@@ -159,12 +159,16 @@ def build_defaults_answer(deploy_dir: str, existing_services: Optional[List[str]
     return AnswerFile(deploy_dir=deploy_dir, selected_services=services)
 
 
-def apply_answer_file(answer: AnswerFile) -> str:
+def apply_answer_file(answer: AnswerFile, keep_saved_choices: bool = False) -> str:
     """Feeds an AnswerFile's selections into the existing metadata/env
     mechanisms so the standard pipeline runs with zero prompts. Returns the
     resolved deploy_dir. Sets DS_HEADLESS-equivalent env flags but leaves
     normal console output (write_log/console.print) intact - this is
-    "non-interactive", not "silent"."""
+    "non-interactive", not "silent".
+
+    keep_saved_choices (--defaults over an existing deployment): a tier and a
+    seed opt-in already saved in the metadata are kept instead of reset to
+    "config" / seeding, unless the answer states the seed flag itself."""
     from src.utils.state import get_metadata, set_metadata
 
     deploy_dir = resolve_path_slash(answer.deploy_dir)
@@ -228,18 +232,25 @@ def apply_answer_file(answer: AnswerFile) -> str:
 
     metadata = get_metadata()
     metadata["selected_services"] = selected_services
-    metadata["tier"] = "config"
+    seed_opt_in = answer.flags.seed_opt_in
+    if keep_saved_choices:
+        if not metadata.get("tier"):
+            metadata["tier"] = "config"
+        if seed_opt_in is None and isinstance(metadata.get("seed_opt_in"), bool):
+            seed_opt_in = metadata["seed_opt_in"]
+    else:
+        metadata["tier"] = "config"
     # Record the effective choice (unset seeds), so a stale value left by an
     # earlier run in this deploy dir cannot contradict what this run does.
-    metadata["seed_opt_in"] = True if answer.flags.seed_opt_in is None else bool(answer.flags.seed_opt_in)
+    metadata["seed_opt_in"] = True if seed_opt_in is None else bool(seed_opt_in)
     set_metadata(metadata)
 
     # Headless runs always seed unless the answer is recorded up front, so
     # hand an explicit flags.seed_opt_in to the stitching phase (the same
     # hand-off the GUI's seed checkbox uses).
-    if answer.flags.seed_opt_in is not None:
+    if seed_opt_in is not None:
         from src.apps.stitch_helpers import set_seed_opt_in
-        set_seed_opt_in(answer.flags.seed_opt_in)
+        set_seed_opt_in(seed_opt_in)
 
     from src.utils.state import clear_metadata_cache
     clear_metadata_cache()

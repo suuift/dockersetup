@@ -269,13 +269,13 @@ def run_unattended(config_path: str, project_root: str) -> int:
     return _run_answer(answer)
 
 
-def _run_answer(answer) -> int:
+def _run_answer(answer, keep_saved_choices: bool = False) -> int:
     """Applies a validated AnswerFile and runs the standard pipeline with zero
     prompts (shared by --config and --defaults)."""
     from src.modules.answer_file import apply_answer_file
 
     try:
-        d_dir = apply_answer_file(answer)
+        d_dir = apply_answer_file(answer, keep_saved_choices=keep_saved_choices)
     except ValueError as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
@@ -352,7 +352,8 @@ def run_defaults(project_root: str) -> int:
     except ValueError as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
-    return _run_answer(answer)
+    # Over an existing deployment the saved tier and seed choice are kept.
+    return _run_answer(answer, keep_saved_choices=bool(existing))
 
 
 def normalize_existing_deploy_choice(raw) -> str:
