@@ -60,10 +60,11 @@ class BazarrApp(BaseApp):
         english = next((p for p in profiles if str(p.get("name", "")).strip().lower() == "english"), None)
         general = current.get("general") if isinstance(current.get("general"), dict) else {}
 
-        def _chosen(enabled_key: str, profile_key: str) -> bool:
-            on = general.get(enabled_key)
-            on = on is True or str(on).strip().lower() == "true"
-            return on and str(general.get(profile_key, "")).strip() not in ("", "None", "null")
+        def _chosen(profile_key: str) -> bool:
+            # A default profile that is configured counts as the user's choice
+            # even when its switch is off: a default the user turned off is
+            # not re-enabled. Only an unset profile gets the English default.
+            return str(general.get(profile_key, "")).strip() not in ("", "None", "null")
 
         form = []
         created = english is None
@@ -90,7 +91,7 @@ class BazarrApp(BaseApp):
             ("series", "serie_default_enabled", "serie_default_profile"),
             ("movies", "movie_default_enabled", "movie_default_profile"),
         ):
-            if _chosen(enabled_key, profile_key):
+            if _chosen(profile_key):
                 continue
             form.append((f"settings-general-{enabled_key}", "true"))
             form.append((f"settings-general-{profile_key}", profile_id))

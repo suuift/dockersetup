@@ -13,11 +13,15 @@ from src.apps.stitch_helpers import pop_failures
 
 
 class FakeBazarr:
-    def __init__(self, enabled=(), profiles=(), general=None, fail_on=None):
+    def __init__(self, enabled=(), profiles=(), general=None, fail_on=None, sections=None):
         codes = ["en", "es", "fr", "de"]
         self.languages = {c: (c in enabled) for c in codes}
         self.profiles = list(profiles)
         self.general = dict(general or {})
+        self.sections = {"sonarr": {"ip": "127.0.0.1", "port": 8989, "base_url": "/", "ssl": False, "apikey": ""},
+                         "radarr": {"ip": "127.0.0.1", "port": 7878, "base_url": "/", "ssl": False, "apikey": ""}}
+        for name, values in (sections or {}).items():
+            self.sections[name].update(values)
         self.fail_on = fail_on
         self.posts = []
 
@@ -33,12 +37,16 @@ class FakeBazarr:
             if path == "system/languages/profiles":
                 return json.loads(json.dumps(self.profiles))
             if path == "system/settings":
-                return {"general": dict(self.general)}
+                return {"general": dict(self.general),
+                        "sonarr": dict(self.sections["sonarr"]), "radarr": dict(self.sections["radarr"])}
             raise AssertionError(f"unexpected GET {path}")
         assert path == "system/settings" and json_payload is None, "settings take form data"
         if self.fail_on == "POST":
             raise RuntimeError("HTTP 406")
         form = list(form_payload)
+        if self.fail_on == "POST_LINK" and any(
+                k.startswith(("settings-sonarr-", "settings-radarr-")) for k, _ in form):
+            raise RuntimeError("HTTP 406")
         self.posts.append(form)
         enabled = [v for k, v in form if k == "languages-enabled"]
         if enabled:
@@ -49,11 +57,21 @@ class FakeBazarr:
             elif k.startswith("settings-general-"):
                 key = k[len("settings-general-"):]
                 self.general[key] = (v == "true") if v in ("true", "false") else int(v)
+            elif k.startswith(("settings-sonarr-", "settings-radarr-")):
+                _, section, key = k.split("-", 2)  # Bazarr: settings-<section>-<key>
+                self.sections[section][key] = (
+                    (v == "true") if v in ("true", "false") else int(v) if v.isdigit() else v)
         return {"status": "ok", "content": ""}
 
 
 def _run(server):
     return BazarrApp().run_stitching({"bazarr": "bkey"}, "/deploy", server)
+
+
+def _run_linked(server, **extra):
+    keys = {"bazarr": "bkey", "sonarr": "skey", "radarr": "rkey"}
+    keys.update(extra)
+    return BazarrApp().run_stitching(keys, "/deploy", server)
 
 
 @pytest.fixture(autouse=True)
@@ -135,6 +153,17 @@ def test_a_failed_read_or_save_is_recorded_not_raised():
         assert _run(server) == []
         failures = pop_failures()
         assert len(failures) == 1 and failures[0].startswith("Bazarr:"), stage
+
+
+def test_a_default_the_user_turned_off_is_not_re_enabled():
+    """Profile still configured but the switch is off: the user turned it off."""
+    server = FakeBazarr(general={"serie_default_enabled": False, "serie_default_profile": 7})
+
+    _run(server)
+
+    assert server.general["serie_default_enabled"] is False
+    assert server.general["serie_default_profile"] == 7
+    assert server.general["movie_default_enabled"] is True
 
 
 def test_rest_helper_sends_form_data(monkeypatch):
