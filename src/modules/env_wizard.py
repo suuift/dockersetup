@@ -72,6 +72,38 @@ def read_env_file(file_path: str) -> dict:
         return {}
     return values
 
+def existing_secret(existing_env: dict, *keys: str) -> str:
+    """First non-blank value among `keys` in an existing .env mapping, or "".
+    The one rule every path (CLI wizard, answer file, GUI) uses to decide
+    whether a secret is reused or generated."""
+    for key in keys:
+        if existing_env.get(key):
+            return existing_env[key]
+    return ""
+
+def is_secret_name(name: str) -> bool:
+    """True for .env keys that hold a secret (name contains pass/key/token)."""
+    if is_secret_field is not None:
+        return is_secret_field(name, {})
+    lowered = name.lower()
+    return "pass" in lowered or "key" in lowered or "token" in lowered
+
+def fill_blank_secrets(env_vars: dict, existing_env: dict) -> list:
+    """Sets every blank secret-named entry of `env_vars` to the value already
+    in the .env. Returns the keys it filled."""
+    filled = []
+    for key, value in env_vars.items():
+        if not str(value or "").strip() and is_secret_name(key) and existing_env.get(key):
+            env_vars[key] = existing_env[key]
+            filled.append(key)
+    return filled
+
+def secrets_missing_from(env_vars: dict, existing_env: dict) -> dict:
+    """Secret-named entries of the existing .env that `env_vars` lacks (e.g.
+    keys stitching wrote: NPM_ADMIN_PASSWORD, JELLYFIN_KEY, <SVC>_API_KEY)."""
+    return {k: v for k, v in existing_env.items()
+            if v and k not in env_vars and is_secret_name(k)}
+
 # env.* answer-file keys the wizard consumes through its own prompts; every
 # other ANSWER_ENV_<KEY> is a pass-through (see answer_file.apply_answer_file).
 ANSWER_ENV_PREFIX = "ANSWER_ENV_"
@@ -524,10 +556,7 @@ def configure_environment() -> bool:
     write_log("Generating secure application passwords...", level="DEBUG")
     # Existing .env values win; only keys that are missing or blank are generated.
     def keep_or_new(*keys):
-        for key in keys:
-            if existing_env.get(key):
-                return existing_env[key]
-        return new_random_password()
+        return existing_secret(existing_env, *keys) or new_random_password()
 
     db_root_pass = keep_or_new("MYSQL_ROOT_PASSWORD")
     # MYSQL_PASSWORD and DB_PASS hold one shared value; each keeps its own
