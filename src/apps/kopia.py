@@ -210,7 +210,8 @@ def _init_repository(results: list, kopia_password: str, retention: dict, interv
         "automatically{why}. Run `docker exec -it {container} sh /app/config/kopia-setup.sh` once "
         "(enter the KOPIA_PASSWORD value from .env when asked) to create the backup repository "
         "and apply the generated snapshot policy, then `docker exec {container} sh /app/config/kopia-snapshot.sh` "
-        "for the first snapshot (appdata + .env; its output goes to " + SNAPSHOT_LOG_ON_HOST + " when dockersetup starts it). "
+        "for the first snapshot (appdata + .env; dockersetup did not start it, so run it yourself and read its output in "
+        "that terminal - " + SNAPSHOT_LOG_ON_HOST + " is only written when dockersetup starts the snapshot). "
         "KOPIA_PASSWORD has already been generated and stored in .env."
     )
 

@@ -244,3 +244,12 @@ def test_failed_policy_apply_on_existing_repository_is_not_a_setup_failure(kopia
     assert stitch_helpers.pop_failures() == []
     assert any("already" in r.lower() for r in results)
 
+
+def test_manual_text_tells_how_to_run_the_snapshot_and_where_its_output_goes(kopia_env, docker):
+    docker.when(_is_setup, 1)
+    _run_kopia(kopia_env)
+
+    msg = stitch_helpers.pop_failures()[0]
+    assert "kopia-snapshot.sh" in msg
+    assert "did not start" in msg and "terminal" in msg
+    assert "dockersetup-first-snapshot.log" in msg
