@@ -1,4 +1,10 @@
 from src.apps.base_app import BaseApp
+
+# The repository config the server opens (`--config-file` in the compose
+# command). Every `kopia` call that dockersetup makes names it explicitly
+# instead of relying on the image's default config path.
+KOPIA_CONFIG_FILE = "/app/config/repository.config"
+
 class KopiaApp(BaseApp):
     key = "kopia"
     name = "Kopia"
@@ -101,15 +107,15 @@ class KopiaApp(BaseApp):
 # to run it by hand: docker exec -it kopia sh /app/config/kopia-setup.sh,
 # kopia asks for the KOPIA_PASSWORD value from .env):
 set -e
-kopia repository create filesystem --path=/repository \\
-  || kopia repository connect filesystem --path=/repository
-kopia policy set --global \\
+kopia --config-file={KOPIA_CONFIG_FILE} repository create filesystem --path=/repository \\
+  || kopia --config-file={KOPIA_CONFIG_FILE} repository connect filesystem --path=/repository
+kopia --config-file={KOPIA_CONFIG_FILE} policy set --global \\
   --keep-latest={retention['keepLatest']} \\
   --keep-daily={retention['keepDaily']} \\
   --keep-weekly={retention['keepWeekly']} \\
   --keep-monthly={retention['keepMonthly']}
-kopia snapshot create /source/appdata
-kopia snapshot create /source/env/.env
+kopia --config-file={KOPIA_CONFIG_FILE} snapshot create /source/appdata
+kopia --config-file={KOPIA_CONFIG_FILE} snapshot create /source/env/.env
 echo "Kopia repository initialized. The running 'kopia server' will keep taking scheduled snapshots per the policy above."
 """
         script_path = os.path.join(config_dir, "kopia-setup.sh")
@@ -163,7 +169,7 @@ def _init_repository(results: list, kopia_password: str) -> None:
 
     try:
         # `kopia repository status` exits non-zero while no repository is connected.
-        status = _docker_exec(exec_prefix + ["kopia", "repository", "status"], env, timeout=60)
+        status = _docker_exec(exec_prefix + ["kopia", f"--config-file={KOPIA_CONFIG_FILE}", "repository", "status"], env, timeout=60)
         if status.returncode == 0:
             write_log("Kopia: repository already connected; skipping initialization.", level="DEBUG")
             results.append("Kopia repository already initialized; skipped")

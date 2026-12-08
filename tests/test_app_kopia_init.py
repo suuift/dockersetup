@@ -1,4 +1,5 @@
 """C3: Kopia repository init runs through the docker exec boundary (no real docker)."""
+import os
 import subprocess
 
 import pytest
@@ -99,3 +100,21 @@ def test_kopia_compose_passes_repository_password_to_the_server():
     reopen the freshly created repository if KOPIA_PASSWORD is in its env."""
     from src.apps.kopia import KopiaApp
     assert "KOPIA_PASSWORD: $KOPIA_PASSWORD" in KopiaApp().get_compose_template()
+
+
+CONFIG_FILE = "--config-file=/app/config/repository.config"
+
+
+def test_kopia_exec_commands_use_the_servers_config_file_explicitly(kopia_env, docker):
+    """The server keeps its repository in /app/config/repository.config; an exec
+    that relied on the image's default config path could connect somewhere else
+    and then report "not connected" or create a second repository."""
+    _run_kopia(kopia_env)
+
+    status = next(a for a in _execs(docker) if _is_status(a[1:]))
+    assert CONFIG_FILE in status
+    script = open(os.path.join(kopia_env, "appdata", "kopia", "config", "kopia-setup.sh"), encoding="utf-8").read()
+    kopia_lines = [l for l in script.splitlines() if l.startswith("kopia ")]
+    assert kopia_lines and all(CONFIG_FILE in l for l in kopia_lines)
+    from src.apps.kopia import KopiaApp
+    assert CONFIG_FILE in KopiaApp().get_compose_template()
