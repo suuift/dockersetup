@@ -24,7 +24,8 @@ class PlexApp(BaseApp):
     config_model = PlexConfig
 
     def get_compose_template(self) -> str:
-        return """  plex:
+        from src.utils.gpu import apply_hw_transcoding
+        return apply_hw_transcoding("""  plex:
     image: lscr.io/linuxserver/plex:latest
     container_name: plex
     <<: *common-keys-core
@@ -34,7 +35,6 @@ class PlexApp(BaseApp):
       - TZ=$TZ
       - PUID=$PUID
       - PGID=$PGID
-      - NVIDIA_VISIBLE_DEVICES=all
     ports:
       - ${PLEX_PORT:-32400}:32400
       # Optional GDM/DLNA/companion discovery ports (1900, 3005, 8324,
@@ -48,7 +48,7 @@ class PlexApp(BaseApp):
       - $DATADRIVE/anime:/anime
       - $DATADRIVE/music:/music
       - $DATADRIVE/audiobooks:/audiobooks
-"""
+""", "      - PGID=$PGID\n", "      - NVIDIA_VISIBLE_DEVICES=all\n")
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log

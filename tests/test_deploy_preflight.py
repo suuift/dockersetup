@@ -67,6 +67,8 @@ class _Harness:
         for app in apps:
             monkeypatch.delenv(f"{app.key.upper()}_PORT", raising=False)
         monkeypatch.setattr(deploy_preflight, "get_deploy_dir", lambda: str(tmp_path))
+        # GPU detection is host dependent and writes metadata; it has its own tests.
+        monkeypatch.setattr("src.utils.gpu.configure_hw_transcoding", lambda selected: "")
         monkeypatch.setattr(deploy_preflight, "get_metadata", lambda: self.metadata)
         monkeypatch.setattr("src.utils.state.set_metadata", lambda md: setattr(harness, "saved", md))
         monkeypatch.setattr("src.apps.loader.get_apps_list", lambda: apps)
