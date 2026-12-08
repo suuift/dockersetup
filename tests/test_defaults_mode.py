@@ -25,7 +25,15 @@ def sandbox(monkeypatch):
     os.makedirs(SANDBOX, exist_ok=True)
     from src.utils.state import clear_metadata_cache
     clear_metadata_cache()
+    from src.utils import logger
+    saved_logger = (logger._custom_log_path, logger._file_handler, list(logger._logger.handlers))
     yield
+    # run_defaults() points the logger at the sandbox: put it back so later tests log where they expect
+    for h in list(logger._logger.handlers):
+        if h not in saved_logger[2]:
+            logger._logger.removeHandler(h)
+            h.close()
+    logger._custom_log_path, logger._file_handler = saved_logger[0], saved_logger[1]
     clear_metadata_cache()
     shutil.rmtree(SANDBOX, ignore_errors=True)
     for k in list(os.environ):
