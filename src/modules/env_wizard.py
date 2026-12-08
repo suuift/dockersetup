@@ -433,17 +433,17 @@ def detect_puid_pgid(deploy_dir: str = None, existing_env: dict = None) -> tuple
     group (os.getgid() only when passwd has no entry) where the OS has them
     (Linux/macOS), or "1000" on Windows. The one rule the CLI wizard, the GUI
     form and the sample answer file share."""
-    if platform.system() == "Windows" or not hasattr(os, "getuid"):
-        return "1000", "1000"
     sudo_uid = _numeric_env("SUDO_UID")
     if sudo_uid is not None:
-        primary = _primary_gid(int(sudo_uid))
+        primary = _primary_gid(int(sudo_uid)) if platform.system() != "Windows" else None
         if primary is not None:
             return sudo_uid, str(primary)
         sudo_gid = _numeric_env("SUDO_GID")
         if sudo_gid is not None:
             return sudo_uid, sudo_gid
         return sudo_uid, sudo_uid
+    if platform.system() == "Windows" or not hasattr(os, "getuid"):
+        return "1000", "1000"
     uid = os.getuid()
     if uid == 0:
         return _root_fallback_ids(deploy_dir, existing_env)
