@@ -156,8 +156,9 @@ def apply_answer_file(answer: AnswerFile) -> str:
     metadata = get_metadata()
     metadata["selected_services"] = selected_services
     metadata["tier"] = "config"
-    if answer.flags.seed_opt_in is not None:
-        metadata["seed_opt_in"] = bool(answer.flags.seed_opt_in)
+    # Record the effective choice (unset seeds), so a stale value left by an
+    # earlier run in this deploy dir cannot contradict what this run does.
+    metadata["seed_opt_in"] = True if answer.flags.seed_opt_in is None else bool(answer.flags.seed_opt_in)
     set_metadata(metadata)
 
     # Headless runs always seed unless the answer is recorded up front, so

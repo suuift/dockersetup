@@ -260,6 +260,29 @@ def test_answer_file_seed_opt_in_unset_still_seeds(tmp_path, monkeypatch):
     assert stitch_helpers.get_seed_opt_in() is True
 
 
+def test_answer_file_unset_seed_opt_in_overwrites_stale_false_in_metadata(tmp_path, monkeypatch):
+    from src.apps import stitch_helpers
+    from src.utils.state import get_metadata, set_metadata, clear_metadata_cache
+
+    monkeypatch.setenv("DS_SEED_OPT_IN", "true")  # registers cleanup of the var apply_answer_file may set
+    monkeypatch.delenv("DS_SEED_OPT_IN")
+    set_metadata({"seed_opt_in": False})  # left by an earlier run in this deploy dir
+    _apply_with_flags(tmp_path, "")
+    clear_metadata_cache()
+    assert get_metadata()["seed_opt_in"] is True
+    assert stitch_helpers.get_seed_opt_in() is True
+
+
+def test_answer_file_explicit_seed_opt_in_is_written_to_metadata(tmp_path, monkeypatch):
+    from src.utils.state import get_metadata, clear_metadata_cache
+
+    monkeypatch.setenv("DS_SEED_OPT_IN", "true")
+    monkeypatch.delenv("DS_SEED_OPT_IN")
+    _apply_with_flags(tmp_path, "flags:\n  seed_opt_in: false\n")
+    clear_metadata_cache()
+    assert get_metadata()["seed_opt_in"] is False
+
+
 # ---------------------------------------------------------------------------
 # --generate-config round trip
 # ---------------------------------------------------------------------------
