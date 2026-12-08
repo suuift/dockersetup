@@ -5,6 +5,11 @@ from src.apps.base_app import BaseApp
 # instead of relying on the image's default config path.
 KOPIA_CONFIG_FILE = "/app/config/repository.config"
 
+# Output of the detached first snapshot (`docker exec -d` discards it). It lives
+# in the /app/logs volume, i.e. appdata/kopia/logs on the host.
+SNAPSHOT_LOG_IN_CONTAINER = "/app/logs/dockersetup-first-snapshot.log"
+SNAPSHOT_LOG_ON_HOST = "appdata/kopia/logs/dockersetup-first-snapshot.log"
+
 class KopiaApp(BaseApp):
     key = "kopia"
     name = "Kopia"
@@ -183,7 +188,7 @@ def _init_repository(results: list, kopia_password: str) -> None:
         "automatically{why}. Run `docker exec -it {container} sh /app/config/kopia-setup.sh` once "
         "(enter the KOPIA_PASSWORD value from .env when asked) to create the backup repository "
         "and apply the generated snapshot policy, then `docker exec {container} sh /app/config/kopia-snapshot.sh` "
-        "for the first snapshot (appdata + .env). "
+        "for the first snapshot (appdata + .env; its output goes to " + SNAPSHOT_LOG_ON_HOST + " when dockersetup starts it). "
         "KOPIA_PASSWORD has already been generated and stored in .env."
     )
 
@@ -215,14 +220,17 @@ def _init_repository(results: list, kopia_password: str) -> None:
 
     # The first snapshot runs detached (`docker exec -d`, not awaited): it can
     # outlast any timeout on a large appdata, and it is not part of what must
-    # succeed. It starts after the restart because a restart would kill it. The
-    # server also snapshots on the policy's interval, so a failure to start it
-    # is only logged.
+    # succeed. It starts after the restart because a restart would kill it. Its
+    # output goes to a file in the mounted logs dir (a detached exec discards
+    # it). The server also snapshots on the policy's interval, so a failure to
+    # start it is only logged.
     try:
-        started = _docker_exec(["exec", "-d", "-e", "KOPIA_PASSWORD", container, "sh", "/app/config/kopia-snapshot.sh"],
+        started = _docker_exec(["exec", "-d", "-e", "KOPIA_PASSWORD", container, "sh", "-c",
+                                f"sh /app/config/kopia-snapshot.sh >>{SNAPSHOT_LOG_IN_CONTAINER} 2>&1"],
                                env, timeout=60)
         if started.returncode == 0:
-            results.append("Started the first Kopia snapshot in the background (it may take a while on a large appdata)")
+            results.append("Started the first Kopia snapshot in the background (it may take a while on a large appdata); "
+                           f"its output is in {SNAPSHOT_LOG_ON_HOST}")
         else:
             write_log(f"Kopia: could not start the first snapshot (exit {started.returncode}); the server will "
                       "snapshot on its interval, or run kopia-snapshot.sh by hand.", level="WARN")

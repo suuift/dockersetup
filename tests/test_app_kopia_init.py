@@ -121,7 +121,7 @@ def test_kopia_exec_commands_use_the_servers_config_file_explicitly(kopia_env, d
 
 
 def _is_snapshot(args):
-    return args[:1] == ["exec"] and args[-1] == "/app/config/kopia-snapshot.sh"
+    return args[:1] == ["exec"] and "/app/config/kopia-snapshot.sh" in args[-1]
 
 
 def test_first_snapshot_is_detached_and_not_part_of_the_awaited_setup(kopia_env, docker):
@@ -185,3 +185,27 @@ def test_setup_script_applies_the_daily_snapshot_interval(kopia_env):
     import json
     assert json.load(open(os.path.join(cfg, "snapshot-policy.json"), encoding="utf-8"))["scheduling"]["intervalSeconds"] == 86400
 
+
+SNAPSHOT_LOG = "/app/logs/dockersetup-first-snapshot.log"
+
+
+def test_detached_snapshot_output_goes_to_a_log_under_the_mounted_logs_dir(kopia_env, docker):
+    """`docker exec -d` discards stdout/stderr, so a failing first snapshot would
+    leave no trace; the output goes to a file in the mounted /app/logs, and the
+    results line names where to find it."""
+    from src.apps.kopia import KopiaApp
+    assert "appdata/kopia/logs:/app/logs" in KopiaApp().get_compose_template().replace("$DOCKERDIR/", "")
+    results = _run_kopia(kopia_env)
+
+    snap = next(a for a in _execs(docker) if _is_snapshot(a[1:]))
+    assert "-d" in snap and snap[-3] == "sh" and snap[-2] == "-c"
+    assert f">>{SNAPSHOT_LOG} 2>&1" in snap[-1] and "sh /app/config/kopia-snapshot.sh" in snap[-1]
+    assert any("appdata/kopia/logs/dockersetup-first-snapshot.log" in r for r in results)
+
+
+def test_manual_action_needed_text_names_the_snapshot_log(kopia_env, docker):
+    docker.when(_is_setup, 1)
+    _run_kopia(kopia_env)
+
+    failure = stitch_helpers.pop_failures()[0]
+    assert "dockersetup-first-snapshot.log" in failure
