@@ -209,3 +209,38 @@ def test_manual_action_needed_text_names_the_snapshot_log(kopia_env, docker):
 
     failure = stitch_helpers.pop_failures()[0]
     assert "dockersetup-first-snapshot.log" in failure
+
+
+def _is_policy_set(args):
+    return args[:1] == ["exec"] and "policy" in args and "set" in args
+
+
+def test_existing_repository_still_gets_the_global_policy_and_interval(kopia_env, docker):
+    """Older installs created the repository before the daily interval existed;
+    the already-connected path must still apply retention + --snapshot-interval."""
+    docker.rules.clear()
+    docker.when(_is_status, 0)
+    _run_kopia(kopia_env)
+
+    policy = [c for c in docker.commands("exec") if _is_policy_set(c.argv[1:])]
+    assert len(policy) == 1
+    argv = policy[0].argv
+    assert "--snapshot-interval=24h" in argv and "--keep-monthly=6" in argv and "--global" in argv
+    assert CONFIG_FILE in argv and "KOPIA_PASSWORD" in argv
+    assert not any("kopia-secret-123" in a for a in argv)
+    idx = docker.calls.index(policy[0])
+    assert docker.envs[idx]["KOPIA_PASSWORD"] == "kopia-secret-123"
+    assert "-it" not in argv and "-t" not in argv and "-i" not in argv
+    assert not any(a[-1] == "/app/config/kopia-setup.sh" for a in _execs(docker))
+    assert stitch_helpers.pop_failures() == []
+
+
+def test_failed_policy_apply_on_existing_repository_is_not_a_setup_failure(kopia_env, docker):
+    docker.rules.clear()
+    docker.when(_is_status, 0)
+    docker.when(_is_policy_set, 1)
+    results = _run_kopia(kopia_env)
+
+    assert stitch_helpers.pop_failures() == []
+    assert any("already" in r.lower() for r in results)
+

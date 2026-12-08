@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - **[Kopia]** `kopia-setup.sh` now applies the daily snapshot interval (`--snapshot-interval=24h`, from the 86400 s in `snapshot-policy.json`) in its `policy set --global` call; before, only retention was set and the server had no schedule, although the script's closing message said it would keep taking scheduled snapshots.
 - **[Kopia]** The detached first snapshot no longer loses its output: `kopia-snapshot.sh` is started through `sh -c` with stdout/stderr appended to `appdata/kopia/logs/dockersetup-first-snapshot.log` (the `/app/logs` volume), and both the results line and the manual Action Needed text name that file.
 - **[qBittorrent]** If the login cannot be verified again after the management credentials were changed, the download-client link is skipped (with the usual `docker logs` Action Needed entry) instead of being created with the pre-change credential, which is no longer valid.
+- **[Kopia]** When the repository already exists, dockersetup now still applies the global policy (retention plus `--snapshot-interval=24h`) through `docker exec`, so installs created before the daily schedule existed get it on the next run. A failure is only logged, not recorded as a setup failure.
 - **[Verify]** Deployment verification now attributes a stitching failure to exactly the app named before the first `:`; a prefix match used to count `qBittorrent-VPN: ...` failures against `qbittorrent`.
 
 ### Fixed

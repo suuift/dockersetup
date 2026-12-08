@@ -157,7 +157,7 @@ kopia --config-file={KOPIA_CONFIG_FILE} snapshot create /source/env/.env
             record_failure(f"kopia: failed to write repository config/policy files ({str(e)})")
             return results
 
-        _init_repository(results, kopia_password)
+        _init_repository(results, kopia_password, retention, interval)
         return results
 
 
@@ -168,7 +168,29 @@ def _docker_exec(args: list, env: dict, timeout: int):
     return subprocess.run(["docker"] + args, capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def _init_repository(results: list, kopia_password: str) -> None:
+def _apply_global_policy(results: list, exec_prefix: list, env: dict, retention: dict, interval: str) -> None:
+    """Re-applies the global retention and snapshot interval to an existing
+    repository, so installs created before the interval was part of the policy
+    get the daily schedule too. A failure is only logged: the repository works
+    without it, so it is not a setup failure."""
+    from src.utils.logger import write_log
+
+    cmd = exec_prefix + ["kopia", f"--config-file={KOPIA_CONFIG_FILE}", "policy", "set", "--global",
+                         f"--keep-latest={retention['keepLatest']}", f"--keep-daily={retention['keepDaily']}",
+                         f"--keep-weekly={retention['keepWeekly']}", f"--keep-monthly={retention['keepMonthly']}",
+                         f"--snapshot-interval={interval}"]
+    try:
+        applied = _docker_exec(cmd, env, timeout=60)
+        if applied.returncode == 0:
+            results.append(f"Applied the Kopia global snapshot policy (interval {interval}) to the existing repository")
+        else:
+            write_log(f"Kopia: could not apply the global policy to the existing repository (exit {applied.returncode}); "
+                      "run kopia-setup.sh by hand to set the snapshot interval.", level="WARN")
+    except Exception as e:
+        write_log(f"Kopia: could not apply the global policy to the existing repository: {str(e)}", level="WARN")
+
+
+def _init_repository(results: list, kopia_password: str, retention: dict, interval: str) -> None:
     """Runs the generated kopia-setup.sh inside the running container, unless
     the repository is already connected. The repository password is handed
     over by name (`-e KOPIA_PASSWORD`, value from this process's environment)
@@ -198,6 +220,7 @@ def _init_repository(results: list, kopia_password: str) -> None:
         if status.returncode == 0:
             write_log("Kopia: repository already connected; skipping initialization.", level="DEBUG")
             results.append("Kopia repository already initialized; skipped")
+            _apply_global_policy(results, exec_prefix, env, retention, interval)
             return
 
         setup = _docker_exec(exec_prefix + ["sh", "/app/config/kopia-setup.sh"], env, timeout=300)
