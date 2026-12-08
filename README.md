@@ -148,7 +148,7 @@ env:
   http_username: admin
   http_password: generate   # "generate" produces a random password, or set one directly
 flags:
-  seed_opt_in: false
+  seed_opt_in: true        # false skips seeding the free Prowlarr indexers and auto-download lists; omit it to seed
   skip_sections: []
   auto_install: false       # if true, Docker/WSL2 installs proceed without prompting
 ```
@@ -156,6 +156,7 @@ flags:
 Notes:
 
 *   `selected_services` keys are validated against the live plugin registry - an unknown key fails fast with the list of valid keys.
+*   `flags.seed_opt_in` is honoured: `false` skips the recommended-indexer and auto-download-list seeding, `true` or omitted seeds. Files written by older `--generate-config` versions (and copies of this example from before this change) say `false`, which now takes effect.
 *   Unknown top-level or `flags` keys are rejected outright, so a typo in a hand-edited file surfaces immediately instead of silently doing nothing.
 *   **This file can contain plaintext secrets.** `--generate-config` writes it with restrictive permissions (owner-only), but treat it like any other credentials file: don't commit it to version control.
 *   `--config` runs the full pipeline (preflight -> service selection -> environment -> directories -> networks -> compose build -> deploy -> stitching -> verification) with console output but zero prompts, then prints a `PASS` / `PARTIAL` / `FAIL` summary and exits with a matching status code (0 for `PASS`, 1 otherwise).

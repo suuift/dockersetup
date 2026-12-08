@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Fixed
-- **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed.
+- **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed, and the metadata records `true` in that case.
+  - **Behaviour change:** existing answer files with `seed_opt_in: false` used to seed anyway and now really skip seeding. That includes files written by older `--generate-config` (which wrote `false` when no choice was recorded) and copies of the README example, which said `false`. Edit those files to `true` (or remove the line) to keep seeding.
+  - `--generate-config` now writes `seed_opt_in: true` when no choice is recorded (it wrote `false`); the README example now says `true`.
 - **[GUI]** Sidebar step labels are readable again in light and dark mode (they were white on light grey); disabled steps are dimmed but legible.
 - **[Lint]** Removed the unused `default_path` in the summary export and the unused test imports; `tests/test_lint_clean.py` guards these files.
 - **[GUI]** A Full Reset that raised now shows the "Reset Failed" box with the error and closes the progress dialog (the callback used the deleted `except` variable and died with NameError).
