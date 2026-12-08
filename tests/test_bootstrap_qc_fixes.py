@@ -50,3 +50,21 @@ def test_qc6_wsl2_stop_message_says_to_remove_auto_install_false():
     msg = str(err.value)
     assert "auto_install: false" in msg and "remove" in msg.lower()
     assert "auto_install: true" not in msg  # true is already the default; telling people to set it misleads
+
+
+# --- 5: a RunOnce command is limited to 260 characters ------------------------------
+
+@pytest.mark.parametrize("length,registered", [(260, True), (261, False)])
+def test_qc5_runonce_command_over_260_chars_is_not_registered(monkeypatch, length, registered):
+    from src.modules import preflight
+    monkeypatch.setattr(preflight, "_build_relaunch_command", lambda: "x" * length)
+    mock_winreg = MagicMock()
+    with patch.object(preflight.platform, "system", return_value="Windows"), \
+         patch.dict(sys.modules, {"winreg": mock_winreg}), \
+         patch.object(preflight, "write_log") as log:
+        assert preflight.register_runonce_resume() is registered
+    assert mock_winreg.SetValueEx.called is registered
+    if not registered:
+        warned = " ".join(str(c.args[0]) for c in log.call_args_list if c.kwargs.get("level") == "WARN")
+        assert "260" in warned and "by hand" in warned
+        assert "x" * length in warned  # the command to run by hand is shown

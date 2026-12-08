@@ -28,6 +28,7 @@ def _should_auto_install() -> bool:
 
 RUNONCE_KEY = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
 RUNONCE_VALUE_NAME = "DockerSetupResume"
+RUNONCE_MAX_COMMAND = 260  # characters in a Run/RunOnce command line (Microsoft Learn: Run and RunOnce Registry Keys)
 
 # Marker args added to a re-launched copy of this setup. They are plain sys.argv
 # checks, like the other flags in dockersetup.py.
@@ -78,6 +79,14 @@ def register_runonce_resume() -> bool:
     try:
         import winreg
         cmd = _build_relaunch_command()
+        if len(cmd) > RUNONCE_MAX_COMMAND:
+            # Microsoft: a Run/RunOnce value is a command line no longer than 260 characters.
+            write_log(
+                f"Not registering a RunOnce resume entry: the command is {len(cmd)} characters and "
+                f"RunOnce allows at most {RUNONCE_MAX_COMMAND}. After the reboot, re-run it by hand: {cmd}",
+                level="WARN"
+            )
+            return False
         key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUNONCE_KEY, 0, winreg.KEY_WRITE)
         winreg.SetValueEx(key, RUNONCE_VALUE_NAME, 0, winreg.REG_SZ, cmd)
         winreg.CloseKey(key)
