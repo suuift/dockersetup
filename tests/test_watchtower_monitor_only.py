@@ -29,3 +29,12 @@ def test_monitor_only_can_be_switched_off_from_the_env():
     value = str(_environment()["WATCHTOWER_MONITOR_ONLY"])
     match = re.fullmatch(r"\$\{(\w+):-true\}", value)
     assert match and match.group(1) == "WATCHTOWER_MONITOR_ONLY"
+
+
+def test_description_does_not_promise_automatic_updates():
+    """The app list shows this text; with monitor-only as the default it must
+    say that Watchtower reports and does not restart or update containers."""
+    description = WatchtowerApp().description.lower()
+    assert "monitor-only" in description or "monitor only" in description
+    assert "never" in description or "does not" in description
+    assert "restarting them when" not in description

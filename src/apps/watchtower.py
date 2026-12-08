@@ -4,7 +4,7 @@ class WatchtowerApp(BaseApp):
     name = "Watchtower"
     port = 0
     category = "none"
-    description = "Automates Docker base image updates by watching your running containers and restarting them when a new image version is available."
+    description = "Watches your running containers for new Docker image versions and reports them in its log. Runs in monitor-only mode by default: it never restarts or updates a container unless you set WATCHTOWER_MONITOR_ONLY=false."
     stack_group = "maintenance"
     recommendations = []
     is_configurable = False
