@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Changed
+- **[Verify]** The post-deploy check re-probes services that are not running or whose port is closed with a bounded backoff (2, 4, 8, 16, 30 s, shared by all services) before reporting WARN/FAIL, and FAIL rows now carry the last 20 lines of `docker logs` (shown under the table and stored in `last_verification`).
 - **[Auto-configure]** Apps whose stitching reported a failure are re-run once after a 30 s delay; failures that succeed on the second pass are cleared and persistent ones are reported once. Expected one-time manual steps (Kopia init, Seerr sign-in, missing Plex token) do not trigger a retry.
 ### Fixed
 - **[Sonarr/Radarr]** A failed Plex Watchlist import list is now a recorded stitching failure (shown in the run report and verification) instead of only a log warning.

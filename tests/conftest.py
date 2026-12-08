@@ -28,6 +28,15 @@ def reset_module_state():
     _reset()
 
 
+@pytest.fixture(autouse=True)
+def no_verify_backoff_waits(monkeypatch):
+    """verify_deploy pauses between probe rounds; no test may really wait.
+    Tests that assert on the pauses replace this with a recorder."""
+    from src.modules import verify_deploy
+
+    monkeypatch.setattr(verify_deploy, "_sleep", lambda seconds: None)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def block_real_docker_session(tmp_path_factory):
     """The owner's real Docker must be unreachable from every test: DOCKER_HOST

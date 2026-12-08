@@ -369,7 +369,8 @@ def test_verify_service_all_ok():
 def test_verify_service_container_not_running():
     from src.modules.verify_deploy import verify_service, STATUS_FAIL
 
-    with patch("src.modules.verify_deploy._container_running", return_value=False):
+    with patch("src.modules.verify_deploy._container_running", return_value=False), \
+         patch("src.modules.verify_deploy._docker_logs_tail", return_value=""):
         result = verify_service("sonarr", "8989", {})
 
     assert result["status"] == STATUS_FAIL
@@ -452,7 +453,8 @@ def test_run_verification_stores_metadata_and_returns_summary():
 def test_run_verification_fail_when_container_down():
     from src.modules.verify_deploy import run_verification
 
-    with patch("src.modules.verify_deploy._container_running", return_value=False):
+    with patch("src.modules.verify_deploy._container_running", return_value=False), \
+         patch("src.modules.verify_deploy._docker_logs_tail", return_value=""):
         report = run_verification(selected_services=["sonarr"], print_report=False)
 
     assert report["summary"] == "FAIL"

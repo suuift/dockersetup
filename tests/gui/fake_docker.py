@@ -55,6 +55,11 @@ class FakeDocker:
     info_ok_budget: int = 0
     compose_down_fail_stacks: set = field(default_factory=set)
     compose_up_fail_stacks: set = field(default_factory=set)
+    # container name -> text returned by `docker logs` (honours --tail N)
+    container_logs: dict = field(default_factory=dict)
+    # container name -> list of State.Running answers for `docker inspect`, one
+    # per call; the last answer repeats. Unscripted containers answer "".
+    inspect_states: dict = field(default_factory=dict)
     calls: List[DockerCall] = field(default_factory=list)
     unexpected: List[list] = field(default_factory=list)
 
@@ -101,6 +106,16 @@ class FakeDocker:
             return 1, "", "Cannot connect to the Docker daemon (fake)\n"
         if not self.daemon_up:
             return 1, "", "Cannot connect to the Docker daemon (fake)\n"
+        if args[:1] == ["inspect"] and args[-1] in self.inspect_states:
+            states = self.inspect_states[args[-1]]
+            running = states.pop(0) if len(states) > 1 else states[0]
+            return 0, ("true" if running else "false") + "\n", ""
+        if args[:1] == ["logs"]:
+            text = self.container_logs.get(args[-1], "")
+            if "--tail" in args:
+                n = int(args[args.index("--tail") + 1])
+                text = "".join(text.splitlines(keepends=True)[-n:])
+            return 0, text, ""
         if args[:2] == ["compose", "down"]:
             stack = os.path.basename(os.path.normpath(cwd)) if cwd else None
             if stack in self.compose_down_fail_stacks:
