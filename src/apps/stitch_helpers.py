@@ -259,8 +259,12 @@ def ensure_root_folder(base_url: str, headers: dict, rest_invoker, path: str, re
         write_log(f"Failed to configure root folder for {app_name}: {str(e)}", level="DEBUG")
 
 
-def ensure_import_list(base_url: str, headers: dict, rest_invoker, payload: dict, results: list, app_name: str, success_msg: str = None) -> bool:
-    """GET-before-POST import list creation, keyed by name (case-insensitive)."""
+def ensure_import_list(base_url: str, headers: dict, rest_invoker, payload: dict, results: list, app_name: str, success_msg: str = None,
+                       record_on_failure: bool = False) -> bool:
+    """GET-before-POST import list creation, keyed by name (case-insensitive).
+    record_on_failure=True also records a stitch failure (shown in the run
+    report) when the list cannot be created; callers with fallback payloads
+    leave it off."""
     list_name = payload.get("name", "")
     try:
         existing_lists = rest_invoker(f"{base_url}/importlist", method="GET", headers=headers)
@@ -278,6 +282,8 @@ def ensure_import_list(base_url: str, headers: dict, rest_invoker, payload: dict
         return True
     except Exception as e:
         write_log(f"Failed to configure import list '{list_name}' for {app_name}: {str(e)}", level="WARN")
+        if record_on_failure:
+            record_failure(f"{app_name}: import list '{list_name}' could not be configured ({str(e)})")
         return False
 
 

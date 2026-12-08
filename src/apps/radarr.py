@@ -30,7 +30,7 @@ class RadarrApp(BaseApp):
         from src.utils.logger import write_log
         from src.apps.stitch_helpers import (
             stitch_arr_auth, ensure_root_folder, ensure_import_list, resolve_port, get_seed_opt_in,
-            resolve_quality_profile_id, ensure_media_server_notification,
+            resolve_quality_profile_id, ensure_media_server_notification, record_failure,
         )
         import os
         results = []
@@ -67,9 +67,11 @@ class RadarrApp(BaseApp):
                         "tags": []
                     }
                     ensure_import_list(base_url, headers, rest_invoker, payload, results, self.name,
-                                        success_msg=f"Configured Plex Watchlist import list for {self.name}")
+                                        success_msg=f"Configured Plex Watchlist import list for {self.name}",
+                                        record_on_failure=True)
                 except Exception as e:
                     write_log(f"Failed to configure Plex Watchlist for {self.name}: {str(e)}", level="WARN")
+                    record_failure(f"{self.name}: Plex Watchlist import list could not be configured ({str(e)})")
 
             if get_seed_opt_in():
                 try:

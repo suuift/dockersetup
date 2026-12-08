@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - **[Auto-configure]** Apps whose stitching reported a failure are re-run once after a 30 s delay; failures that succeed on the second pass are cleared and persistent ones are reported once. Expected one-time manual steps (Kopia init, Seerr sign-in, missing Plex token) do not trigger a retry.
 ### Fixed
+- **[Sonarr/Radarr]** A failed Plex Watchlist import list is now a recorded stitching failure (shown in the run report and verification) instead of only a log warning.
 - **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed, and the metadata records `true` in that case.
   - **Behaviour change:** existing answer files with `seed_opt_in: false` used to seed anyway and now really skip seeding. That includes files written by older `--generate-config` (which wrote `false` when no choice was recorded) and copies of the README example, which said `false`. Edit those files to `true` (or remove the line) to keep seeding.
   - `--generate-config` now writes `seed_opt_in: true` when no choice is recorded (it wrote `false`); the README example now says `true`.
