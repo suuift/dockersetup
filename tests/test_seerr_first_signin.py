@@ -253,7 +253,7 @@ def test_jellyfin_wizard_runs_before_seerr_stitching(tmp_path, monkeypatch):
         return True, "Jellyfin: API key created and saved automatically"
 
     monkeypatch.setattr(auto_configure, "auto_link_jellyfin", fake_link)
-    monkeypatch.setattr(auto_configure, "wait_for_service", lambda *a, **k: True)
+    monkeypatch.setattr(auto_configure, "wait_for_jellyfin_ready", lambda *a, **k: True)
 
     assert auto_configure.auto_stitch_services(retry_delay=0, sleep=lambda s: None) is True
 
