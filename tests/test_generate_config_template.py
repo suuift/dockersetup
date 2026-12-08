@@ -25,7 +25,7 @@ def detected(monkeypatch):
     monkeypatch.delenv("DEPLOY_DIR", raising=False)
     from src.modules import env_wizard
     monkeypatch.setattr(env_wizard, "detect_timezone", lambda: "Pacific/Auckland")
-    monkeypatch.setattr(env_wizard, "detect_puid_pgid", lambda: ("4242", "4343"))
+    monkeypatch.setattr(env_wizard, "detect_puid_pgid", lambda *a, **k: ("4242", "4343"))
 
 
 def _write(tmp_path, **kw):

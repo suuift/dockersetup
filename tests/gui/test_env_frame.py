@@ -56,7 +56,7 @@ def fixed_environment(monkeypatch):
     monkeypatch.delenv("SUDO_UID", raising=False)
     monkeypatch.delenv("SUDO_GID", raising=False)
     # Hermetic: the real uid/gid of whoever runs the suite must not leak in.
-    monkeypatch.setattr(ef, "detect_puid_pgid", lambda: ("1000", "1000"), raising=False)
+    monkeypatch.setattr(ef, "detect_puid_pgid", lambda *a, **k: ("1000", "1000"), raising=False)
 
 
 @pytest.fixture
@@ -124,7 +124,7 @@ def test_default_fields_and_values(make_frame):
 
 
 def test_puid_pgid_default_to_the_detected_ids(make_frame, monkeypatch):
-    monkeypatch.setattr(ef, "detect_puid_pgid", lambda: ("4242", "4343"))
+    monkeypatch.setattr(ef, "detect_puid_pgid", lambda *a, **k: ("4242", "4343"))
     frame, _ = make_frame()
     assert (frame.env_entries["PUID"].get(), frame.env_entries["PGID"].get()) == ("4242", "4343")
 
