@@ -77,6 +77,21 @@ class SeerrApp(BaseApp):
         return enabled > 0
 
     @staticmethod
+    def _is_initialized(session, base_url: str) -> bool:
+        """True when Seerr's setup wizard was already finished. GET
+        /settings/public is unauthenticated and returns the public settings
+        with `initialized` (seerr-team/seerr server/routes/index.ts; the
+        setup page reads currentSettings.initialized from it). Anything
+        unreadable counts as not initialized (the first-run behaviour)."""
+        try:
+            res = session.get(f"{base_url}/settings/public", timeout=10, verify=False)
+            res.raise_for_status()
+            data = res.json()
+            return isinstance(data, dict) and data.get("initialized") is True
+        except Exception:
+            return False
+
+    @staticmethod
     def _no_library_steps(media_kind: str) -> str:
         """Action Needed text (kept recognisable by verify_deploy's
         "requires first sign-in" marker) for when no library could be enabled."""
@@ -203,8 +218,13 @@ class SeerrApp(BaseApp):
         # Mark Seerr as set up so the browser opens the dashboard, not the
         # setup wizard. The wizard's last step needs at least one enabled
         # library, so sync and enable the media server's libraries first; if
-        # none can be enabled, leave the wizard for the user.
-        if self._enable_libraries(base_url, rest_invoker, seerr_headers, media_kind):
+        # none can be enabled, leave the wizard for the user. Only for a Seerr
+        # that is not initialized yet: on a set-up Seerr the user owns which
+        # libraries are enabled, and an empty library list there is not a
+        # first-run problem.
+        if self._is_initialized(session, base_url):
+            write_log("Seerr: already initialized; leaving its library settings alone.", level="DEBUG")
+        elif self._enable_libraries(base_url, rest_invoker, seerr_headers, media_kind):
             try:
                 rest_invoker(f"{base_url}/settings/initialize", method="POST", headers=seerr_headers)
             except Exception as e:

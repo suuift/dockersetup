@@ -144,6 +144,47 @@ def test_no_enableable_library_skips_initialize_with_one_action_needed(seerr_env
     assert _is_action_needed(failures[0]) and "Jellyfin" in failures[0] and "http://localhost:5055" in failures[0]
 
 
+def _seerr_reports_initialized(monkeypatch, initialized):
+    previous = requests.Session.get
+
+    def get(self, url, **kw):
+        if url.endswith("/settings/public"):
+            return FakeResponse(200, {"initialized": initialized})
+        return previous(self, url, **kw)
+
+    monkeypatch.setattr(requests.Session, "get", get)
+
+
+@pytest.mark.parametrize("libraries", [
+    [{"id": "lib1", "name": "Movies", "enabled": False}],  # user disabled it on purpose
+    None,  # sync answers 404 (no libraries): not a first-run problem here
+])
+def test_initialized_seerr_never_has_its_libraries_touched(seerr_env, monkeypatch, libraries):
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    seerr_env.state["libraries"] = libraries
+    _seerr_reports_initialized(monkeypatch, True)
+    set_metadata({"selected_services": ["jellyfin", "seerr"]})
+
+    results = SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    urls = [c[0] for c in seerr_env.invoker_calls]
+    assert not [u for u in urls if "/library" in u or u.endswith("/settings/initialize")]
+    assert not [c for c in seerr_env.invoker_calls if c[1] == "PUT"]
+    assert pop_failures() == []  # no misleading "finish the setup wizard" entry
+    assert "Linked Seerr to Jellyfin media server" in results
+
+
+def test_uninitialized_seerr_still_gets_libraries_enabled(seerr_env, monkeypatch):
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    _seerr_reports_initialized(monkeypatch, False)
+    set_metadata({"selected_services": ["jellyfin", "seerr"]})
+
+    SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    assert len([c for c in seerr_env.invoker_calls if c[1] == "PUT"]) == 2
+    assert _initialize_calls(seerr_env)
+
+
 def test_plex_token_signs_in_syncs_libraries_and_initializes(seerr_env, monkeypatch):
     monkeypatch.setenv("PLEX_TOKEN", " ptok ")
     set_metadata({"selected_services": ["plex", "seerr"]})
