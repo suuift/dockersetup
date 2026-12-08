@@ -1,0 +1,167 @@
+"""Second stitching pass in auto_configure.auto_stitch_services.
+
+Apps that recorded failures on the first pass are re-run once after a delay;
+failures that succeed on the retry are cleared, persistent ones are reported
+once (not once per pass). The delay is injectable so nothing sleeps here.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+
+from src.apps import stitch_helpers
+from src.modules import auto_configure
+from src.utils.state import set_metadata, get_metadata
+
+
+class FakeApp:
+    """Stitching plugin stand-in: each call to run_stitching consumes one
+    scripted outcome ("ok", "record" (record_failure) or "raise")."""
+
+    is_configurable = False
+    port = "0"
+
+    def __init__(self, key, outcomes):
+        self.key = key
+        self.name = key
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def run_stitching(self, keys, deploy_dir, rest_invoker):
+        self.calls += 1
+        outcome = self.outcomes[min(self.calls, len(self.outcomes)) - 1]
+        if outcome == "record":
+            stitch_helpers.record_failure(f"{self.key}: link to prowlarr failed")
+        elif outcome == "raise":
+            raise RuntimeError("boom")
+        return [f"{self.key}: configured (call {self.calls})"]
+
+
+@pytest.fixture
+def stitch_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))
+    monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "_logs"))
+    monkeypatch.setenv("TEST_MODE", "true")
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+
+    def install(*apps):
+        monkeypatch.setattr("src.apps.loader.load_apps", lambda: {a.key: a for a in apps})
+        set_metadata({"selected_services": [a.key for a in apps]})
+
+    return SimpleNamespace(install=install)
+
+
+def _run(**kwargs):
+    sleeps = []
+    assert auto_configure.auto_stitch_services(retry_delay=kwargs.pop("retry_delay", 7), sleep=sleeps.append, **kwargs) is True
+    return sleeps, get_metadata()["auto_config_failures"]
+
+
+def test_failure_then_success_on_retry_leaves_no_failure(stitch_env):
+    flaky = FakeApp("sonarr", ["record", "ok"])
+    stitch_env.install(flaky)
+
+    sleeps, failures = _run()
+
+    assert flaky.calls == 2
+    assert sleeps == [7]
+    assert failures == []
+
+
+def test_persistent_failure_is_recorded_once_not_duplicated(stitch_env):
+    stuck = FakeApp("sonarr", ["record", "record"])
+    stitch_env.install(stuck)
+
+    _, failures = _run()
+
+    assert stuck.calls == 2
+    assert failures == ["sonarr: link to prowlarr failed"]
+
+
+def test_exception_on_first_pass_that_recovers_is_cleared(stitch_env):
+    flaky = FakeApp("radarr", ["raise", "ok"])
+    stitch_env.install(flaky)
+
+    _, failures = _run()
+
+    assert flaky.calls == 2
+    assert failures == []
+
+
+def test_persistent_exception_is_recorded_once(stitch_env):
+    stuck = FakeApp("radarr", ["raise", "raise"])
+    stitch_env.install(stuck)
+
+    _, failures = _run()
+
+    assert failures == ["radarr: boom"]
+
+
+def test_only_apps_with_failures_are_retried(stitch_env):
+    good = FakeApp("prowlarr", ["ok"])
+    bad = FakeApp("sonarr", ["record", "ok"])
+    stitch_env.install(good, bad)
+
+    _run()
+
+    assert good.calls == 1
+    assert bad.calls == 2
+
+
+def test_no_failures_means_no_retry_and_no_delay(stitch_env):
+    good = FakeApp("sonarr", ["ok"])
+    stitch_env.install(good)
+
+    sleeps, failures = _run()
+
+    assert good.calls == 1
+    assert sleeps == []
+    assert failures == []
+
+
+def test_retry_runs_at_most_once(stitch_env):
+    stuck = FakeApp("sonarr", ["record"])
+    stitch_env.install(stuck)
+
+    _run()
+
+    assert stuck.calls == 2
+
+
+def test_expected_manual_step_is_not_retried(stitch_env):
+    class Kopia(FakeApp):
+        def run_stitching(self, keys, deploy_dir, rest_invoker):
+            self.calls += 1
+            stitch_helpers.record_failure("kopia: repository initialization needs one manual step - run it")
+            return []
+
+    kopia = Kopia("kopia", [])
+    stitch_env.install(kopia)
+
+    sleeps, failures = _run()
+
+    assert kopia.calls == 1
+    assert sleeps == []
+    assert failures == ["kopia: repository initialization needs one manual step - run it"]
+
+
+def test_retry_results_are_added_to_the_report(stitch_env):
+    flaky = FakeApp("sonarr", ["record", "ok"])
+    stitch_env.install(flaky)
+
+    _run()
+
+    results = get_metadata()["auto_config_results"]
+    assert "sonarr: configured (call 2)" in results
+
+
+def test_test_mode_default_does_not_sleep(stitch_env, monkeypatch):
+    flaky = FakeApp("sonarr", ["record", "ok"])
+    stitch_env.install(flaky)
+    slept = []
+    monkeypatch.setattr(auto_configure.time, "sleep", slept.append)
+
+    assert auto_configure.auto_stitch_services() is True
+
+    assert flaky.calls == 2
+    assert slept == []
