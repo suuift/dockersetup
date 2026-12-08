@@ -118,7 +118,10 @@ class BazarrApp(BaseApp):
         config.py save_settings) uses the keys settings-general-use_<app> and
         settings-<app>-ip / port / apikey / base_url / ssl, with
         true/false for booleans. Check before write: nothing is posted when
-        Bazarr already holds these values."""
+        Bazarr already holds these values. A link the user made themselves
+        (use_<app> on and pointing at another host) is never overwritten:
+        only an unconfigured link, or one that already points at our
+        container (to fix the port or key), is written."""
         from src.utils.logger import write_log
         from src.apps.stitch_helpers import record_failure
         from src.apps.internal_ports import internal_port
@@ -145,7 +148,11 @@ class BazarrApp(BaseApp):
             return str(have.get(key)).strip() == str(wanted[key])
 
         use = general.get(f"use_{app_key}")
-        if (use is True or str(use).strip().lower() == "true") and all(_same(k) for k in wanted):
+        in_use = use is True or str(use).strip().lower() == "true"
+        if in_use and str(have.get("ip", "")).strip().lower() != app_key:
+            write_log(f"Bazarr: {label} is already set up by you (host {have.get('ip')}); leaving it as it is.", level="INFO")
+            return []
+        if in_use and all(_same(k) for k in wanted):
             write_log(f"Bazarr: {label} is already linked; nothing to do.", level="DEBUG")
             return []
 

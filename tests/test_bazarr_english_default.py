@@ -271,3 +271,39 @@ def test_a_failed_settings_read_while_linking_is_recorded():
     assert "use_sonarr" not in server.general
     failures = pop_failures()
     assert any("could not read its settings to link Sonarr" in f for f in failures), failures
+
+
+def test_a_sonarr_the_user_set_up_themselves_is_left_alone(monkeypatch):
+    """use_sonarr is on and points at another host: that is the user's own
+    setup, so nothing is written for Sonarr (Radarr, unconfigured, still is)
+    and it is logged at INFO, not recorded as a failure."""
+    own = {"ip": "192.168.1.5", "port": 8990, "base_url": "/sonarr", "ssl": True, "apikey": "mine"}
+    server = FakeBazarr(general={"use_sonarr": True}, sections={"sonarr": dict(own)})
+    logs = []
+    monkeypatch.setattr("src.utils.logger.write_log", lambda msg, level="INFO", **kw: logs.append((level, msg)))
+
+    results = _run_linked(server)
+
+    assert server.sections["sonarr"] == own
+    assert server.general["use_sonarr"] is True
+    assert not any(k.startswith("settings-sonarr-") or k == "settings-general-use_sonarr"
+                   for post in server.posts for k, _ in post)
+    assert [r for r in results if r.startswith("Connected")] == ["Connected Radarr to Bazarr"]
+    assert server.sections["radarr"]["apikey"] == "rkey"
+    assert any(level == "INFO" and "Sonarr" in msg and "192.168.1.5" in msg for level, msg in logs), logs
+    assert pop_failures() == []
+
+
+def test_our_own_container_link_is_still_corrected_and_an_unconfigured_one_is_written():
+    # points at our container but with a stale key and port: fixed
+    ours = {"ip": "Sonarr", "port": 1234, "apikey": "old"}
+    server = FakeBazarr(general={"use_sonarr": True}, sections={"sonarr": ours})
+    results = _run_sonarr(server)
+    assert server.sections["sonarr"]["apikey"] == "skey" and server.sections["sonarr"]["port"] == 8989
+    assert "Connected Sonarr to Bazarr" in results
+
+    # not switched on: Bazarr's stock 127.0.0.1 entry is not a user setup
+    server = FakeBazarr(general={"use_sonarr": False}, sections={"sonarr": {"ip": "192.168.1.5", "apikey": "mine"}})
+    results = _run_sonarr(server)
+    assert server.sections["sonarr"]["ip"] == "sonarr" and server.general["use_sonarr"] is True
+    assert "Connected Sonarr to Bazarr" in results
