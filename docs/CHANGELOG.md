@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - **[qBittorrent]** If the login cannot be verified again after the management credentials were changed, the download-client link is skipped (with the usual `docker logs` Action Needed entry) instead of being created with the pre-change credential, which is no longer valid.
 - **[Kopia]** When the repository already exists, dockersetup now still applies the global policy (retention plus `--snapshot-interval=24h`) through `docker exec`, so installs created before the daily schedule existed get it on the next run. A failure is only logged, not recorded as a setup failure.
 - **[Kopia]** The manual Action Needed text for the first snapshot now says dockersetup did not start it, that its output appears in the terminal where you run `kopia-snapshot.sh`, and that `dockersetup-first-snapshot.log` is only written when dockersetup starts the snapshot itself.
+- **[qBittorrent]** When the login fails after the management credentials were sent, the Action Needed text now says the change may have applied and to log in with `HTTP_PASSWORD` from `.env` (the `docker logs` hint stays as the fallback), and the results no longer claim "Secured qBittorrent".
 - **[Verify]** Deployment verification now attributes a stitching failure to exactly the app named before the first `:`; a prefix match used to count `qBittorrent-VPN: ...` failures against `qbittorrent`.
 
 ### Fixed

@@ -561,6 +561,7 @@ def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: 
             if _seed_qbittorrent_with_restart(qbit_host, config_dir, http_user, http_pass):
                 effective = _try_logins(attempts=10)
 
+    secured = False
     if effective is not None and secure_webui:
         try:
             prefs = {"web_ui_username": http_user, "web_ui_password": http_pass}
@@ -570,7 +571,7 @@ def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: 
                 timeout=5,
                 verify=False,
             )
-            results.append("Secured qBittorrent with management credentials")
+            secured = True
         except Exception as e:
             write_log(f"Failed to set qBittorrent preferences: {str(e)}", level="WARN")
         # Whatever happened above, link with the login that works afterwards.
@@ -578,8 +579,23 @@ def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: 
         # password it is stale, and linking with it would store a dead login in
         # the PVRs. None here means the link is skipped (Action Needed below).
         effective = _try_logins()
+        if secured and effective is not None:
+            results.append("Secured qBittorrent with management credentials")
     elif effective is not None:
         results.append("qBittorrent web-UI login verified for the download-client link")
+
+    if effective is None and secured:
+        # setPreferences was sent and the login afterwards fails: the change
+        # may or may not have applied, so the stale credential is not an answer.
+        # "docker logs" keeps verify_deploy classifying this as Action Needed.
+        record_failure(
+            f"{app.name}: the management credentials were sent to qBittorrent, but logging in again failed, "
+            f"so the Sonarr/Radarr/Lidarr download-client link was skipped. The credential change may "
+            f"have applied: try logging in to the web UI with HTTP_USERNAME/HTTP_PASSWORD from .env. "
+            f"If that fails, check `docker logs {qbit_host}` for a generated password, then add "
+            f"{app.name} as a download client in Sonarr/Radarr/Lidarr manually."
+        )
+        return
 
     if effective is None:
         record_failure(

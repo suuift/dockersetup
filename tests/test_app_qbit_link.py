@@ -171,3 +171,6 @@ def test_failed_relogin_after_securing_does_not_fall_back_to_the_old_credential(
     failures = stitch_helpers.pop_failures()
     assert len(failures) == 1
     assert "docker logs" in failures[0] and _is_action_needed(failures[0])
+    # the change may have gone through: say so, point at .env, and do not claim success
+    assert "may have applied" in failures[0] and "HTTP_PASSWORD" in failures[0] and ".env" in failures[0]
+    assert "Secured qBittorrent with management credentials" not in results
