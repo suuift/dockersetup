@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 ### Fixed
 - **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed.
+- **[GUI]** Sidebar step labels are readable again in light and dark mode (they were white on light grey); disabled steps are dimmed but legible.
 
 ## [1.5.59] - 2026-06-17
 ### Added

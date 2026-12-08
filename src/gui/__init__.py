@@ -66,6 +66,16 @@ from src.utils.stack_ops import get_rmtree_opts
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 
+# Sidebar step buttons: [light, dark] pairs on the sidebar frame's
+# ["gray86", "gray17"]. Unselected buttons are transparent, so the theme's
+# white button text (made for blue fills) was near-invisible on light grey.
+NAV_BTN_TEXT = ["gray10", "gray90"]
+NAV_BTN_TEXT_DISABLED = ["gray35", "gray60"]
+NAV_BTN_HOVER = ["gray75", "gray28"]
+NAV_BTN_SELECTED_FG = ["#3B8ED0", "#1F6AA5"]
+NAV_BTN_SELECTED_TEXT = "#FFFFFF"
+NAV_BTN_SELECTED_HOVER = ["#36719F", "#144870"]
+
 
 def format_env_line(key, value) -> str:
     """Returns a single safe `KEY=value` .env line (with trailing newline).
@@ -291,6 +301,8 @@ class DockerSetupGUI(ctk.CTk):
         
         self.btn_logs = ctk.CTkButton(self.sidebar_frame, text="View Logs", anchor="w", command=self.show_logs_frame)
         self.btn_logs.grid(row=7, column=0, padx=20, pady=10, sticky="new")
+        for nav_btn in (self.btn_welcome, self.btn_services, self.btn_env, self.btn_deploy, self.btn_summary, self.btn_logs):
+            nav_btn.configure(text_color=NAV_BTN_TEXT, text_color_disabled=NAV_BTN_TEXT_DISABLED, hover_color=NAV_BTN_HOVER)
         
         # Appearance Mode Selector in Sidebar bottom
         self.appearance_mode_label = ctk.CTkLabel(self.sidebar_frame, text="Theme:", anchor="w")
@@ -479,9 +491,11 @@ class DockerSetupGUI(ctk.CTk):
         for btn in [self.btn_welcome, self.btn_services, self.btn_env, self.btn_deploy, getattr(self, "btn_summary", None), getattr(self, "btn_logs", None)]:
             if btn:
                 if btn == selected_btn:
-                    btn.configure(fg_color=["#3B8ED0", "#1F6AA5"])
+                    btn.configure(fg_color=NAV_BTN_SELECTED_FG, text_color=NAV_BTN_SELECTED_TEXT,
+                                  text_color_disabled=NAV_BTN_SELECTED_TEXT, hover_color=NAV_BTN_SELECTED_HOVER)
                 else:
-                    btn.configure(fg_color="transparent")
+                    btn.configure(fg_color="transparent", text_color=NAV_BTN_TEXT,
+                                  text_color_disabled=NAV_BTN_TEXT_DISABLED, hover_color=NAV_BTN_HOVER)
 
     def show_welcome_frame(self):
         if not self.confirm_page_change(1):
