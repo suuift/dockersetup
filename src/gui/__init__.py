@@ -544,7 +544,7 @@ class DockerSetupGUI(ctk.CTk):
         self.build_dynamic_env_fields()
         self.env_frame.grid(row=0, column=0, sticky="nsew")
 
-    def show_deploy_frame(self, from_next=False):
+    def show_deploy_frame(self, from_next=False, keep_existing=False):
         if from_next:
             self.max_completed_step = max(self.max_completed_step, 4)
             self.current_page = 4
@@ -557,7 +557,7 @@ class DockerSetupGUI(ctk.CTk):
         self.update_navigation_buttons()
         self.select_sidebar_button(self.btn_deploy)
         self.hide_all_frames()
-        self.save_current_selections()
+        self.save_current_selections(keep_existing=keep_existing)
         self.update_deploy_summary()
         self.deploy_frame.grid(row=0, column=0, sticky="nsew")
 
@@ -626,10 +626,26 @@ class DockerSetupGUI(ctk.CTk):
         if hasattr(self, "env_frame"):
             self.env_frame.build_dynamic_env_fields()
 
-    def save_current_selections(self):
-        self.selected_services = {key for key, var in self.chk_vars.items() if var.get()}
+    def save_current_selections(self, keep_existing=False):
+        """Captures the wizard state into metadata (selected_services, env_vars).
+
+        keep_existing=True (Fast Upgrade) takes the saved service selection and
+        the deployment's current .env as they are instead of reading the
+        Services/Env pages, which were never opened in that flow and would
+        read as "nothing selected, no settings"."""
+        deploy_path = self.welcome_frame.entry_deploy_path.get().strip()
+        os.environ["DEPLOY_DIR"] = deploy_path
+        existing_env = read_env_file(os.path.join(deploy_path, ".env"))
+        saved = get_metadata()
+        saved_selection = saved.get("selected_services") if keep_existing else None
+        if saved_selection:
+            self.selected_services = set(saved_selection)
+        else:
+            self.selected_services = {key for key, var in self.chk_vars.items() if var.get()}
         env_dict = {}
-        if hasattr(self, "env_frame") and hasattr(self.env_frame, "env_entries"):
+        if keep_existing:
+            env_dict = dict(existing_env or saved.get("env_vars", {}))
+        elif hasattr(self, "env_frame") and hasattr(self.env_frame, "env_entries"):
             for key, entry in list(self.env_frame.env_entries.items()):
                 try:
                     if hasattr(entry, "winfo_exists"):
@@ -644,14 +660,10 @@ class DockerSetupGUI(ctk.CTk):
                 except Exception:
                     pass
             
-        deploy_path = self.welcome_frame.entry_deploy_path.get().strip()
-        os.environ["DEPLOY_DIR"] = deploy_path
-
         # Secrets already in the deployment's .env win over generated ones and
         # over stale metadata (the user may have edited .env, or metadata may
         # be lost); a value typed in the form still wins over both (a secret
         # field the user blanked is a deliberate clear and stays blank).
-        existing_env = read_env_file(os.path.join(deploy_path, ".env"))
 
         if not env_dict.get("HTTP_PASSWORD"):
             env_dict["HTTP_PASSWORD"] = existing_secret(existing_env, "HTTP_PASSWORD") or new_random_password()
@@ -676,8 +688,8 @@ class DockerSetupGUI(ctk.CTk):
                     
         env_dict["CROWDSEC_ENABLED"] = "true" if "crowdsec" in self.selected_services else "false"
         
-        seed_opt_in = True
-        if hasattr(self, "env_frame") and hasattr(self.env_frame, "var_seed_opt_in"):
+        seed_opt_in = saved.get("seed_opt_in", True) if keep_existing else True
+        if not keep_existing and hasattr(self, "env_frame") and hasattr(self.env_frame, "var_seed_opt_in"):
             try:
                 seed_opt_in = bool(self.env_frame.var_seed_opt_in.get())
             except Exception:
@@ -694,7 +706,7 @@ class DockerSetupGUI(ctk.CTk):
             self.deploy_frame.update_deploy_summary()
 
     def run_fast_upgrade(self, d_dir):
-        self.show_deploy_frame(from_next=True)
+        self.show_deploy_frame(from_next=True, keep_existing=True)
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.log_text.delete("1.0", tk.END)
             self.log_message("[INFO] Starting fast template upgrade...")
