@@ -74,17 +74,35 @@ MAX_ALT_PORT_TRIES = 100
 
 
 def _port_in_use(port: int, timeout: float = 0.5) -> bool:
-    """True if something accepts connections on 127.0.0.1:port."""
+    """True if the port is busy: something accepts connections on
+    127.0.0.1:port, or 0.0.0.0:port cannot be bound (a listener on any other
+    local address, which is what a published container port needs free).
+    Windows binds with SO_EXCLUSIVEADDRUSE, otherwise a bind next to a
+    listener on a specific address would wrongly succeed."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)
         s.connect(("127.0.0.1", port))
         return True
     except OSError:
-        return False
+        pass
     finally:
         try:
             s.close()
+        except Exception:
+            pass
+
+    b = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            b.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        b.bind(("0.0.0.0", port))
+        return False
+    except OSError:
+        return True
+    finally:
+        try:
+            b.close()
         except Exception:
             pass
 

@@ -44,6 +44,13 @@ class _Harness:
                     return
                 raise OSError("refused")
 
+            def setsockopt(self, *a):
+                pass
+
+            def bind(self, addr):
+                if addr[1] in harness.busy:
+                    raise OSError("address in use")
+
             def close(self):
                 pass
 

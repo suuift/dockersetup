@@ -99,6 +99,13 @@ def _preflight_harness(monkeypatch, tmp_path, apps, selected, busy):
                 return
             raise OSError("refused")
 
+        def setsockopt(self, *a):
+            pass
+
+        def bind(self, addr):
+            if addr[1] in busy:
+                raise OSError("address in use")
+
         def close(self):
             pass
 
@@ -164,3 +171,59 @@ def test_headless_shifted_port_reaches_env_file():
     _seed_services(["sonarr"], resolved_ports={"sonarr": 8990})
     _run_wizard()
     assert _read_env()["SONARR_PORT"] == "8990"
+
+
+# ---------------------------------------------------------------------------
+# QC follow-up: a listener on a non-loopback local address counts as busy
+# ---------------------------------------------------------------------------
+
+def _non_loopback_ip():
+    import socket
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+    except OSError:
+        return None
+    return None if ip.startswith("127.") else ip
+
+
+def test_port_in_use_sees_listener_on_non_loopback_address():
+    import socket
+    from src.modules import deploy_preflight
+    ip = _non_loopback_ip()
+    if ip is None:
+        pytest.skip("no non-loopback local IPv4 address on this host")
+    lst = socket.socket()
+    try:
+        try:
+            lst.bind((ip, 0))
+        except OSError as e:
+            pytest.skip(f"cannot bind {ip}: {e}")
+        lst.listen()
+        port = lst.getsockname()[1]
+        assert deploy_preflight._port_in_use(port) is True
+        alt = deploy_preflight._find_alternative_port(port - 1, set())
+        assert alt != port
+    finally:
+        lst.close()
+
+
+def test_port_in_use_false_for_a_free_port():
+    import socket
+    from src.modules import deploy_preflight
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    assert deploy_preflight._port_in_use(port) is False
+
+
+def test_port_in_use_still_sees_loopback_listener():
+    import socket
+    from src.modules import deploy_preflight
+    lst = socket.socket()
+    lst.bind(("127.0.0.1", 0))
+    lst.listen()
+    try:
+        assert deploy_preflight._port_in_use(lst.getsockname()[1]) is True
+    finally:
+        lst.close()
