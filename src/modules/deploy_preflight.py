@@ -1,3 +1,4 @@
+import errno
 import os
 import shutil
 import platform
@@ -78,7 +79,10 @@ def _port_in_use(port: int, timeout: float = 0.5) -> bool:
     127.0.0.1:port, or 0.0.0.0:port cannot be bound (a listener on any other
     local address, which is what a published container port needs free).
     Windows binds with SO_EXCLUSIVEADDRUSE, otherwise a bind next to a
-    listener on a specific address would wrongly succeed."""
+    listener on a specific address would wrongly succeed (any bind error counts
+    as busy there). Elsewhere the bind sets SO_REUSEADDR (TIME_WAIT is not
+    busy) and only EADDRINUSE counts as busy (EACCES on a privileged port as
+    non-root is not)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.settimeout(timeout)
@@ -94,12 +98,20 @@ def _port_in_use(port: int, timeout: float = 0.5) -> bool:
 
     b = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        windows = hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+        if windows:
             b.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Like dockerd's own listener: a port in TIME_WAIT is bindable.
+            b.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         b.bind(("0.0.0.0", port))
         return False
-    except OSError:
-        return True
+    except OSError as e:
+        if windows:
+            return True
+        # Elsewhere only EADDRINUSE means busy; EACCES (privileged port probed
+        # as non-root) and the like say nothing about the port being taken.
+        return e.errno == errno.EADDRINUSE
     finally:
         try:
             b.close()
