@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Fixed
+- **[Re-run]** Running the environment step again over an existing `.env` (unattended, or answering "overwrite") now keeps the database root/user, MongoDB, Kopia, CrowdSec and management passwords and any secret per-service field (API keys, tokens, VPN keys) instead of generating new ones that live databases and the Kopia repository could no longer accept. Only missing or blank values are generated. An answer file's explicit `http_password` still wins; `generate` keeps the existing password.
 - **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed, and the metadata records `true` in that case.
   - **Behaviour change:** existing answer files with `seed_opt_in: false` used to seed anyway and now really skip seeding. That includes files written by older `--generate-config` (which wrote `false` when no choice was recorded) and copies of the README example, which said `false`. Edit those files to `true` (or remove the line) to keep seeding.
   - `--generate-config` now writes `seed_opt_in: true` when no choice is recorded (it wrote `false`); the README example now says `true`.

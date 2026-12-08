@@ -56,6 +56,22 @@ def new_random_password(length: int = 24) -> str:
     chars = string.ascii_letters + string.digits + "!@#_-"
     return "".join(secrets.choice(chars) for _ in range(length))
 
+def read_env_file(file_path: str) -> dict:
+    """Parse an existing .env into {key: value} (last occurrence wins). Returns
+    {} when the file is missing or unreadable; never raises. Values are
+    returned as stored (quotes are not interpreted) so they can be written
+    back verbatim."""
+    values = {}
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            for line in f:
+                match = re.match(r"^([^=#\s][^=]*)=(.*?)\r?\n?$", line)
+                if match:
+                    values[match.group(1).strip()] = match.group(2)
+    except OSError:
+        return {}
+    return values
+
 def get_validated_input(prompt: str, default: str, regex: str = None, error_msg: str = "", env_override_key: str = None) -> str:
     if os.getenv("ANSWER_FILE_MODE") == "true" and env_override_key:
         override = os.environ.get(env_override_key)
@@ -373,6 +389,10 @@ def configure_environment() -> bool:
         for notif in port_notifs:
             console.print(f"[i] {notif}", style="green")
 
+    # A re-run must not rotate secrets that live databases and backup repos
+    # already depend on: read what is on disk and reuse it below.
+    existing_env = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
+
     console.print("\n--- System Configuration ---", style="yellow")
 
     # Timezone detection
@@ -394,7 +414,7 @@ def configure_environment() -> bool:
 
     if os.getenv("DS_HEADLESS") == "true":
         answer_pass = os.environ.get("ANSWER_ENV_HTTP_PASSWORD") if os.getenv("ANSWER_FILE_MODE") == "true" else None
-        http_pass = answer_pass if answer_pass else new_random_password()
+        http_pass = answer_pass or existing_env.get("HTTP_PASSWORD") or new_random_password()
     else:
         while True:
             check_keyboard_locks()
@@ -407,6 +427,10 @@ def configure_environment() -> bool:
                 
             # Handle blank input (generate random)
             if not http_pass:
+                if existing_env.get("HTTP_PASSWORD"):
+                    http_pass = existing_env["HTTP_PASSWORD"]
+                    write_log("[!] Keeping the existing management password from .env.", level="WARN")
+                    break
                 http_pass = new_random_password()
                 write_log("[!] Using generated password for this session.", level="WARN")
                 break
@@ -472,19 +496,30 @@ def configure_environment() -> bool:
 
     # Generate secure backend passwords
     write_log("Generating secure application passwords...", level="DEBUG")
-    db_root_pass = new_random_password()
-    db_pass = new_random_password()
-    mongo_pass = new_random_password()
-    kopia_pass = new_random_password()
+    # Existing .env values win; only keys that are missing or blank are generated.
+    def keep_or_new(*keys):
+        for key in keys:
+            if existing_env.get(key):
+                return existing_env[key]
+        return new_random_password()
+
+    db_root_pass = keep_or_new("MYSQL_ROOT_PASSWORD")
+    # MYSQL_PASSWORD and DB_PASS hold one shared value; each keeps its own
+    # existing entry and falls back to the other (or a new value) when blank.
+    db_pass = keep_or_new("MYSQL_PASSWORD", "DB_PASS")
+    mysql_password = existing_env.get("MYSQL_PASSWORD") or db_pass
+    db_pass_value = existing_env.get("DB_PASS") or db_pass
+    mongo_pass = keep_or_new("MONGO_PASS")
+    kopia_pass = keep_or_new("KOPIA_PASSWORD")
     crowdsec_enabled = "true" if "crowdsec" in selected_services else "false"
-    crowdsec_key = new_random_password() if crowdsec_enabled == "true" else ""
+    crowdsec_key = keep_or_new("CROWDSEC_API_KEY") if crowdsec_enabled == "true" else ""
 
     # Compile environment variables
     vars_dict = {
         "TZ": tz, "PUID": puid, "PGID": pgid, "DOCKERDIR": docker_dir, "DATADRIVE": drive_pool,
         "EXTRA_MOUNTS": extra_mounts, "USERDIR": docker_dir, "MYSQL_ROOT_PASSWORD": db_root_pass,
-        "MYSQL_USER": "mediauser", "MYSQL_PASSWORD": db_pass, "HTTP_USERNAME": http_user,
-        "HTTP_PASSWORD": http_pass, "DB_PASS": db_pass, "MONGO_PASS": mongo_pass,
+        "MYSQL_USER": "mediauser", "MYSQL_PASSWORD": mysql_password, "HTTP_USERNAME": http_user,
+        "HTTP_PASSWORD": http_pass, "DB_PASS": db_pass_value, "MONGO_PASS": mongo_pass,
         "KOPIA_PASSWORD": kopia_pass, "CROWDSEC_ENABLED": crowdsec_enabled, "CROWDSEC_API_KEY": crowdsec_key
     }
 
@@ -533,6 +568,11 @@ def configure_environment() -> bool:
                     else:
                         # Fallback heuristic (validation.is_secret_field not available)
                         is_secret = bool(extra.get("is_secret", False)) or "pass" in field_name.lower() or "key" in field_name.lower() or "token" in field_name.lower()
+
+                    # A secret already in .env (API key, token, VPN key) is kept on a
+                    # re-run instead of being reset to the field's blank default.
+                    if is_secret and existing_env.get(field_name):
+                        default_val = existing_env[field_name]
 
                     if os.getenv("DS_HEADLESS") == "true":
                         val = default_val

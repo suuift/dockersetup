@@ -26,6 +26,7 @@ yaml_rt = YAML()
 yaml_rt.preserve_quotes = True
 
 GENERATE_SENTINEL = "generate"
+ENV_OVERRIDE_PREFIX = "ANSWER_ENV_"
 
 
 class AnswerFileEnv(BaseModel):
@@ -141,8 +142,16 @@ def apply_answer_file(answer: AnswerFile) -> str:
         "ANSWER_ENV_HTTP_USERNAME": answer.env.http_username,
         "ANSWER_ENV_HTTP_PASSWORD": answer.env.http_password,
     }
+    # A re-run over an existing .env must not rotate secrets: "generate" means
+    # "create one if missing", so a value already on disk is kept (an explicit
+    # value in the file still wins).
+    from src.modules.env_wizard import read_env_file
+    existing_env = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
+
     for env_key, val in env_overrides.items():
         if val is None:
+            continue
+        if is_generate_sentinel(str(val)) and existing_env.get(env_key[len(ENV_OVERRIDE_PREFIX):]):
             continue
         resolved = resolve_generated_value(str(val), new_random_password)
         if resolved:
@@ -183,10 +192,14 @@ def apply_answer_file(answer: AnswerFile) -> str:
     return deploy_dir
 
 
+def is_generate_sentinel(value: Optional[str]) -> bool:
+    return value is not None and value.strip().lower() == GENERATE_SENTINEL
+
+
 def resolve_generated_value(value: Optional[str], generator) -> Optional[str]:
     """Resolves the "generate" sentinel to a freshly generated secret,
     otherwise passes the value through unchanged."""
-    if value is not None and value.strip().lower() == GENERATE_SENTINEL:
+    if is_generate_sentinel(value):
         return generator()
     return value
 
