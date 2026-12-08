@@ -670,7 +670,9 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # Failures are tracked per app so a second pass can replace (not append
     # to) an app's first-pass failures.
     app_failures = {}
-    for svc in selected:
+    # Seerr last: its setup wizard needs the media server's libraries, which
+    # the Jellyfin/Plex plugins create in this loop.
+    for svc in sorted(selected, key=lambda name: name == "seerr"):
         app = apps_dict.get(svc)
         if app:
             results, failures = _run_app_stitching(app, keys, deploy_dir)

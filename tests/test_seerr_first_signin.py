@@ -56,11 +56,18 @@ def seerr_env(monkeypatch):
     monkeypatch.setattr(requests.Session, "get", get)
 
     invoker_calls = []
+    # What Seerr's POST /settings/<server>/library/sync answers with.
+    state["libraries"] = [{"id": "lib1", "name": "Movies", "enabled": False},
+                          {"id": "lib2", "name": "TV", "enabled": False}]
 
     def invoker(url, method="GET", json_payload=None, headers=None):
         invoker_calls.append((url, method, json_payload, headers))
         if "/status" in url:
             return {"version": "3.0"}
+        if url.endswith("/library/sync") and method == "POST":
+            if state["libraries"] is None:
+                raise requests.HTTPError("404 Not Found")  # SyncErrorNoLibraries
+            return state["libraries"]
         return {"ok": True}
 
     class Env:
@@ -89,6 +96,82 @@ def test_initialize_is_called_with_the_api_key_after_sign_in(seerr_env, monkeypa
     assert calls, "Seerr /settings/initialize was never called"
     # Unauthenticated, Seerr answers 403 and the setup wizard stays visible.
     assert all(c[3] == {"X-Api-Key": "seerr-key"} for c in calls)
+
+
+def _index(env, predicate):
+    return next(i for i, c in enumerate(env.invoker_calls) if predicate(c))
+
+
+def test_jellyfin_libraries_are_synced_and_enabled_before_initialize(seerr_env, monkeypatch):
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    set_metadata({"selected_services": ["jellyfin", "seerr"]})
+
+    SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    calls = seerr_env.invoker_calls
+    api = "http://localhost:5055/api/v1/settings/"
+    sync = _index(seerr_env, lambda c: c[0] == api + "jellyfin/library/sync" and c[1] == "POST")
+    puts = [(i, c) for i, c in enumerate(calls) if c[1] == "PUT"]
+    init = _index(seerr_env, lambda c: c[0].endswith("/settings/initialize"))
+    assert [c[0] for _, c in puts] == [api + "jellyfin/library/lib1", api + "jellyfin/library/lib2"]
+    assert all(c[2] == {"enabled": True} and c[3] == {"X-Api-Key": "seerr-key"} for _, c in puts)
+    assert sync < puts[0][0] < puts[1][0] < init
+
+
+def test_already_enabled_libraries_are_left_alone(seerr_env, monkeypatch):
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    seerr_env.state["libraries"] = [{"id": "lib1", "name": "Movies", "enabled": True}]
+    set_metadata({"selected_services": ["jellyfin", "seerr"]})
+
+    SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    assert not [c for c in seerr_env.invoker_calls if c[1] == "PUT"]
+    assert _initialize_calls(seerr_env)
+
+
+@pytest.mark.parametrize("libraries", [None, []])
+def test_no_enableable_library_skips_initialize_with_one_action_needed(seerr_env, monkeypatch, libraries):
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    seerr_env.state["libraries"] = libraries
+    set_metadata({"selected_services": ["jellyfin", "seerr"]})
+
+    SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    assert _initialize_calls(seerr_env) == []
+    failures = pop_failures()
+    assert len(failures) == 1
+    from src.modules.verify_deploy import _is_action_needed
+    assert _is_action_needed(failures[0]) and "Jellyfin" in failures[0] and "http://localhost:5055" in failures[0]
+
+
+def test_plex_token_signs_in_syncs_libraries_and_initializes(seerr_env, monkeypatch):
+    monkeypatch.setenv("PLEX_TOKEN", " ptok ")
+    set_metadata({"selected_services": ["plex", "seerr"]})
+
+    results = SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    assert "Linked Seerr to Plex media server" in results
+    sign_in = [c for c in seerr_env.session_calls if c[1].endswith("/auth/plex")]
+    assert sign_in and sign_in[0][2] == {"authToken": "ptok"}
+    api = "http://localhost:5055/api/v1/settings/"
+    sync = _index(seerr_env, lambda c: c[0] == api + "plex/library/sync" and c[1] == "POST")
+    puts = [c for c in seerr_env.invoker_calls if c[1] == "PUT"]
+    assert [c[0] for c in puts] == [api + "plex/library/lib1", api + "plex/library/lib2"]
+    init = _index(seerr_env, lambda c: c[0].endswith("/settings/initialize"))
+    assert sync < init
+    assert pop_failures() == []
+
+
+def test_plex_without_enableable_library_does_not_initialize(seerr_env, monkeypatch):
+    monkeypatch.setenv("PLEX_TOKEN", "ptok")
+    seerr_env.state["libraries"] = []
+    set_metadata({"selected_services": ["plex", "seerr"]})
+
+    SeerrApp().run_stitching({}, "/deploy", seerr_env.invoker)
+
+    assert _initialize_calls(seerr_env) == []
+    failures = pop_failures()
+    assert len(failures) == 1 and "Plex" in failures[0]
 
 
 def test_rerun_with_jellyfin_already_configured_still_signs_in(seerr_env, monkeypatch):
@@ -180,3 +263,19 @@ def test_jellyfin_wizard_runs_before_seerr_stitching(tmp_path, monkeypatch):
     # Jellyfin's own library step needs the key the wizard just created.
     assert ("jellyfin-libraries", "jf-key") in order
     assert "Jellyfin: API key created and saved automatically" in get_metadata()["auto_config_results"]
+
+
+def test_seerr_stitches_after_the_media_server_creates_libraries(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))
+    monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "_logs"))
+    monkeypatch.setenv("TEST_MODE", "true")
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    order = []
+    monkeypatch.setattr("src.apps.loader.load_apps",
+                        lambda: {"seerr": _SeerrProbe(order), "jellyfin": _JellyfinProbe(order)})
+    set_metadata({"selected_services": ["seerr", "jellyfin"]})
+    monkeypatch.setattr(auto_configure, "wait_for_service", lambda *a, **k: True)
+
+    assert auto_configure.auto_stitch_services(retry_delay=0, sleep=lambda s: None) is True
+
+    assert [o[0] for o in order] == ["jellyfin-libraries", "seerr"]
