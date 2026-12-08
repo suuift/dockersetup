@@ -8,7 +8,9 @@ harmlessly instead of touching real containers.
 """
 
 import os
+import shlex
 import stat
+import subprocess
 
 BLOCK_MESSAGE = "real docker blocked in tests"
 DEAD_DOCKER_HOST = "tcp://127.0.0.1:1"
@@ -42,9 +44,6 @@ def block_real_docker(shim_dir) -> dict:
 # executable is docker / docker.exe.
 # The fake_docker fixture replaces subprocess.Popen/run/check_output wholesale
 # for the test, so its calls never reach this guard.
-
-import shlex
-import subprocess
 
 
 class RealDockerBlocked(RuntimeError):

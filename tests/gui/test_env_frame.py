@@ -12,13 +12,11 @@ import os
 import platform
 import tkinter as tk
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import customtkinter as ctk
 import pytest
 from pydantic import BaseModel, Field
 
-from src.apps.base_app import BaseApp
 from src.gui import env_frame as ef
 from src.utils import state
 from tests.gui.helpers import FakeController, fire, make_app, set_text, walk

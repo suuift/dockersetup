@@ -176,7 +176,6 @@ class SummaryFrame(BaseFrame):
         from src.modules.answer_file import generate_sample_config
 
         deploy_dir = get_deploy_dir()
-        default_path = os.path.join(deploy_dir, "dockersetup-config.yml")
 
         output_path = filedialog.asksaveasfilename(
             title="Export Deployment Config",
