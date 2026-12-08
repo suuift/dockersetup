@@ -153,7 +153,7 @@ env:
 flags:
   seed_opt_in: true        # false skips seeding the free Prowlarr indexers and auto-download lists; omit it to seed
   skip_sections: []
-  auto_install: false       # if true, Docker/WSL2 installs proceed without prompting
+  auto_install: true        # default when omitted: Docker/WSL2 are installed without prompting; false stops with an error instead
 ```
 
 Notes:
