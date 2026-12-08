@@ -9,6 +9,7 @@ plus idempotency (GET-before-POST) and post-link /test verification.
 import os
 import re
 from src.utils.logger import write_log
+from src.utils.redaction import redact_secrets
 
 # Legacy linuxserver/qbittorrent images defaulted to admin/adminadmin on first
 # boot. Newer images generate a random password printed to container logs
@@ -30,7 +31,10 @@ _stitch_failures = []
 
 def record_failure(message: str):
     """Record a stitching failure to be surfaced in the run summary
-    (auto_configure.auto_stitch_services collects these via pop_failures())."""
+    (auto_configure.auto_stitch_services collects these via pop_failures()).
+    The message is redacted first: exception text from REST calls routinely
+    embeds the request URL, including `?apikey=<key>`."""
+    message = redact_secrets(message)
     _stitch_failures.append(message)
     write_log(f"Stitch failure recorded: {message}", level="WARN")
 
