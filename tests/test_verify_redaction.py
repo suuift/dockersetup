@@ -91,3 +91,45 @@ def test_stored_metadata_and_printed_report_contain_no_secrets(docker, tmp_path,
     for value in SECRET_VALUES:
         assert value not in printed
         assert value not in stored
+
+
+@pytest.mark.parametrize("line, leaked", [
+    ("Cookie: SID=abcdefSECRETcookie; path=/", "SECRETcookie"),
+    ("Set-Cookie: session=SECRETSESSION123; HttpOnly", "SECRETSESSION123"),
+    ('{"name": "apiKey", "value": "SECRETFIELD"}', "SECRETFIELD"),
+    ('{"value": "SECRETFIELD2", "name": "password"}', "SECRETFIELD2"),
+    ('{"apiKey": "SECRET VAL WITH SPACES"}', "SPACES"),
+    ('{"password":"p@ss w0rd"}', "w0rd"),
+    ("password='two words'", "words"),
+    ("jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcSIG", "eyJzdWIi"),
+    ("apikey Secret12345Value", "Secret12345Value"),
+])
+def test_redact_secrets_masks_forms_that_used_to_leak(line, leaked):
+    assert leaked not in vd.redact_secrets(line)
+
+
+def test_redact_secrets_masks_plex_claim_and_schema_secret_env_values(monkeypatch):
+    monkeypatch.setenv("PLEX_CLAIM", "claim-SECRETCLAIM")
+    monkeypatch.setenv("TS_AUTHKEY", "tskey-auth-Value123")  # is_secret in the schema, name matches no pattern
+    monkeypatch.setenv("VPN_PASS", "vpnPw-4567")
+    out = vd.redact_secrets("claim-SECRETCLAIM tskey-auth-Value123 vpnPw-4567")
+    assert "SECRETCLAIM" not in out and "tskey-auth-Value123" not in out and "vpnPw-4567" not in out
+
+
+@pytest.mark.parametrize("line", [
+    "Token validation failed: expired",
+    "Authentication failed for user admin",
+    "password authentication failed for user \"postgres\"",
+    "secret rotation skipped: nothing to do",
+    "Container id 3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f4e5 exited",
+    "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 mismatch",
+    "apikey rejected by server",
+])
+def test_redact_secrets_keeps_ordinary_prose_and_digests(line):
+    assert vd.redact_secrets(line) == line
+
+
+def test_redact_secrets_still_masks_arr_keys_and_temporary_password_prose():
+    out = vd.redact_secrets("key 0123456789abcdef0123456789abcdef\n"
+                            "A temporary password is provided for this session: SECRETQBT")
+    assert "0123456789abcdef0123456789abcdef" not in out and "SECRETQBT" not in out
