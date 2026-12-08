@@ -32,6 +32,7 @@ class FakeQbit:
     docker = None
     accepts = ()
     after_change = None          # login accepted after setPreferences changed the password
+    lockout_after_change = False  # no login (old or new) works once setPreferences ran
     state = {}
 
     def post(self, url, data=None, timeout=None, verify=None, **kw):
@@ -40,7 +41,7 @@ class FakeQbit:
             cred = (data["username"], data["password"])
             ok = cred in type(self).accepts or (self.docker.commands("start") and cred == HTTP)
             if type(self).state.get("changed"):
-                ok = cred == HTTP
+                ok = cred == HTTP and not type(self).lockout_after_change
             resp.text = "Ok." if ok else "Fails."
         elif url.endswith("/app/setPreferences"):
             type(self).state["changed"] = True
@@ -70,6 +71,7 @@ def qbit(monkeypatch, docker, tmp_path):
     monkeypatch.setenv("HTTP_PASSWORD", "Http-Pass")
     FakeQbit.docker = docker
     FakeQbit.accepts = ()
+    FakeQbit.lockout_after_change = False
     FakeQbit.state = {}
     monkeypatch.setattr("requests.Session", FakeQbit)
     monkeypatch.setattr(stitch_helpers.time, "sleep", lambda s: None)
@@ -153,3 +155,19 @@ def test_tier2_legacy_login_is_secured_and_linked_with_the_new_password(qbit, mo
 
     assert "Secured qBittorrent with management credentials" in results
     assert pvr.link_credentials() == ["Http-Pass"]
+
+
+def test_failed_relogin_after_securing_does_not_fall_back_to_the_old_credential(qbit, monkeypatch):
+    """The legacy login worked, setPreferences then changed the password, and the new
+    login is not accepted: the old credential is stale, so it must not be handed to the
+    PVRs. The link is skipped with the single docker-logs Action Needed entry."""
+    _setup(monkeypatch, "2")
+    FakeQbit.accepts = (LEGACY,)
+    FakeQbit.lockout_after_change = True
+
+    pvr, results = _run(qbit)
+
+    assert pvr.links == []
+    failures = stitch_helpers.pop_failures()
+    assert len(failures) == 1
+    assert "docker logs" in failures[0] and _is_action_needed(failures[0])

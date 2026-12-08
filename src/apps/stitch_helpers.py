@@ -574,7 +574,10 @@ def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: 
         except Exception as e:
             write_log(f"Failed to set qBittorrent preferences: {str(e)}", level="WARN")
         # Whatever happened above, link with the login that works afterwards.
-        effective = _try_logins() or effective
+        # No fallback to the earlier credential: if setPreferences changed the
+        # password it is stale, and linking with it would store a dead login in
+        # the PVRs. None here means the link is skipped (Action Needed below).
+        effective = _try_logins()
     elif effective is not None:
         results.append("qBittorrent web-UI login verified for the download-client link")
 
