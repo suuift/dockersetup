@@ -180,7 +180,7 @@ def _find_alternative_port(start: int, reserved: set, in_use=_port_in_use,
 
 # Rough disk need per service in GB (image plus first-run data; media is not
 # counted). Estimates, not measurements: images move with every release. Apps
-# not listed count DEFAULT_SERVICE_GB. See docs/DECISIONS.md.
+# not listed count DEFAULT_SERVICE_GB.
 SERVICE_DISK_GB = {
     "immich": 8.0, "kasm": 8.0, "satisfactory": 10.0, "enshrouded": 8.0, "valheim": 3.0,
     "tmodloader": 2.0, "nextcloud": 3.0, "seafile": 3.0, "paperless": 3.0, "home-assistant": 2.0,
