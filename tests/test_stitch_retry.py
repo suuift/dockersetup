@@ -234,3 +234,40 @@ def test_cancel_flag_is_ignored_when_nothing_needs_a_retry(stitch_env):
     sleeps, failures = _run_cancellable(lambda: True)
 
     assert sleeps == [] and good.calls == 1 and failures == []
+
+
+# --- success lines are not repeated by the second pass ----------------------
+
+
+class SameLinesApp(FakeApp):
+    """Reports the same success lines on every call (as a re-run of an
+    idempotent plugin does for the parts that were already done)."""
+
+    def run_stitching(self, keys, deploy_dir, rest_invoker):
+        super().run_stitching(keys, deploy_dir, rest_invoker)
+        return [f"Configured {self.key} with external authentication", f"Linked {self.key} to prowlarr"]
+
+
+def test_success_lines_are_not_duplicated_by_the_retry(stitch_env):
+    stitch_env.install(SameLinesApp("sonarr", ["record", "ok"]))
+
+    _run()
+
+    results = get_metadata()["auto_config_results"]
+    assert results == ["Configured sonarr with external authentication", "Linked sonarr to prowlarr"]
+
+
+def test_new_success_lines_from_the_retry_are_still_added_once(stitch_env):
+    class Partial(FakeApp):
+        def run_stitching(self, keys, deploy_dir, rest_invoker):
+            super().run_stitching(keys, deploy_dir, rest_invoker)
+            if self.calls == 1:
+                return ["Configured sonarr with external authentication"]
+            return ["Configured sonarr with external authentication", "Linked sonarr to prowlarr"]
+
+    stitch_env.install(Partial("sonarr", ["record", "ok"]))
+
+    _run()
+
+    assert get_metadata()["auto_config_results"] == [
+        "Configured sonarr with external authentication", "Linked sonarr to prowlarr"]

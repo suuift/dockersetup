@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 - **[Verify]** The post-deploy check re-probes services that are not running or whose port is closed with a bounded backoff (2, 4, 8, 16, 30 s, shared by all services) before reporting WARN/FAIL, and FAIL rows now carry the last 20 lines of `docker logs` (shown under the table and stored in `last_verification`).
 - **[Auto-configure]** Apps whose stitching reported a failure are re-run once after a 30 s delay; failures that succeed on the second pass are cleared and persistent ones are reported once. Expected one-time manual steps (Kopia init, Seerr sign-in, missing Plex token) do not trigger a retry.
 ### Fixed
+- **[Auto-configure]** The stitching retry no longer repeats success lines that the first pass already reported in the run report.
 - **[GUI]** The 30 s wait before the stitching retry is now announced in the log at normal verbosity (it was a hidden `>>` step line) and the Cancel button ends the wait and skips the retry.
 - **[Verify]** The post-deploy check has an overall 2 minute limit for retry probes, backoff pauses and `docker logs` fetches (retries stop 15 s earlier so FAIL rows can still get their log tail), so many slow services can no longer stretch it without bound.
 - **[Verify]** The container log tail attached to FAIL rows is redacted (passwords, tokens, API keys, qBittorrent's temporary password line, URL credentials) before it is stored in `.metadata.json` or printed.

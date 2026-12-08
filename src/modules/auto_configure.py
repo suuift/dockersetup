@@ -674,7 +674,9 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
                         write_log("Cancel requested: skipping the remaining stitching retries.", level="WARN")
                         break
                     results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
-                    config_results.extend(results)
+                    # The re-run repeats the lines for work the first pass
+                    # already reported; only add the ones that are new.
+                    config_results.extend(r for r in results if r not in config_results)
                     if failures:
                         app_failures[svc] = failures
                     else:
