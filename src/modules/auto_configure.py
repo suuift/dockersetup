@@ -747,6 +747,11 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
         # The plugins that need the wizard's key skip quietly without it, so
         # they run again after the wizard succeeds.
         retry_apps.extend(svc for svc in ("jellyfin", "seerr") if svc in selected and svc not in retry_apps)
+    # Dependency order: the wizard makes the key, Jellyfin's plugin creates the
+    # libraries with it, Seerr (which signs in and enables those libraries) is
+    # last. Stable sort keeps the first-pass order for every other app.
+    retry_rank = {JELLYFIN_WIZARD: 0, "jellyfin": 1, "seerr": 3}
+    retry_apps.sort(key=lambda name: retry_rank.get(name, 2))
     if retry_apps:
         if retry_delay is None:
             retry_delay = 0 if os.getenv("TEST_MODE") == "true" else STITCH_RETRY_DELAY_SECONDS
