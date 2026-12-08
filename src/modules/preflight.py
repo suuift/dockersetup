@@ -33,6 +33,7 @@ RUNONCE_VALUE_NAME = "DockerSetupResume"
 # checks, like the other flags in dockersetup.py.
 RESUMED_FLAG = "--resumed"      # started by a resume entry (RunOnce / systemd): never register another one
 ELEVATED_FLAG = "--elevated"    # started by the UAC re-launch: never ask for elevation again
+SG_REEXEC_ENV = "DS_SG_REEXEC"  # set in the `sg docker` child: never re-exec again
 
 LINUX_RESUME_UNIT = "dockersetup-resume.service"
 
@@ -415,6 +416,36 @@ def _detect_linux_distro() -> str:
     except Exception:
         return ""
 
+# Set once `usermod -aG docker` succeeded in this run; the session's own groups
+# do not include it yet, see _continue_with_docker_group.
+_DOCKER_GROUP_ADDED = False
+
+
+def _continue_with_docker_group() -> None:
+    """Linux: after `usermod -aG docker <user>` this process cannot use the
+    docker socket until a new login. Instead of asking for a re-login, re-run
+    this same command under the new group with `sg docker -c ...`, wait for it
+    and exit with its status. Does nothing when the group was not just added,
+    when running as root, or inside the re-run itself. When `sg` is missing (or
+    on a non-main thread, e.g. the GUI worker) it stops with the old advice,
+    and registers a resume entry first for an unattended run."""
+    if not _DOCKER_GROUP_ADDED or os.geteuid() == 0 or os.getenv(SG_REEXEC_ENV) == "1":
+        return
+    sg = shutil.which("sg")
+    if sg and threading.current_thread() is threading.main_thread():
+        write_log("Continuing this run under the new 'docker' group (sg docker)...", level="INFO")
+        env = dict(os.environ)
+        env[SG_REEXEC_ENV] = "1"
+        rc = subprocess.run([sg, "docker", "-c", shlex.join(_self_argv())], env=env).returncode
+        raise SystemExit(rc)
+    if _is_headless() and _should_auto_install():
+        register_resume()
+    raise RuntimeError(
+        "The current user was added to the 'docker' group, but this session cannot use it yet "
+        "and 'sg' is not available here. Please log out and back in (or reboot), then re-run this setup."
+    )
+
+
 def _offer_docker_install_linux() -> bool:
     if _is_headless() and not _should_auto_install():
         return False
@@ -472,12 +503,21 @@ def _offer_docker_install_linux() -> bool:
             usermod_cmd = ["usermod", "-aG", "docker", user]
             if os.geteuid() != 0:
                 usermod_cmd = ["sudo"] + usermod_cmd
-            subprocess.run(usermod_cmd, env=get_clean_env())
-            write_log(
-                f"Added '{user}' to the docker group. You must log out and back in "
-                "(or run 'newgrp docker') for this to take effect, then re-run this setup.",
-                level="WARN"
-            )
+            ret = subprocess.run(usermod_cmd, env=get_clean_env())
+            if ret.returncode == 0:
+                global _DOCKER_GROUP_ADDED
+                _DOCKER_GROUP_ADDED = True
+                write_log(
+                    f"Added '{user}' to the docker group. This run continues under that group "
+                    "(sg docker); a new login is only needed for other terminals.",
+                    level="INFO"
+                )
+            else:
+                write_log(
+                    f"Could not add '{user}' to the docker group (usermod exit {ret.returncode}). "
+                    "Add the user manually and log out and back in, then re-run this setup.",
+                    level="WARN"
+                )
         return True
     except Exception as e:
         write_log(f"Docker install script failed: {e}", level="ERROR")
@@ -578,6 +618,8 @@ def run_system_preflight() -> bool:
                 "Docker was installed but is not yet available on PATH. Please log out and back in "
                 "(or reboot), then re-run this setup."
             )
+        if platform.system() != "Windows":
+            _continue_with_docker_group()
 
     try:
         docker_version = subprocess.check_output(
