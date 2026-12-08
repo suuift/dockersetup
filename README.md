@@ -194,6 +194,22 @@ Watchtower runs in monitor-only mode: it reports new images but never updates a 
 
 ---
 
+## Backup and Restore of the Configuration
+
+```bash
+# Back up .env, .metadata.json and the stack compose files (not appdata)
+dockersetup.exe --backup-config [--deploy-dir C:/docker]
+
+# Restore them from a backup (asks first; add --yes when there is no terminal)
+dockersetup.exe --restore-config C:/docker/backups/dockersetup-config-20261208-130405.zip [--yes]
+```
+
+*   The zip goes to `<deploy dir>/backups/` and **contains secrets** (the `.env` passwords and API keys): keep it private and do not commit it. It is restricted to the owner.
+*   A restore first saves the current files as `dockersetup-pre-restore-*.zip` in the same folder, then overwrites `.env`, `.metadata.json` and the stack files. Re-run the setup afterwards to apply them.
+*   Your apps' own data (`appdata`) is not part of this backup; Kopia (if selected) covers that.
+
+---
+
 ## How to Add a New Service
 
 To add a new application to the DockerSetup stack, you only need to create a single Python file under [src/apps/](./src/apps/). The application loader dynamically registers any class inheriting from `BaseApp`.

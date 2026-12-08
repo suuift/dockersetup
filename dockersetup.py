@@ -361,6 +361,17 @@ def main():
             os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
             sys.exit(run_generate_config(project_root))
 
+        if "--backup-config" in sys.argv or any(a == "--restore-config" or a.startswith("--restore-config=") for a in sys.argv):
+            from src.modules.config_backup import run_config_cli
+            # No terminal (or DS_HEADLESS) means a restore needs --yes. Decided
+            # before DS_HEADLESS is set below, which only skips the exit prompt.
+            headless = os.getenv("DS_HEADLESS") == "true" or not sys.stdin.isatty()
+            os.environ["DS_HEADLESS"] = "true"
+            sys.exit(run_config_cli(
+                sys.argv, get_default_deployment_dir(), headless,
+                confirm=lambda message: bool(questionary.confirm(message, default=False).ask()),
+                out=lambda line: console.print(line, markup=False)))
+
         config_path = _get_cli_arg("--config")
         if config_path:
             os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit

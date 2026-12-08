@@ -1,0 +1,158 @@
+"""Config backup and restore (--backup-config / --restore-config).
+
+A backup is a timestamped zip in <deploy dir>/backups holding only the
+generated configuration: the master .env, .metadata.json and every stack's
+docker-compose.yml and .env. Appdata is NOT included. The zip contains
+secrets (passwords, API keys), so it is restricted to the owner and the
+command warns about it.
+"""
+
+import os
+import re
+import zipfile
+from datetime import datetime
+
+from src.utils.logger import write_log
+from src.utils.paths import resolve_path_slash
+from src.utils.state import clear_metadata_cache, restrict_file_permissions
+
+BACKUP_DIR_NAME = "backups"
+BACKUP_PREFIX = "dockersetup-config-"
+PRE_RESTORE_PREFIX = "dockersetup-pre-restore-"
+
+# The only names a backup may contain (and a restore may write). Anything else,
+# including absolute paths and "..", is rejected before a single file is
+# written, so a hand-made zip cannot write outside the deployment folder.
+_ALLOWED_NAME = re.compile(r"^(\.env|\.metadata\.json|stacks/[^/\\:]+/(docker-compose\.yml|\.env))$")
+
+
+def _collect(deploy_dir: str) -> list:
+    """(absolute path, archive name) of every config file that exists."""
+    found = []
+    for name in (".env", ".metadata.json"):
+        path = os.path.join(deploy_dir, name)
+        if os.path.isfile(path):
+            found.append((path, name))
+    stacks = os.path.join(deploy_dir, "stacks")
+    if os.path.isdir(stacks):
+        for stack in sorted(os.listdir(stacks)):
+            for name in ("docker-compose.yml", ".env"):
+                path = os.path.join(stacks, stack, name)
+                if os.path.isfile(path):
+                    found.append((path, f"stacks/{stack}/{name}"))
+    return [(p, a) for p, a in found if _ALLOWED_NAME.match(a)]
+
+
+def backup_config(deploy_dir: str, prefix: str = BACKUP_PREFIX, now: datetime = None) -> str:
+    """Writes the zip and returns its path. Raises ValueError when the folder
+    has no .env (nothing worth backing up)."""
+    files = _collect(deploy_dir)
+    if not any(a == ".env" for _, a in files):
+        raise ValueError(f"No .env found in {deploy_dir}; there is no deployment configuration to back up.")
+    backups = os.path.join(deploy_dir, BACKUP_DIR_NAME)
+    os.makedirs(backups, exist_ok=True)
+    stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    zip_path = os.path.join(backups, f"{prefix}{stamp}.zip")
+    counter = 1
+    while os.path.exists(zip_path):  # two backups in the same second
+        counter += 1
+        zip_path = os.path.join(backups, f"{prefix}{stamp}-{counter}.zip")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path, arcname in files:
+            zf.write(path, arcname)
+    restrict_file_permissions(zip_path)
+    return resolve_path_slash(zip_path)
+
+
+def _read_backup(zip_path: str) -> dict:
+    """Validated {archive name: bytes}. Raises ValueError on a bad zip."""
+    if not os.path.isfile(zip_path):
+        raise ValueError(f"Backup file not found: {zip_path}")
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            names = [i.filename for i in zf.infolist() if not i.is_dir()]
+            bad = [n for n in names if not _ALLOWED_NAME.match(n)]
+            if bad:
+                raise ValueError(f"Not a DockerSetup config backup (unexpected entries: {', '.join(bad[:3])}).")
+            if ".env" not in names:
+                raise ValueError("Not a DockerSetup config backup (no .env inside).")
+            return {n: zf.read(n) for n in names}
+    except zipfile.BadZipFile:
+        raise ValueError(f"Not a valid zip file: {zip_path}")
+
+
+def restore_config(zip_path: str, deploy_dir: str) -> list:
+    """Writes the backup's files into deploy_dir (overwriting) and returns the
+    restored names. The caller has already confirmed. The current files are
+    saved first as a pre-restore backup so a wrong restore can be undone."""
+    contents = _read_backup(zip_path)
+    try:
+        saved = backup_config(deploy_dir, prefix=PRE_RESTORE_PREFIX)
+        write_log(f"Saved the current config to {saved} before restoring.", level="INFO")
+    except ValueError:
+        pass  # nothing there yet (restoring onto a fresh folder)
+    for name, data in contents.items():
+        target = os.path.join(deploy_dir, *name.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = target + ".restore-tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, target)
+        if os.path.basename(name) in (".env", ".metadata.json"):
+            restrict_file_permissions(target)
+    clear_metadata_cache()
+    return sorted(contents)
+
+
+def _cli_value(argv: list, flag: str):
+    for i, arg in enumerate(argv):
+        if arg == flag and i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+            return argv[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def run_config_cli(argv: list, default_dir: str, headless: bool, confirm=None, out=print) -> int:
+    """Handles --backup-config and --restore-config <zip>. Returns an exit code.
+
+    Deployment folder: --deploy-dir, else the DEPLOY_DIR environment variable,
+    else default_dir. Restore asks for confirmation; with no terminal
+    (headless) it refuses unless --yes is given. `confirm(message) -> bool`
+    is the interactive prompt (injected for tests)."""
+    deploy_dir = resolve_path_slash(_cli_value(argv, "--deploy-dir") or os.environ.get("DEPLOY_DIR") or default_dir)
+
+    if "--backup-config" in argv:
+        try:
+            path = backup_config(deploy_dir)
+        except ValueError as e:
+            out(f"[!] {e}")
+            return 1
+        out(f"[OK] Config backup written to {path}")
+        out("[!] The backup contains secrets (.env passwords and API keys). Keep it private and do not commit it.")
+        out("    Not included: appdata (your apps' own data).")
+        return 0
+
+    zip_path = _cli_value(argv, "--restore-config")
+    if not zip_path:
+        out("[!] --restore-config needs the path of a backup zip.")
+        return 1
+    try:
+        contents = _read_backup(zip_path)
+    except ValueError as e:
+        out(f"[!] {e}")
+        return 1
+    if "--yes" not in argv:
+        if headless:
+            out("[!] Restore overwrites the current .env, .metadata.json and compose files. "
+                "Run it with --yes to confirm when there is no terminal.")
+            return 1
+        message = (f"Restore {len(contents)} file(s) from {zip_path} into {deploy_dir}? "
+                   "This overwrites the current .env, .metadata.json and compose files.")
+        if confirm is None or not confirm(message):
+            out("Restore cancelled; nothing was changed.")
+            return 1
+    restored = restore_config(zip_path, deploy_dir)
+    out(f"[OK] Restored {len(restored)} file(s) into {deploy_dir}.")
+    out("[!] The restored .env contains secrets. Re-run the setup (or 'docker compose up -d' in each stack) to apply it.")
+    return 0
