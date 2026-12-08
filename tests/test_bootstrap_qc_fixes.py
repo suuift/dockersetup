@@ -111,3 +111,47 @@ def test_qc4_system_unit_output_says_it_runs_at_the_next_boot(monkeypatch, tmp_p
     said = _register(monkeypatch, tmp_path, ["systemctl"], "multi-user.target")
     assert "next boot" in said
     assert "login" not in said
+
+
+# --- 7: the sg re-run is the only run that prompts; exit codes map like a shell -----
+
+def _sg_setup(monkeypatch, returncode):
+    from src.modules import preflight
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(preflight, "_DOCKER_GROUP_ADDED", True)
+    monkeypatch.delenv(preflight.SG_REEXEC_ENV, raising=False)
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli"])
+    monkeypatch.setenv("DS_HEADLESS", "false")  # the function sets it to true; monkeypatch undoes that
+    monkeypatch.setattr(preflight.shutil, "which", lambda n: "/usr/bin/sg" if n == "sg" else None)
+    monkeypatch.setattr(preflight.subprocess, "run", MagicMock(return_value=MagicMock(returncode=returncode)))
+    return preflight
+
+
+@pytest.mark.parametrize("returncode,expected", [(0, 0), (3, 3), (-2, 130), (-9, 137), (-15, 143)])
+def test_qc7_negative_child_status_becomes_128_plus_signal(monkeypatch, returncode, expected):
+    preflight = _sg_setup(monkeypatch, returncode)
+    with pytest.raises(SystemExit) as exit_info:
+        preflight._continue_with_docker_group()
+    assert exit_info.value.code == expected
+
+
+def test_qc7_parent_does_not_ask_for_a_second_enter_after_the_rerun(monkeypatch, tmp_path):
+    """Interactive `--cli` run: the sg child already showed "Press Enter to close this
+    window", so the parent must exit with the child's status without prompting again."""
+    import dockersetup
+    preflight = _sg_setup(monkeypatch, 4)
+    monkeypatch.delenv("TEST_MODE", raising=False)   # the real entry point prompts on exit
+    monkeypatch.delenv("DS_HEADLESS")  # interactive run (_sg_setup set it so the test restores it)
+    monkeypatch.setattr(dockersetup, "invoke_self_update", lambda *a, **k: False)
+    monkeypatch.setattr(dockersetup, "get_deployment_dir_interactive", lambda *a, **k: str(tmp_path))
+    monkeypatch.setattr(dockersetup, "get_metadata", lambda: {})
+    monkeypatch.setattr(dockersetup, "set_log_path", lambda *a, **k: None)
+    monkeypatch.setattr(dockersetup.questionary, "text", lambda *a, **k: MagicMock(ask=lambda: "1"))
+    monkeypatch.setattr(preflight, "run_system_preflight", preflight._continue_with_docker_group)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda *a: asked.append(a) or "")
+    with patch.object(preflight, "ensure_elevated"):
+        with pytest.raises(SystemExit) as exit_info:
+            dockersetup.main()
+    assert exit_info.value.code == 4
+    assert asked == []

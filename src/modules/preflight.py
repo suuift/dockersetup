@@ -458,7 +458,11 @@ def _continue_with_docker_group() -> None:
         env = dict(os.environ)
         env[SG_REEXEC_ENV] = "1"
         rc = subprocess.run([sg, "docker", "-c", shlex.join(_self_argv())], env=env).returncode
-        raise SystemExit(rc)
+        # The re-run already showed its own "Press Enter to close this window" prompt, so end
+        # this (parent) process without a second one; the env var is read by dockersetup.main().
+        os.environ["DS_HEADLESS"] = "true"
+        # subprocess reports death by signal N as -N; exit like a shell does (128 + N).
+        raise SystemExit(128 - rc if rc < 0 else rc)
     if _is_headless() and _should_auto_install():
         register_resume()
     raise RuntimeError(

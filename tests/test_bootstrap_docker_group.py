@@ -18,6 +18,7 @@ def as_user(monkeypatch):
     monkeypatch.setattr(preflight, "_DOCKER_GROUP_ADDED", True)
     monkeypatch.delenv(preflight.SG_REEXEC_ENV, raising=False)
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--config", "a.yml"])
+    monkeypatch.setenv("DS_HEADLESS", "false")  # a successful re-run sets it to true; monkeypatch undoes that
     return preflight
 
 
@@ -101,7 +102,7 @@ def test_g4_full_preflight_installs_docker_then_continues_under_sg(monkeypatch):
     monkeypatch.delenv(preflight.SG_REEXEC_ENV, raising=False)
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--config", "a.yml"])
     monkeypatch.setenv("TEST_MODE", "false")
-    monkeypatch.setenv("DS_HEADLESS", "true")
+    monkeypatch.setenv("DS_HEADLESS", "true")  # undone by monkeypatch after the re-run
     monkeypatch.setenv("AUTO_INSTALL", "true")
     monkeypatch.setenv("USER", "alice")
     monkeypatch.delenv("SUDO_USER", raising=False)
