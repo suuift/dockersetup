@@ -391,7 +391,10 @@ def qbittorrent_seed_needed(config_dir: str) -> bool:
     if not os.path.exists(conf):
         return True
     with open(conf, "r", encoding="utf-8", errors="replace") as f:
-        return not any(line.startswith("WebUI\\Password_PBKDF2=") for line in f.read().splitlines())
+        # Password_ha1 is the legacy password format; a conf that still has one
+        # also belongs to a user.
+        return not any(line.startswith(("WebUI\\Password_PBKDF2=", "WebUI\\Password_ha1="))
+                       for line in f.read().splitlines())
 
 
 def seed_qbittorrent_credentials(config_dir: str, username: str, password: str) -> str:

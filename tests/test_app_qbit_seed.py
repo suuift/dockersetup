@@ -194,3 +194,16 @@ def test_qbit_vpn_variant_is_not_seeded(qbit_env, docker):
     _run_qbit(qbit_env, seed=False)
     assert docker.commands("stop") == []
     assert len(stitch_helpers.pop_failures()) == 1
+
+
+def test_legacy_password_ha1_line_counts_as_a_user_password(tmp_path):
+    cfg = str(tmp_path / "cfg")
+    os.makedirs(os.path.join(cfg, "qBittorrent"))
+    conf = os.path.join(cfg, "qBittorrent", "qBittorrent.conf")
+    original = '[Preferences]\nWebUI\\Username=me\nWebUI\\Password_ha1=@ByteArray(0123456789abcdef0123456789abcdef)\n'
+    with open(conf, "w", encoding="utf-8", newline="") as f:
+        f.write(original)
+
+    assert stitch_helpers.qbittorrent_seed_needed(cfg) is False
+    assert stitch_helpers.seed_qbittorrent_credentials(cfg, "admin", "pw") == "user-managed"
+    assert open(conf, encoding="utf-8", newline="").read() == original
