@@ -74,6 +74,10 @@ def _run_linked(server, **extra):
     return BazarrApp().run_stitching(keys, "/deploy", server)
 
 
+def _run_sonarr(server):
+    return BazarrApp().run_stitching({"bazarr": "bkey", "sonarr": "skey"}, "/deploy", server)
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.delenv("BAZARR_PORT", raising=False)
@@ -231,3 +235,39 @@ def test_rest_helper_sends_form_data(monkeypatch):
                                              method="POST", form_payload=form)
 
     assert seen["data"] == form and seen["json"] is None
+
+
+def test_a_link_with_matching_values_is_still_written_when_the_app_is_switched_off():
+    """Section values that match are not enough: Bazarr ignores the section
+    while use_<app> is false, so the switch itself must be turned on."""
+    server = FakeBazarr(sections={"sonarr": {"ip": "sonarr", "port": 8989, "apikey": "skey"}})
+    assert "use_sonarr" not in server.general
+
+    results = _run_sonarr(server)
+
+    assert server.general["use_sonarr"] is True
+    assert "Connected Sonarr to Bazarr" in results
+
+    server.general["use_sonarr"] = False  # explicitly off, same section values
+    results = _run_sonarr(server)
+    assert server.general["use_sonarr"] is True
+    assert "Connected Sonarr to Bazarr" in results
+
+
+def test_a_failed_settings_read_while_linking_is_recorded():
+    server = FakeBazarr()
+    reads = {"n": 0}
+
+    def flaky(url, method="GET", **kwargs):
+        if method == "GET" and url.endswith("/system/settings"):
+            reads["n"] += 1
+            if reads["n"] > 1:  # the first read is the English-profile step's
+                raise RuntimeError("HTTP 500")
+        return server(url, method=method, **kwargs)
+
+    results = _run_sonarr(flaky)
+
+    assert not any(r.startswith("Connected") for r in results)
+    assert "use_sonarr" not in server.general
+    failures = pop_failures()
+    assert any("could not read its settings to link Sonarr" in f for f in failures), failures
