@@ -118,3 +118,53 @@ def test_kopia_exec_commands_use_the_servers_config_file_explicitly(kopia_env, d
     assert kopia_lines and all(CONFIG_FILE in l for l in kopia_lines)
     from src.apps.kopia import KopiaApp
     assert CONFIG_FILE in KopiaApp().get_compose_template()
+
+
+def _is_snapshot(args):
+    return args[:1] == ["exec"] and args[-1] == "/app/config/kopia-snapshot.sh"
+
+
+def test_first_snapshot_is_detached_and_not_part_of_the_awaited_setup(kopia_env, docker):
+    """A first snapshot of a large appdata can outlast any exec timeout; the repo
+    create/connect is what has to succeed, the snapshot just runs in the background."""
+    results = _run_kopia(kopia_env)
+
+    cfg = os.path.join(kopia_env, "appdata", "kopia", "config")
+    setup = open(os.path.join(cfg, "kopia-setup.sh"), encoding="utf-8").read()
+    assert "snapshot create" not in setup
+    snap = open(os.path.join(cfg, "kopia-snapshot.sh"), encoding="utf-8").read()
+    assert "snapshot create /source/appdata" in snap and "snapshot create /source/env/.env" in snap
+    with open(os.path.join(cfg, "kopia-snapshot.sh"), "rb") as f:
+        assert b"\r" not in f.read()
+
+    execs = _execs(docker)
+    snapshots = [a for a in execs if _is_snapshot(a[1:])]
+    assert len(snapshots) == 1 and "-d" in snapshots[0]                  # detached: not awaited
+    assert "-it" not in snapshots[0] and "-t" not in snapshots[0]
+    assert "KOPIA_PASSWORD" in snapshots[0]
+    # after the server restart (a restart would kill a detached exec) and after the setup script
+    order = [c.argv for c in docker.calls]
+    assert order.index(snapshots[0]) > order.index(docker.commands("restart")[0].argv)
+    assert stitch_helpers.pop_failures() == []
+    assert any("snapshot" in r.lower() and "background" in r.lower() for r in results)
+
+
+def test_snapshot_start_failure_is_not_a_setup_failure(kopia_env, docker):
+    docker.when(_is_snapshot, 1)
+    results = _run_kopia(kopia_env)
+
+    assert stitch_helpers.pop_failures() == []
+    assert any("Initialized the Kopia repository" in r for r in results)
+
+
+def test_snapshot_start_timeout_is_not_a_setup_failure(kopia_env, docker, monkeypatch):
+    real_run = subprocess.run
+
+    def run(argv, *a, **k):
+        if _is_snapshot(list(argv)[1:]):
+            raise subprocess.TimeoutExpired(argv, 60)
+        return real_run(argv, *a, **k)
+    monkeypatch.setattr(subprocess, "run", run)
+    _run_kopia(kopia_env)
+
+    assert stitch_helpers.pop_failures() == []
