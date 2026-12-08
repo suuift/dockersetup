@@ -103,6 +103,9 @@ def test_healthy_service_is_probed_once_without_sleeping(docker, sleeps, monkeyp
 
 def test_port_closed_is_retried_then_warns_without_logs(docker, sleeps, monkeypatch):
     docker.inspect_states["sonarr"] = [True]
+    # The container has log output, so attaching logs to a WARN row would show
+    # up here (in the row and as a `docker logs` call), not only in the guard.
+    docker.container_logs["sonarr"] = "ready\nlistening on a different port\n"
     calls = _http(monkeypatch, [False])
 
     row = vd.verify_service("sonarr", "8989", {})
@@ -111,16 +114,19 @@ def test_port_closed_is_retried_then_warns_without_logs(docker, sleeps, monkeypa
     assert len(calls) == 1 + len(vd.VERIFY_BACKOFF_SECONDS)
     assert sleeps == list(vd.VERIFY_BACKOFF_SECONDS)
     assert "logs_tail" not in row
+    assert docker.commands("logs") == []
 
 
 def test_documented_manual_step_is_not_retried(docker, sleeps):
     docker.inspect_states["kopia"] = [False]
+    docker.container_logs["kopia"] = "waiting for repository init\n"
     md = {"auto_config_failures": ["kopia: repository initialization needs one manual step - run it"]}
 
     row = vd.verify_service("kopia", "51515", md)
 
     assert row["status"] == vd.STATUS_INFO
     assert sleeps == []
+    assert "logs_tail" not in row
     assert docker.commands("logs") == []
 
 
