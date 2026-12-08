@@ -12,6 +12,7 @@ commented sample capturing the *current* deployment's selections for reuse,
 and hardens the file's permissions on write.
 """
 
+import json
 import os
 import platform
 import re
@@ -307,34 +308,126 @@ SAMPLE_CONFIG_HEADER = """\
 """
 
 
+_PLAIN_YAML = re.compile(r"[A-Za-z0-9_./\\][A-Za-z0-9_./\\ :+-]*")
+_YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "null", "~", "y", "n"}
+
+
+def _yaml_scalar(value: Any) -> str:
+    """A string as a YAML scalar that loads back as the same string: plain when
+    that is unambiguous, otherwise double-quoted."""
+    text = str(value)
+    plain = (_PLAIN_YAML.fullmatch(text) and not text.endswith(" ") and ": " not in text
+             and text.lower() not in _YAML_WORDS and not re.fullmatch(r"[0-9.+-]+", text))
+    return text if plain else json.dumps(text)
+
+
+def _per_service_setting_lines(services: List[str], env_vars: Dict[str, str]) -> List[str]:
+    """Commented-out `env:` entries for every per-service setting (the apps'
+    config fields) of the given services: description, the default, and
+    a blank for secrets, so they are never copied from a live deployment."""
+    from src.apps.loader import load_apps
+    from src.utils.validation import is_secret_field
+
+    try:
+        apps = load_apps()
+    except Exception as e:
+        write_log(f"Could not list per-service settings for the sample answer file: {str(e)}", level="WARN")
+        return []
+
+    lines: List[str] = []
+    seen = set()  # a field shared by several apps (BASE_DOMAIN) is one env key
+    for svc in services:
+        app = apps.get(svc)
+        model = getattr(app, "config_model", None) if app else None
+        fields = getattr(model, "model_fields", None) or {}
+        if not fields:
+            continue
+        header_at = len(lines)
+        lines.append(f"  # {app.name} settings (optional; uncomment to set):")
+        for field_name, info in fields.items():
+            if field_name in seen:
+                continue
+            seen.add(field_name)
+            extra = info.json_schema_extra or {}
+            if is_secret_field(field_name, extra):
+                # A token or key you get from the service itself: a generated
+                # value would be wrong, so it stays blank until you fill it in.
+                value = '""'
+            else:
+                default = env_vars.get(field_name, info.default if info.default is not None else "")
+                value = _yaml_scalar(str(default).lower() if isinstance(default, bool) else default)
+            description = " ".join((info.description or field_name).split())
+            lines.append(f"  # {field_name}: {value}  # {description}")
+        if len(lines) == header_at + 1:
+            del lines[header_at]  # every field was already listed under another app
+    return lines
+
+
 def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, env_vars: Dict[str, str] = None) -> str:
-    """Dumps a commented sample YAML capturing the *current* deployment's
-    selections (if any) for reuse, or a generic template if there is no
-    current deployment. Sets restrictive permissions on the written file
-    since it documents/holds secrets."""
+    """Dumps a commented sample YAML for reuse: the *current* deployment's
+    selections when there is one, otherwise a template with the recommended
+    service preset and the values detected on this machine (timezone,
+    PUID/PGID). Every supported key is present and explained; secrets are left
+    as `generate` and never copied. Works without any deployment. Sets
+    restrictive permissions on the written file since users add secrets to it."""
+    from src.modules.env_wizard import detect_timezone, detect_puid_pgid
+
     metadata = metadata or {}
     env_vars = env_vars or {}
 
-    selected_services = metadata.get("selected_services") or ["sonarr", "radarr", "prowlarr"]
+    selected_services = metadata.get("selected_services") or recommended_services()
     deploy_dir = os.environ.get("DEPLOY_DIR") or ("C:/docker" if platform.system() == "Windows" else "/opt/docker")
+    detected_puid, detected_pgid = detect_puid_pgid()
+    default_datadrive = "D:/Media" if platform.system() == "Windows" else resolve_path_slash(os.path.expanduser("~/media"))
 
     def env_or(key, fallback):
         return env_vars.get(key, fallback)
 
+    def known_service_keys() -> List[str]:
+        try:
+            from src.apps.loader import load_apps
+            return sorted(load_apps())
+        except Exception:
+            return []
+
     lines = [SAMPLE_CONFIG_HEADER]
+    lines.append("# Folder the stack is deployed into (compose files, appdata, .env).")
     lines.append(f"deploy_dir: {deploy_dir}")
+    lines.append("")
+    lines.append("# Services to install (one key per line).")
+    all_keys = known_service_keys()
+    if all_keys:
+        lines.append("# Available keys:")
+        row = "#  "
+        for key in all_keys:  # keys stay whole: some contain spaces or hyphens
+            if len(row) + len(key) + 2 > 96 and row.strip("# "):
+                lines.append(row)
+                row = "#  "
+            row += f" {key},"
+        lines.append(row.rstrip(","))
     lines.append("selected_services:")
     for s in selected_services:
         lines.append(f"  - {s}")
+    lines.append("")
     lines.append("env:")
-    lines.append(f"  tz: {env_or('TZ', 'UTC')}")
-    lines.append(f"  puid: \"{env_or('PUID', '1000')}\"")
-    lines.append(f"  pgid: \"{env_or('PGID', '1000')}\"")
-    lines.append(f"  datadrive: {env_or('DATADRIVE', 'D:/Media' if platform.system() == 'Windows' else '/media')}")
-    lines.append(f"  http_username: {env_or('HTTP_USERNAME', 'admin')}")
+    lines.append("  # Timezone, detected from this machine. Any IANA name, e.g. Europe/Paris.")
+    lines.append(f"  tz: {_yaml_scalar(env_or('TZ', detect_timezone()))}")
+    lines.append("  # User and group ids the containers run as (default: the user running DockerSetup).")
+    lines.append(f"  puid: {json.dumps(str(env_or('PUID', detected_puid)))}")
+    lines.append(f"  pgid: {json.dumps(str(env_or('PGID', detected_pgid)))}")
+    lines.append("  # Media library folder (movies, tv, music ... live under it).")
+    lines.append(f"  datadrive: {_yaml_scalar(env_or('DATADRIVE', default_datadrive))}")
+    lines.append("  # Login for the management tools.")
+    lines.append(f"  http_username: {_yaml_scalar(env_or('HTTP_USERNAME', 'admin'))}")
     lines.append("  http_password: generate  # or set a plaintext password here")
+    lines.append("  # Database, MongoDB, Kopia and CrowdSec passwords are generated when left out (and kept on a re-run).")
+    lines.append("  # Any other UPPER_SNAKE_CASE key is written to the .env as-is.")
+    lines.extend(_per_service_setting_lines(selected_services, env_vars))
+    lines.append("")
     lines.append("flags:")
+    lines.append("  # false skips seeding the free Prowlarr indexers and auto-download lists.")
     lines.append(f"  seed_opt_in: {str(bool(metadata.get('seed_opt_in', True))).lower()}")
+    lines.append("  # Section names to skip (reserved; leave empty).")
     lines.append("  skip_sections: []")
     lines.append("  auto_install: false  # if true, auto-installs Docker/WSL2 without prompting")
     lines.append("")

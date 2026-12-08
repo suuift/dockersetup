@@ -73,10 +73,13 @@ def test_export_config_button_writes_answer_file_from_state_and_env(
 
 def test_export_config_without_env_file_uses_defaults(summary, guarded_tk, monkeypatch, tmp_path):
     out = tmp_path / "answers.yml"
+    from src.modules import env_wizard
+    monkeypatch.setattr(env_wizard, "detect_timezone", lambda: "Pacific/Auckland")
     monkeypatch.setattr(filedialog, "asksaveasfilename", lambda **k: str(out))
     summary.export_config()
     text = out.read_text(encoding="utf-8")
-    assert "  - sonarr" in text and "tz: UTC" in text
+    # no deployment: the recommended preset and the zone detected on this machine
+    assert "  - sonarr" in text and "tz: Pacific/Auckland" in text
     assert [m[0] for m in guarded_tk.messages] == ["showinfo"]
 
 

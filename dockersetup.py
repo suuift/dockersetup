@@ -384,13 +384,8 @@ def run_generate_config(project_root: str) -> int:
     if deploy_dir:
         os.environ["DEPLOY_DIR"] = deploy_dir
         metadata = get_metadata()
-        env_path = resolve_path_slash(os.path.join(deploy_dir, ".env"))
-        if os.path.exists(env_path):
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    m = re.match(r"^([^#=]+)=(.*)$", line.strip())
-                    if m:
-                        env_vars[m.group(1).strip()] = m.group(2).strip()
+        from src.modules.env_wizard import read_env_file
+        env_vars = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
 
     written = generate_sample_config(output_path, metadata=metadata, env_vars=env_vars)
     console.print(f"[✓] Sample answer file written to {written}", style="green")

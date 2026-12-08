@@ -125,8 +125,11 @@ Before starting, ensure your system meets the following criteria:
 DockerSetup can run non-interactively from an "answer file" instead of the wizard - useful for scripted provisioning or repeat deployments.
 
 ```bash
-# Capture the current deployment's selections as a starting point
+# Write a commented template (works with no deployment): every supported key with
+# its explanation, the recommended service preset, your detected timezone and PUID/PGID
+# and, for the selected services, their optional per-service settings
 dockersetup.exe --generate-config my-answers.yml
+# Run it with DEPLOY_DIR set to an existing deployment to capture its selections instead
 
 # Edit my-answers.yml, then run it
 dockersetup.exe --config my-answers.yml
