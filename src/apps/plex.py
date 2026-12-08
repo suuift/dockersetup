@@ -59,6 +59,14 @@ class PlexApp(BaseApp):
         token = os.getenv("PLEX_TOKEN")
         if not token or not token.strip():
             write_log("Plex: no PLEX_TOKEN available, skipping library auto-creation.", level="DEBUG")
+            record_failure(
+                "plex: PLEX_TOKEN not set - library auto-creation, the Sonarr/Radarr Plex notification "
+                "and watchlist features were skipped. To enable them: open http://localhost:32400/web "
+                "and claim/sign in to the server, find your X-Plex-Token (Plex Web > any item > "
+                "Get Info > View XML, then copy the X-Plex-Token value from the URL; see "
+                "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/), "
+                "add PLEX_TOKEN=<token> to your .env and re-run the configuration step."
+            )
             return results
         token = token.strip()
         base_url = "http://localhost:32400"

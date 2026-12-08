@@ -42,6 +42,7 @@ def _probes(monkeypatch, running=True, http=True):
     "qbittorrent: temporary password printed in docker logs",
     "seerr: settings API requires first sign-in",
     "prowlarr: failed to seed free indexer 1337x",
+    "plex: PLEX_TOKEN not set - library auto-creation was skipped",
 ])
 def test_is_action_needed_known_markers(msg):
     assert vd._is_action_needed(msg) is True

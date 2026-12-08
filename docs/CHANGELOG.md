@@ -3,6 +3,9 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- **[Plex]** Without a `PLEX_TOKEN` the Plex step now records an Action Needed entry that explains how to get the token (library creation, the Sonarr/Radarr notification and the watchlist are skipped until it is set). Verification shows it as INFO, not a failure.
+
 ### Fixed
 - **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed, and the metadata records `true` in that case.
   - **Behaviour change:** existing answer files with `seed_opt_in: false` used to seed anyway and now really skip seeding. That includes files written by older `--generate-config` (which wrote `false` when no choice was recorded) and copies of the README example, which said `false`. Edit those files to `true` (or remove the line) to keep seeding.

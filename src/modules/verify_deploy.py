@@ -35,6 +35,9 @@ _ACTION_NEEDED_MARKERS = [
     # Tautulli auto-injection needs a Plex account token, which headless/
     # unattended installs legitimately may not have yet.
     "no Plex token available",
+    # Plex only auto-configures once the user supplies PLEX_TOKEN (see
+    # src/apps/plex.py); a documented one-time step, not a deployment defect.
+    "plex: PLEX_TOKEN not set",
     # qBittorrent images generate a random first-boot password; securing it
     # needs the user to read `docker logs` once.
     "docker logs",
