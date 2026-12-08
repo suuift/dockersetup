@@ -9,6 +9,7 @@ PASS/PARTIAL/FAIL summary line suitable for unattended/config-driven runs.
 """
 
 import os
+import re
 import subprocess
 import time
 from typing import Any, Dict, List, Optional
@@ -128,6 +129,34 @@ def _http_responds(port: Optional[int], timeout: int = 2) -> bool:
     return test_port("127.0.0.1", port, timeout=timeout)
 
 
+_SECRET_WORDS = r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|credential)s?"
+_REDACTED = "[REDACTED]"
+# key=value / key: value / "key": "value" / ?apikey=value / Authorization: Bearer value
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)(\b[\w.-]*" + _SECRET_WORDS + r"[\w.-]*[\"']?\s*[:=]\s*[\"']?)(?:(?:Bearer|Basic)\s+)?[^\s\"',;&]+")
+# Prose such as qBittorrent's "A temporary password is provided for this
+# session: X" - a secret word, then a colon later on the same line.
+_SECRET_PROSE = re.compile(
+    r"(?i)(\b(?:pass(?:word|wd|phrase)|secret|token|api[_-]?key)\b[^\n:=]{0,80}?:[ \t]*)[^\s\"',;]+")
+_URL_CREDENTIALS = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(@)")
+# Bare 32+ character hex strings: *arr API keys and similar tokens.
+_LONG_HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+
+
+def redact_secrets(text: str) -> str:
+    """Masks passwords, tokens and API keys in container log text before it is
+    stored in the metadata or shown. Pattern based (key=value pairs, prose like
+    qBittorrent's temporary password line, URL credentials, long hex strings)
+    plus the exact values of secret-looking environment variables."""
+    for name, value in os.environ.items():
+        if len(value) >= 6 and re.search(_SECRET_WORDS, name, re.IGNORECASE):
+            text = text.replace(value, _REDACTED)
+    text = _SECRET_ASSIGNMENT.sub(lambda m: m.group(1) + _REDACTED, text)
+    text = _SECRET_PROSE.sub(lambda m: m.group(1) + _REDACTED, text)
+    text = _URL_CREDENTIALS.sub(lambda m: m.group(1) + _REDACTED + m.group(2), text)
+    return _LONG_HEX.sub(_REDACTED, text)
+
+
 def _docker_logs_tail(svc: str, lines: int = LOG_TAIL_LINES) -> str:
     """Last `lines` lines of `docker logs` for the service's container (stdout
     then stderr), or "" if they cannot be read. Never raises."""
@@ -140,7 +169,7 @@ def _docker_logs_tail(svc: str, lines: int = LOG_TAIL_LINES) -> str:
     except Exception as e:
         write_log(f"docker logs failed for '{svc}': {str(e)}", level="DEBUG")
         return ""
-    text = (proc.stdout or "") + (proc.stderr or "")
+    text = redact_secrets((proc.stdout or "") + (proc.stderr or ""))
     tail = text.splitlines()[-lines:]
     return "\n".join(line[:_LOG_LINE_MAX_CHARS] for line in tail)
 
