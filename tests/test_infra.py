@@ -390,7 +390,25 @@ def test_adguardhome_adds_rewrites_when_config_present(monkeypatch):
 # kopia
 # ---------------------------------------------------------------------------
 
-def test_kopia_generates_password_policy_and_script(monkeypatch):
+@pytest.fixture
+def fake_docker(monkeypatch):
+    """Kopia stitching runs `docker exec`; keep it on the fake docker CLI
+    (tests/gui/fake_docker.py) so real docker is never reached. `kopia
+    repository status` fails (no repository yet), everything else succeeds."""
+    from tests.gui.fake_docker import FakeDocker
+
+    class _NoRepoYet(FakeDocker):
+        def _answer(self, argv, cwd):
+            if argv[-2:] == ["repository", "status"]:
+                return 1, "", "repository is not connected\n"
+            return super()._answer(argv, cwd)
+
+    fake = _NoRepoYet().install(monkeypatch)
+    yield fake
+    assert not fake.unexpected
+
+
+def test_kopia_generates_password_policy_and_script(monkeypatch, fake_docker):
     from src.apps.kopia import KopiaApp
     from src.apps import stitch_helpers
     stitch_helpers.pop_failures()
@@ -419,12 +437,16 @@ def test_kopia_generates_password_policy_and_script(monkeypatch):
     assert "/source/appdata" in policy["sources"]
     assert "/source/env/.env" in policy["sources"]
 
-    failures = stitch_helpers.pop_failures()
-    assert len(failures) == 1
-    assert "manual step" in failures[0]
+    # the generated script is LF-only (it runs under sh in the container)
+    with open(script_path, "rb") as f:
+        assert b"\r" not in f.read()
+
+    # `docker exec` of the script succeeded on the fake, so nothing is left to do by hand
+    assert stitch_helpers.pop_failures() == []
+    assert any(c.argv[-1] == "/app/config/kopia-setup.sh" for c in fake_docker.commands("exec"))
 
 
-def test_kopia_reuses_existing_password(monkeypatch):
+def test_kopia_reuses_existing_password(monkeypatch, fake_docker):
     from src.apps.kopia import KopiaApp
     from src.utils.state import set_env_var
     _set_selected(monkeypatch, ["kopia"])
