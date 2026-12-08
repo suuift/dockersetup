@@ -101,12 +101,33 @@ def existing_secret(existing_env: dict, *keys: str) -> str:
             return existing_env[key]
     return ""
 
+_schema_secret_names = None
+
+def schema_secret_names() -> set:
+    """Config-field names any app's schema flags is_secret (cached)."""
+    global _schema_secret_names
+    if _schema_secret_names is None:
+        names = set()
+        try:
+            from src.apps.loader import load_apps
+            for app in load_apps().values():
+                for name, info in (getattr(app.config_model, "model_fields", None) or {}).items():
+                    if (info.json_schema_extra or {}).get("is_secret"):
+                        names.add(name)
+        except Exception:
+            pass
+        _schema_secret_names = names
+    return _schema_secret_names
+
 def is_secret_name(name: str) -> bool:
-    """True for .env keys that hold a secret (name contains pass/key/token)."""
+    """True for .env keys that hold a secret: flagged is_secret in an app
+    schema, or a secret word (PASS, PASSWORD, KEY, APIKEY, TOKEN, SECRET, PSK,
+    AUTHKEY) as a whole token of the name."""
+    if name in schema_secret_names():
+        return True
     if is_secret_field is not None:
         return is_secret_field(name, {})
-    lowered = name.lower()
-    return "pass" in lowered or "key" in lowered or "token" in lowered
+    return False
 
 def fill_blank_secrets(env_vars: dict, existing_env: dict) -> list:
     """Sets every blank secret-named entry of `env_vars` to the value already
@@ -118,11 +139,16 @@ def fill_blank_secrets(env_vars: dict, existing_env: dict) -> list:
             filled.append(key)
     return filled
 
+# Non-secret keys that belong to a secret and must survive with it: the NPM
+# admin login is meaningless without its email.
+CARRIED_WITH_SECRETS = {"NPM_ADMIN_EMAIL"}
+
 def secrets_missing_from(env_vars: dict, existing_env: dict) -> dict:
     """Secret-named entries of the existing .env that `env_vars` lacks (e.g.
-    keys stitching wrote: NPM_ADMIN_PASSWORD, JELLYFIN_KEY, <SVC>_API_KEY)."""
+    keys stitching wrote: NPM_ADMIN_PASSWORD, JELLYFIN_KEY, <SVC>_API_KEY),
+    plus the non-secret keys kept alongside them (NPM_ADMIN_EMAIL)."""
     return {k: v for k, v in existing_env.items()
-            if v and k not in env_vars and is_secret_name(k)}
+            if v and k not in env_vars and (is_secret_name(k) or k in CARRIED_WITH_SECRETS)}
 
 # env.* answer-file keys the wizard consumes through its own prompts; every
 # other ANSWER_ENV_<KEY> is a pass-through (see answer_file.apply_answer_file).
