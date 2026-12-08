@@ -129,14 +129,16 @@ def schema_secret_names() -> set:
                     if (info.json_schema_extra or {}).get("is_secret"):
                         names.add(name)
         except Exception:
-            pass
+            # Do not cache a partial or empty set: the next call retries, so a
+            # transient load failure cannot hide schema-flagged secrets for good.
+            return names
         _schema_secret_names = names
     return _schema_secret_names
 
 def is_secret_name(name: str) -> bool:
     """True for .env keys that hold a secret: flagged is_secret in an app
-    schema, or a secret word (PASS, PASSWORD, KEY, APIKEY, TOKEN, SECRET, PSK,
-    AUTHKEY) as a whole token of the name."""
+    schema, or a secret word (PASS, PASSWORD, PASSWD, PWD, PASSPHRASE, KEY, APIKEY,
+    TOKEN, SECRET, PSK, AUTHKEY, CREDENTIALS, SALT) as a whole token of the name."""
     if name in schema_secret_names():
         return True
     if is_secret_field is not None:

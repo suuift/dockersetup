@@ -10,7 +10,10 @@ import re
 
 
 # Name tokens (the name split on "_" and camelCase) that mark a secret.
-SECRET_NAME_TOKENS = frozenset({"PASS", "PASSWORD", "KEY", "APIKEY", "TOKEN", "SECRET", "PSK", "AUTHKEY"})
+SECRET_NAME_TOKENS = frozenset({
+    "PASS", "PASSWORD", "PASSWD", "PWD", "PASSPHRASE", "KEY", "APIKEY", "TOKEN", "SECRET", "PSK",
+    "AUTHKEY", "CREDENTIALS", "SALT",
+})
 
 
 def has_secret_name_token(field_name: str) -> bool:
@@ -23,7 +26,8 @@ def has_secret_name_token(field_name: str) -> bool:
 def is_secret_field(field_name: str, extra: dict = None) -> bool:
     """Decides whether a config field should be masked / treated as a secret:
     the explicit `is_secret` schema flag, or a secret word as a whole token of
-    the name (PASS, PASSWORD, KEY, APIKEY, TOKEN, SECRET, PSK, AUTHKEY).
+    the name (PASS, PASSWORD, PASSWD, PWD, PASSPHRASE, KEY, APIKEY, TOKEN, SECRET,
+    PSK, AUTHKEY, CREDENTIALS, SALT).
     Substrings do not count: OLD_MONKEY_SETTING is not secret."""
     extra = extra or {}
     return bool(extra.get("is_secret", False)) or has_secret_name_token(field_name)
