@@ -731,9 +731,9 @@ class DockerSetupGUI(ctk.CTk):
                 ])
             except Exception as e:
                 write_log(f"[ERROR] Reset failed: {str(e)}")
-                self.after(0, lambda: [
+                self.after(0, lambda msg=str(e): [
                     dialog.destroy(),
-                    messagebox.showerror("Reset Failed", f"An error occurred during reset: {str(e)}")
+                    messagebox.showerror("Reset Failed", f"An error occurred during reset: {msg}")
                 ])
                 
         t = threading.Thread(target=reset_worker)

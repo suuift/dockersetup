@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 - **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed.
 - **[GUI]** Sidebar step labels are readable again in light and dark mode (they were white on light grey); disabled steps are dimmed but legible.
 - **[Lint]** Removed the unused `default_path` in the summary export and the unused test imports; `tests/test_lint_clean.py` guards these files.
+- **[GUI]** A Full Reset that raised now shows the "Reset Failed" box with the error and closes the progress dialog (the callback used the deleted `except` variable and died with NameError).
 
 ## [1.5.59] - 2026-06-17
 ### Added
