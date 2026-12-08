@@ -213,6 +213,54 @@ env:
 
 
 # ---------------------------------------------------------------------------
+# flags.seed_opt_in must reach the stitching phase (get_seed_opt_in)
+# ---------------------------------------------------------------------------
+
+def _apply_with_flags(tmp_path, flags_yaml: str):
+    from src.modules.answer_file import load_answer_file, apply_answer_file
+    from src.utils.state import clear_metadata_cache
+
+    path = _write_config(tmp_path, f"""
+deploy_dir: {TEST_DEPLOY_DIR}
+selected_services:
+  - sonarr
+{flags_yaml}""")
+    clear_metadata_cache()
+    apply_answer_file(load_answer_file(path))
+
+
+def test_answer_file_seed_opt_in_false_disables_seeding(tmp_path, monkeypatch):
+    from src.apps import stitch_helpers
+
+    monkeypatch.setenv("DS_SEED_OPT_IN", "true")  # registers cleanup of the var apply_answer_file sets
+    monkeypatch.delenv("DS_SEED_OPT_IN")
+    _apply_with_flags(tmp_path, "flags:\n  seed_opt_in: false\n")
+    assert os.environ["DS_HEADLESS"] == "true"
+    assert stitch_helpers.get_seed_opt_in() is False
+
+
+def test_answer_file_seed_opt_in_true_enables_seeding(tmp_path, monkeypatch):
+    from src.apps import stitch_helpers
+
+    monkeypatch.setenv("DS_SEED_OPT_IN", "true")  # registers cleanup of the var apply_answer_file sets
+    monkeypatch.delenv("DS_SEED_OPT_IN")
+    _apply_with_flags(tmp_path, "flags:\n  seed_opt_in: true\n")
+    assert stitch_helpers.get_seed_opt_in() is True
+
+
+def test_answer_file_seed_opt_in_unset_still_seeds(tmp_path, monkeypatch):
+    from src.apps import stitch_helpers
+
+    monkeypatch.setenv("DS_SEED_OPT_IN", "true")  # registers cleanup of the var apply_answer_file sets
+    monkeypatch.delenv("DS_SEED_OPT_IN")
+    _apply_with_flags(tmp_path, "")
+    assert stitch_helpers.get_seed_opt_in() is True
+    stitch_helpers._seed_opt_in_cache = None
+    _apply_with_flags(tmp_path, "flags:\n  auto_install: false\n")
+    assert stitch_helpers.get_seed_opt_in() is True
+
+
+# ---------------------------------------------------------------------------
 # --generate-config round trip
 # ---------------------------------------------------------------------------
 

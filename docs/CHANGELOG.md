@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Fixed
+- **[Unattended]** `flags.seed_opt_in` in an answer file is now honoured (`false` skips the indexer/list seeding); when the flag is absent installs still seed.
+
 ## [1.5.59] - 2026-06-17
 ### Added
 - **[Apps Registry]** Integrated the Ryujinx LDN Matchmaking & Relay Server (`ryujinx-ldn`) to support headless multiplayer Smash Ultimate game hosting.

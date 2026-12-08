@@ -45,7 +45,8 @@ class AnswerFileEnv(BaseModel):
 class AnswerFileFlags(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    seed_opt_in: bool = False
+    # None = not stated in the file: seed, same as a headless run always did.
+    seed_opt_in: Optional[bool] = None
     skip_sections: List[str] = []
     auto_install: bool = False
 
@@ -155,8 +156,16 @@ def apply_answer_file(answer: AnswerFile) -> str:
     metadata = get_metadata()
     metadata["selected_services"] = selected_services
     metadata["tier"] = "config"
-    metadata["seed_opt_in"] = bool(answer.flags.seed_opt_in)
+    if answer.flags.seed_opt_in is not None:
+        metadata["seed_opt_in"] = bool(answer.flags.seed_opt_in)
     set_metadata(metadata)
+
+    # Headless runs always seed unless the answer is recorded up front, so
+    # hand an explicit flags.seed_opt_in to the stitching phase (the same
+    # hand-off the GUI's seed checkbox uses).
+    if answer.flags.seed_opt_in is not None:
+        from src.apps.stitch_helpers import set_seed_opt_in
+        set_seed_opt_in(answer.flags.seed_opt_in)
 
     from src.utils.state import clear_metadata_cache
     clear_metadata_cache()
@@ -248,7 +257,7 @@ def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, en
     lines.append(f"  http_username: {env_or('HTTP_USERNAME', 'admin')}")
     lines.append("  http_password: generate  # or set a plaintext password here")
     lines.append("flags:")
-    lines.append(f"  seed_opt_in: {str(bool(metadata.get('seed_opt_in', False))).lower()}")
+    lines.append(f"  seed_opt_in: {str(bool(metadata.get('seed_opt_in', True))).lower()}")
     lines.append("  skip_sections: []")
     lines.append("  auto_install: false  # if true, auto-installs Docker/WSL2 without prompting")
     lines.append("")
