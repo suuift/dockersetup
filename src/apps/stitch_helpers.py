@@ -6,8 +6,12 @@ prowlarr.py / sonarr.py / radarr.py / lidarr.py / mylar.py /
 qbittorrent.py / qbittorrent_vpn.py / sabnzbd.py. Behavior-preserving refactor
 plus idempotency (GET-before-POST) and post-link /test verification.
 """
+import base64
+import hashlib
 import os
 import re
+import subprocess
+import time
 from src.utils.logger import write_log
 from src.utils.redaction import redact_secrets
 
@@ -16,6 +20,32 @@ from src.utils.redaction import redact_secrets
 # instead, so this fallback credential attempt may simply fail there - see
 # the stitch_failures message pointing the user at `docker logs <container>`.
 LEGACY_QBIT_DEFAULT_PASSWORD = "adminadmin"
+
+# Written next to qBittorrent's config the first time we seed the web-UI
+# credentials. qBittorrent rewrites qBittorrent.conf on every exit (comments
+# included), so the marker lives in a separate file; once it exists we never
+# seed again, whatever the user later does to the conf.
+QBIT_SEED_MARKER = ".dockersetup-qbit-seeded"
+
+# linuxserver/qbittorrent copies this file (/defaults/qBittorrent.conf) into
+# /config/qBittorrent/ only when the file is missing, so a seeded conf has to
+# carry the same defaults.
+_QBIT_DEFAULT_CONF = r"""[AutoRun]
+enabled=false
+program=
+
+[LegalNotice]
+Accepted=true
+
+[Preferences]
+Connection\UPnP=false
+Connection\PortRangeMin=6881
+Downloads\SavePath=/downloads/
+Downloads\ScanDirsV2=@Variant(\0\0\0\x1c\0\0\0\0)
+Downloads\TempPath=/downloads/incomplete/
+WebUI\Address=*
+WebUI\ServerDomains=*
+"""
 
 # PVR apps that share the same downloadclient / importlist / rootfolder API
 # shape used by the helpers below. Mylar has its own, sufficiently different
@@ -383,7 +413,110 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
         run_link_test(test_url, test_payload, rest_invoker, f"{client_name} -> {app}")
 
 
-def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: str, client_name: str):
+def qbittorrent_pbkdf2(password: str, salt: bytes = None) -> str:
+    r"""qBittorrent's `WebUI\Password_PBKDF2` payload: base64(salt):base64(key)
+    from PBKDF2-HMAC-SHA512, 100000 iterations, 16-byte salt, 64-byte key
+    (qBittorrent src/base/utils/password.cpp)."""
+    if salt is None:
+        salt = os.urandom(16)
+    key = hashlib.pbkdf2_hmac("sha512", password.encode("utf-8"), salt, 100000, 64)
+    return base64.b64encode(salt).decode("ascii") + ":" + base64.b64encode(key).decode("ascii")
+
+
+def _qbit_conf_path(config_dir: str) -> str:
+    return os.path.join(config_dir, "qBittorrent", "qBittorrent.conf")
+
+
+def qbittorrent_seed_needed(config_dir: str) -> bool:
+    """True only while the web-UI credentials are still ours to seed: we have
+    not seeded before (marker) and the conf holds no password yet. Anything
+    else means the user (or an earlier run) owns the credentials."""
+    if os.path.exists(os.path.join(config_dir, QBIT_SEED_MARKER)):
+        return False
+    conf = _qbit_conf_path(config_dir)
+    if not os.path.exists(conf):
+        return True
+    with open(conf, "r", encoding="utf-8", errors="replace") as f:
+        # Password_ha1 is the legacy password format; a conf that still has one
+        # also belongs to a user.
+        return not any(line.startswith(("WebUI\\Password_PBKDF2=", "WebUI\\Password_ha1="))
+                       for line in f.read().splitlines())
+
+
+def seed_qbittorrent_credentials(config_dir: str, username: str, password: str) -> str:
+    r"""Writes `WebUI\Username` and `WebUI\Password_PBKDF2` into
+    <config_dir>/qBittorrent/qBittorrent.conf so the web UI starts with a known
+    login instead of a random one printed to `docker logs`. The container must
+    not be running (qBittorrent rewrites the conf on exit).
+
+    Returns "seeded", "marker" (we seeded before) or "user-managed" (the conf
+    already has a password). The latter two never touch any file."""
+    if os.path.exists(os.path.join(config_dir, QBIT_SEED_MARKER)):
+        return "marker"
+    if not qbittorrent_seed_needed(config_dir):
+        return "user-managed"
+
+    conf = _qbit_conf_path(config_dir)
+    cred_lines = [
+        "WebUI\\Username=" + username,
+        'WebUI\\Password_PBKDF2="@ByteArray(' + qbittorrent_pbkdf2(password) + ')"',
+    ]
+    os.makedirs(os.path.dirname(conf), exist_ok=True)
+
+    if os.path.exists(conf):
+        with open(conf, "r", encoding="utf-8", newline="") as f:
+            raw = f.read()
+        nl = "\r\n" if "\r\n" in raw else "\n"
+        lines = [l for l in raw.split(nl) if not l.startswith("WebUI\\Username=")]
+        if "[Preferences]" in lines:
+            at = lines.index("[Preferences]") + 1
+            lines[at:at] = cred_lines
+        else:
+            if lines and lines[-1] == "":
+                lines.pop()
+            lines += ["", "[Preferences]"] + cred_lines + [""]
+        text = nl.join(lines)
+    else:
+        text = _QBIT_DEFAULT_CONF + "\n".join(cred_lines) + "\n"
+
+    tmp = conf + ".dockersetup.tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.replace(tmp, conf)
+    with open(os.path.join(config_dir, QBIT_SEED_MARKER), "w", encoding="utf-8") as f:
+        f.write("qBittorrent web-UI credentials were seeded by dockersetup; it will not touch them again.\n")
+    return "seeded"
+
+
+def _docker_lifecycle(action: str, container: str) -> bool:
+    """`docker stop|start <container>` through the shared subprocess boundary."""
+    try:
+        from src.utils.paths import get_clean_env
+        proc = subprocess.run(["docker", action, container], capture_output=True, text=True,
+                              timeout=120, env=get_clean_env())
+        return proc.returncode == 0
+    except Exception as e:
+        write_log(f"docker {action} {container} failed: {str(e)}", level="DEBUG")
+        return False
+
+
+def _seed_qbittorrent_with_restart(container: str, config_dir: str, username: str, password: str) -> bool:
+    """Stop the (already running) container, seed its conf, start it again.
+    The container is always started again once it was stopped, even when
+    seeding fails."""
+    if not _docker_lifecycle("stop", container):
+        return False
+    seeded = False
+    try:
+        seeded = seed_qbittorrent_credentials(config_dir, username, password) == "seeded"
+    except Exception as e:
+        write_log(f"qBittorrent: could not seed credentials in {config_dir}: {str(e)}", level="WARN")
+    started = _docker_lifecycle("start", container)
+    return seeded and started
+
+
+def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: str, client_name: str,
+                       deploy_dir: str = None, seed_credentials: bool = False):
     """
     Shared qBittorrent stitching used by both qbittorrent.py and
     qbittorrent_vpn.py (the two are ~95% identical): secures the web UI
@@ -394,70 +527,133 @@ def stitch_qbittorrent(app, keys: dict, rest_invoker, results: list, qbit_host: 
     import json
     import requests
 
-    if app.key not in keys:
-        return
-
     metadata = get_metadata()
     selected = metadata.get("selected_services", [])
+    # qBittorrent has no API key (auto_configure.KEYLESS_APPS), so it never
+    # appears in `keys`; gate on the selection instead.
+    if app.key not in selected:
+        return
     sso_enabled = any(provider in selected for provider in ["authelia", "authentik"])
     tier = os.getenv("DEPLOY_TIER", "1")
     http_user = os.getenv("HTTP_USERNAME", "admin")
     http_pass = os.getenv("HTTP_PASSWORD", "")
 
-    if sso_enabled:
-        write_log("Skipping qBittorrent credentials injection (delegated to SSO gateway).", level="DEBUG")
-        results.append("qBittorrent configured with default credentials (delegated to SSO gateway)")
-    elif tier == "1":
-        write_log("Skipping qBittorrent credentials injection for minimal installation.", level="DEBUG")
-        results.append("qBittorrent configured with default credentials")
-    else:
-        qbit_port = resolve_port(app.key, app.port)
+    # Only the management-credential change itself is skipped with SSO or the
+    # minimal tier (the gateway / minimal install owns access). The login check
+    # and first-boot seeding still run, because the download-client link needs a
+    # credential that really works.
+    secure_webui = not sso_enabled and tier != "1"
+    qbit_port = resolve_port(app.key, app.port)
+    if secure_webui:
         write_step(f"Injecting Authentication for {app.name}...")
+    else:
+        write_log("Not changing qBittorrent management credentials "
+                  "(delegated to the SSO gateway / minimal installation); verifying the login for the link.",
+                  level="DEBUG")
 
-        creds_to_try = [
-            {"u": http_user, "p": http_pass},
-            {"u": "admin", "p": LEGACY_QBIT_DEFAULT_PASSWORD},
-        ]
+    creds_to_try = [
+        {"u": http_user, "p": http_pass},
+        {"u": "admin", "p": LEGACY_QBIT_DEFAULT_PASSWORD},
+    ]
 
-        login_success = False
-        qbit_session = requests.Session()
+    qbit_session = requests.Session()
 
-        for cred in creds_to_try:
-            try:
-                payload = {"username": cred["u"], "password": cred["p"]}
-                res = qbit_session.post(
-                    f"http://localhost:{qbit_port}/api/v2/auth/login",
-                    data=payload,
-                    timeout=5,
-                    verify=False,
-                )
-                if res.text.strip() == "Ok.":
-                    login_success = True
-                    break
-            except Exception:
-                pass
+    # Keyless apps are not waited for during key extraction, so give the
+    # web UI time to come up before judging the login.
+    try:
+        from src.modules.auto_configure import wait_for_service
+        wait_for_service(qbit_host, qbit_port, max_timeout_seconds=120)
+    except Exception as e:
+        write_log(f"qBittorrent: readiness wait failed: {str(e)}", level="DEBUG")
 
-        if login_success:
-            try:
-                prefs = {"web_ui_username": http_user, "web_ui_password": http_pass}
-                qbit_session.post(
-                    f"http://localhost:{qbit_port}/api/v2/app/setPreferences",
-                    data={"json": json.dumps(prefs)},
-                    timeout=5,
-                    verify=False,
-                )
-                results.append("Secured qBittorrent with management credentials")
-            except Exception as e:
-                write_log(f"Failed to set qBittorrent preferences: {str(e)}", level="WARN")
-        else:
-            record_failure(
-                f"{app.name}: could not log in with configured or legacy default (admin/adminadmin) "
-                f"credentials. Check `docker logs {qbit_host}` for a generated first-boot password "
-                f"and set HTTP_PASSWORD accordingly, or configure it manually."
+    def _try_logins(attempts: int = 1):
+        """The (user, password) that logs in, or None."""
+        for attempt in range(attempts):
+            for cred in creds_to_try:
+                try:
+                    payload = {"username": cred["u"], "password": cred["p"]}
+                    res = qbit_session.post(
+                        f"http://localhost:{qbit_port}/api/v2/auth/login",
+                        data=payload,
+                        timeout=5,
+                        verify=False,
+                    )
+                    if res.text.strip() == "Ok.":
+                        return cred["u"], cred["p"]
+                except Exception:
+                    pass
+            if attempt + 1 < attempts:
+                time.sleep(3)
+        return None
+
+    # The credential that is verified to work right now; the PVR link uses
+    # exactly this and nothing else.
+    effective = _try_logins()
+
+    # First boot: neither the configured nor the legacy password works
+    # because the image printed a random temporary one to `docker logs`.
+    # Seed our known credentials into the conf (stop -> write -> start;
+    # qBittorrent rewrites its conf on exit) unless the user already owns
+    # them. Marker-gated, so this happens at most once per config dir.
+    if effective is None and seed_credentials and deploy_dir and http_pass:
+        config_dir = os.path.join(deploy_dir, "appdata", qbit_host, "config")
+        try:
+            needed = qbittorrent_seed_needed(config_dir)
+        except Exception as e:
+            write_log(f"qBittorrent: could not inspect {config_dir}: {str(e)}", level="WARN")
+            needed = False
+        if needed:
+            write_log(f"qBittorrent: seeding web-UI credentials into {config_dir}", level="INFO")
+            if _seed_qbittorrent_with_restart(qbit_host, config_dir, http_user, http_pass):
+                effective = _try_logins(attempts=10)
+
+    secured = False
+    if effective is not None and secure_webui:
+        try:
+            prefs = {"web_ui_username": http_user, "web_ui_password": http_pass}
+            qbit_session.post(
+                f"http://localhost:{qbit_port}/api/v2/app/setPreferences",
+                data={"json": json.dumps(prefs)},
+                timeout=5,
+                verify=False,
             )
+            secured = True
+        except Exception as e:
+            write_log(f"Failed to set qBittorrent preferences: {str(e)}", level="WARN")
+        # Whatever happened above, link with the login that works afterwards.
+        # No fallback to the earlier credential: if setPreferences changed the
+        # password it is stale, and linking with it would store a dead login in
+        # the PVRs. None here means the link is skipped (Action Needed below).
+        effective = _try_logins()
+        if secured and effective is not None:
+            results.append("Secured qBittorrent with management credentials")
+    elif effective is not None:
+        results.append("qBittorrent web-UI login verified for the download-client link")
 
-    link_user = http_user if not sso_enabled and tier != "1" else "admin"
-    link_pass = http_pass if not sso_enabled and tier != "1" else LEGACY_QBIT_DEFAULT_PASSWORD
+    if effective is None and secured:
+        # setPreferences was sent and the login afterwards fails: the change
+        # may or may not have applied, so the stale credential is not an answer.
+        # "docker logs" keeps verify_deploy classifying this as Action Needed.
+        record_failure(
+            f"{app.name}: the management credentials were sent to qBittorrent, but logging in again failed, "
+            f"so the Sonarr/Radarr/Lidarr download-client link was skipped. The credential change may "
+            f"have applied: try logging in to the web UI with HTTP_USERNAME/HTTP_PASSWORD from .env. "
+            f"If that fails, check `docker logs {qbit_host}` for a generated password, then add "
+            f"{app.name} as a download client in Sonarr/Radarr/Lidarr manually."
+        )
+        return
+
+    if effective is None:
+        record_failure(
+            f"{app.name}: could not log in with configured or legacy default (admin/adminadmin) "
+            f"credentials, so the Sonarr/Radarr/Lidarr download-client link was skipped. "
+            f"Check `docker logs {qbit_host}` for a generated first-boot password "
+            f"and set HTTP_PASSWORD accordingly, or configure it and add {app.name} as a "
+            f"download client in Sonarr/Radarr/Lidarr manually."
+        )
+        return
+
+    link_user, link_pass = effective
 
     link_download_client_to_pvrs(
         client_name=client_name,

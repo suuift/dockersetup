@@ -48,6 +48,7 @@ def _probes(monkeypatch, running=True, http=True):
     "qbittorrent: temporary password printed in docker logs",
     "seerr: settings API requires first sign-in",
     "prowlarr: failed to seed free indexer 1337x",
+    "plex: PLEX_TOKEN not set - library auto-creation was skipped",
 ])
 def test_is_action_needed_known_markers(msg):
     assert vd._is_action_needed(msg) is True
@@ -217,6 +218,29 @@ def test_failure_attribution_arrow_form(monkeypatch):
     md = {"auto_config_failures": ["radarr -> prowlarr: sync failed"]}
     assert vd.verify_service("radarr", "7878", md)["status"] == vd.STATUS_WARN
     assert vd.verify_service("prowlarr", "9696", md)["status"] == vd.STATUS_OK
+
+
+def test_failure_attribution_is_an_exact_app_match_not_a_prefix(monkeypatch):
+    """"qBittorrent-VPN: ..." starts with "qbittorrent" but belongs to qbittorrent-vpn."""
+    _probes(monkeypatch)
+    md = {"auto_config_failures": ["qBittorrent-VPN: could not log in"]}
+    assert vd.verify_service("qbittorrent", "8081", md)["status"] == vd.STATUS_OK
+    assert vd.verify_service("qbittorrent-vpn", "8081", md)["status"] == vd.STATUS_WARN
+    md = {"auto_config_failures": ["Qbittorrent: could not log in"]}
+    assert vd.verify_service("qbittorrent", "8081", md)["status"] == vd.STATUS_WARN
+    assert vd.verify_service("qbittorrent-vpn", "8081", md)["status"] == vd.STATUS_OK
+
+
+@pytest.mark.parametrize("svc,msg", [
+    ("jellyfin", "Jellyfin library 'Movies': creation failed (boom)"),
+    ("plex", "Plex library 'TV': creation failed (boom)"),
+    ("npm plus (+goaccess)", "npm plus: failed to create proxy host a.b (boom)"),
+    ("sonarr", "sonarr: live service rejected its API key even after refresh and restart"),
+], ids=["jellyfin-library", "plex-library", "npm-plus", "key-form"])
+def test_failure_attribution_keeps_the_real_message_forms(monkeypatch, svc, msg):
+    _probes(monkeypatch)
+    assert vd.verify_service(svc, "1234", {"auto_config_failures": [msg]})["status"] == vd.STATUS_WARN
+    assert vd.verify_service("unrelated", "1234", {"auto_config_failures": [msg]})["status"] == vd.STATUS_OK
 
 
 # ---------------------------------------------------------------------------

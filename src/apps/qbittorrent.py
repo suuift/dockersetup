@@ -30,5 +30,6 @@ class QbittorrentApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.apps.stitch_helpers import stitch_qbittorrent
         results = []
-        stitch_qbittorrent(self, keys, rest_invoker, results, qbit_host="qbit", client_name=self.name)
+        stitch_qbittorrent(self, keys, rest_invoker, results, qbit_host="qbit", client_name=self.name,
+                           deploy_dir=deploy_dir, seed_credentials=True)
         return results
