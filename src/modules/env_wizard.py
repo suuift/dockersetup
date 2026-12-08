@@ -416,7 +416,7 @@ def detect_puid_pgid() -> tuple:
         fallback_gid = "1000"
     return os.environ.get("SUDO_UID", fallback_uid), os.environ.get("SUDO_GID", fallback_gid)
 
-def select_timezone_interactive(detected_tz: str) -> str:
+def select_timezone_interactive(detected_tz: str, existing_tz: str = "") -> str:
     # Normalize None / "None" input
     if not detected_tz or detected_tz == "None":
         detected_tz = "UTC"
@@ -427,6 +427,9 @@ def select_timezone_interactive(detected_tz: str) -> str:
             return tz_override
 
     if os.getenv("DS_HEADLESS") == "true":
+        # A re-run keeps the zone already in the .env; detection is the fallback.
+        if existing_tz:
+            return existing_tz
         if detected_tz == "UTC":
             try:
                 utc_now = datetime.datetime.now(datetime.timezone.utc)
@@ -555,13 +558,21 @@ def configure_environment() -> bool:
 
     # Timezone detection
     detected_tz = detect_timezone()
-    tz = select_timezone_interactive(detected_tz)
+    headless = os.getenv("DS_HEADLESS") == "true"
+
+    def headless_default(key: str, builtin: str) -> str:
+        """Headless default for a prompt: the value already in .env, then the built-in one."""
+        return (existing_env.get(key) or builtin) if headless else builtin
+
+    tz = select_timezone_interactive(detected_tz, existing_env.get("TZ", "") if headless else "")
     default_puid, default_pgid = detect_puid_pgid()
+    default_puid = headless_default("PUID", default_puid)
+    default_pgid = headless_default("PGID", default_pgid)
     puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
     pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
 
     # Management Credentials
-    http_user = get_validated_input("Management Username", "admin", env_override_key="ANSWER_ENV_HTTP_USERNAME")
+    http_user = get_validated_input("Management Username", headless_default("HTTP_USERNAME", "admin"), env_override_key="ANSWER_ENV_HTTP_USERNAME")
 
     if os.getenv("DS_HEADLESS") == "true":
         answer_pass = os.environ.get("ANSWER_ENV_HTTP_PASSWORD") if os.getenv("ANSWER_FILE_MODE") == "true" else None
@@ -603,6 +614,7 @@ def configure_environment() -> bool:
     docker_dir = resolve_path_slash(deploy_dir)
     write_log(f"Docker Directory: {docker_dir}")
     default_drive_pool = "D:/Media" if platform.system() == "Windows" else resolve_path_slash(os.path.expanduser("~/media"))
+    default_drive_pool = headless_default("DATADRIVE", default_drive_pool)
     drive_pool = resolve_path_slash(get_validated_input("Media folder directory", default_drive_pool, env_override_key="ANSWER_ENV_DATADRIVE"))
 
     # File browser extra mounts (Edge Case 16)
@@ -719,7 +731,8 @@ def configure_environment() -> bool:
 
                     # A secret already in .env (API key, token, VPN key) is kept on a
                     # re-run instead of being reset to the field's blank default.
-                    if is_secret and existing_env.get(field_name):
+                    # Headless runs (--defaults, answer file) keep non-secret settings too.
+                    if existing_env.get(field_name) and (is_secret or headless):
                         default_val = existing_env[field_name]
 
                     answer_val = answer_env_override(field_name)
