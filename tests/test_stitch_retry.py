@@ -165,3 +165,72 @@ def test_test_mode_default_does_not_sleep(stitch_env, monkeypatch):
 
     assert flaky.calls == 2
     assert slept == []
+
+
+# --- the 30 s wait: visible at normal verbosity, interruptible by Cancel ----
+
+
+def _run_cancellable(should_cancel, delay=5):
+    sleeps = []
+    assert auto_configure.auto_stitch_services(
+        retry_delay=delay, sleep=sleeps.append, should_cancel=should_cancel) is True
+    return sleeps, get_metadata()["auto_config_failures"]
+
+
+def test_retry_notice_is_a_plain_info_line_visible_at_normal_verbosity(stitch_env, tmp_path):
+    from src.utils.logger import is_verbose_log_line
+    stitch_env.install(FakeApp("sonarr", ["record", "ok"]))
+
+    _run()
+
+    lines = [ln for ln in (tmp_path / "_logs" / "setup.log").read_text(encoding="utf-8").splitlines()
+             if "Retrying stitching" in ln]
+    assert len(lines) == 1
+    assert "in 7 s" in lines[0] and "sonarr" in lines[0]
+    assert not is_verbose_log_line(lines[0])  # not a ">>" step / DEBUG line the GUI hides
+
+
+def test_wait_is_sliced_into_seconds_when_cancellable(stitch_env):
+    flaky = FakeApp("sonarr", ["record", "ok"])
+    stitch_env.install(flaky)
+
+    sleeps, failures = _run_cancellable(lambda: False, delay=3)
+
+    assert sleeps == [1, 1, 1]
+    assert flaky.calls == 2 and failures == []
+
+
+def test_cancel_during_the_wait_skips_the_retry(stitch_env):
+    stuck = FakeApp("sonarr", ["record", "ok"])
+    stitch_env.install(stuck)
+    polls = []
+
+    def should_cancel():
+        polls.append(1)
+        return len(polls) > 2  # pressed during the third second
+
+    sleeps, failures = _run_cancellable(should_cancel, delay=30)
+
+    assert sleeps == [1, 1]  # interrupted long before 30 s
+    assert stuck.calls == 1  # no retry
+    assert failures == ["sonarr: link to prowlarr failed"]  # first-pass failure is still reported once
+
+
+def test_cancel_between_retried_apps_stops_the_remaining_retries(stitch_env):
+    a = FakeApp("sonarr", ["record", "ok"])
+    b = FakeApp("radarr", ["record", "ok"])
+    stitch_env.install(a, b)
+
+    _, failures = _run_cancellable(lambda: a.calls >= 2, delay=0)
+
+    assert a.calls == 2 and b.calls == 1
+    assert failures == ["radarr: link to prowlarr failed"]
+
+
+def test_cancel_flag_is_ignored_when_nothing_needs_a_retry(stitch_env):
+    good = FakeApp("sonarr", ["ok"])
+    stitch_env.install(good)
+
+    sleeps, failures = _run_cancellable(lambda: True)
+
+    assert sleeps == [] and good.calls == 1 and failures == []
