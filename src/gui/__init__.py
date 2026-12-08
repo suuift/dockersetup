@@ -54,7 +54,7 @@ from src.modules.deploy_start import deploy_stacks
 from src.modules.auto_configure import auto_stitch_services
 from src.modules.env_wizard import (
     COMMON_ZONES, detect_timezone, new_random_password, read_env_file, existing_secret,
-    fill_blank_secrets, secrets_missing_from, quote_env_value,
+    secrets_missing_from, quote_env_value,
 )
 
 # Import modular frames
@@ -112,7 +112,6 @@ def write_env_file(env_path: str, env_vars: dict) -> None:
     """
     env_vars = dict(env_vars)
     existing = read_env_file(env_path)
-    fill_blank_secrets(env_vars, existing)
     env_vars.update(secrets_missing_from(env_vars, existing))
     formatted = {}
     for k, v in env_vars.items():
@@ -650,9 +649,9 @@ class DockerSetupGUI(ctk.CTk):
 
         # Secrets already in the deployment's .env win over generated ones and
         # over stale metadata (the user may have edited .env, or metadata may
-        # be lost); a value typed in the form still wins over both.
+        # be lost); a value typed in the form still wins over both (a secret
+        # field the user blanked is a deliberate clear and stays blank).
         existing_env = read_env_file(os.path.join(deploy_path, ".env"))
-        fill_blank_secrets(env_dict, existing_env)
 
         if not env_dict.get("HTTP_PASSWORD"):
             env_dict["HTTP_PASSWORD"] = existing_secret(existing_env, "HTTP_PASSWORD") or new_random_password()

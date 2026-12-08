@@ -129,16 +129,6 @@ def is_secret_name(name: str) -> bool:
         return is_secret_field(name, {})
     return False
 
-def fill_blank_secrets(env_vars: dict, existing_env: dict) -> list:
-    """Sets every blank secret-named entry of `env_vars` to the value already
-    in the .env. Returns the keys it filled."""
-    filled = []
-    for key, value in env_vars.items():
-        if not str(value or "").strip() and is_secret_name(key) and existing_env.get(key):
-            env_vars[key] = existing_env[key]
-            filled.append(key)
-    return filled
-
 # Non-secret keys that belong to a secret and must survive with it: the NPM
 # admin login is meaningless without its email.
 CARRIED_WITH_SECRETS = {"NPM_ADMIN_EMAIL"}

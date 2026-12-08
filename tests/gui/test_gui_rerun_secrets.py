@@ -50,14 +50,25 @@ def test_hand_edited_env_beats_stale_metadata(tk_root, make_controller, isolated
     assert env["KOPIA_PASSWORD"] == "old-kopia"
 
 
-def test_blank_secret_form_field_keeps_existing_value(tk_root, make_controller, isolated_deploy):
-    _write_env(isolated_deploy, NOTIFIARR_API_KEY="nkey", SERVER_NAME="old-name")
+def test_secret_form_field_the_user_blanked_is_cleared(tk_root, make_controller, isolated_deploy):
+    """The form is prefilled from .env, so a blank secret field is a deliberate
+    clear: it must not be refilled from the old value. Secrets the form did not
+    show are still carried (next test)."""
+    _write_env(isolated_deploy, NOTIFIARR_API_KEY="nkey", SERVER_NAME="old-name", MONGO_PASS="old-mongo")
     ctl = make_controller({"HTTP_PASSWORD": Entry("pw"), "NOTIFIARR_API_KEY": Entry(""),
                            "SERVER_NAME": Entry("")})
     deploy(tk_root, ctl)
     env = _env(isolated_deploy)
-    assert env["NOTIFIARR_API_KEY"] == "nkey"
-    assert env["SERVER_NAME"] == ""  # not a secret: the form value is used as before
+    assert env["NOTIFIARR_API_KEY"] == ""
+    assert env["SERVER_NAME"] == ""
+    assert env["MONGO_PASS"] == "old-mongo"  # not on the form: kept
+
+
+def test_blank_http_password_still_keeps_the_existing_one(tk_root, make_controller, isolated_deploy):
+    _write_env(isolated_deploy, HTTP_PASSWORD="old-http")
+    ctl = make_controller({"HTTP_PASSWORD": Entry("")})
+    deploy(tk_root, ctl)
+    assert _env(isolated_deploy)["HTTP_PASSWORD"] == "old-http"
 
 
 def test_value_typed_in_the_form_wins_over_env(tk_root, make_controller, isolated_deploy):
