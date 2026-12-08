@@ -54,7 +54,7 @@ from src.modules.deploy_start import deploy_stacks
 from src.modules.auto_configure import auto_stitch_services
 from src.modules.env_wizard import (
     COMMON_ZONES, detect_timezone, new_random_password, read_env_file, existing_secret,
-    fill_blank_secrets, secrets_missing_from,
+    fill_blank_secrets, secrets_missing_from, quote_env_value,
 )
 
 # Import modular frames
@@ -95,9 +95,7 @@ def format_env_line(key, value) -> str:
     value = "" if value is None else str(value)
     if any(c in value for c in ("\n", "\r", "\x00")):
         raise ValueError(f"Value for {key} contains a newline or control character and cannot be written to .env")
-    if value != value.strip() or value[:1] in ("'", '"') or " #" in value:
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-        value = f'"{escaped}"'
+    value = quote_env_value(value)
     return f"{key}={value}\n"
 
 

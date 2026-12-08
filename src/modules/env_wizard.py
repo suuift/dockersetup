@@ -56,18 +56,38 @@ def new_random_password(length: int = 24) -> str:
     chars = string.ascii_letters + string.digits + "!@#_-"
     return "".join(secrets.choice(chars) for _ in range(length))
 
+def unquote_env_value(raw: str) -> str:
+    """Real value of a .env right-hand side: a double-quoted value loses its
+    quotes and its backslash escapes (what format_env_line writes); a
+    single-quoted value loses its quotes; anything else is returned as is."""
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        return re.sub(r'\\(["\\])', r"\1", raw[1:-1])
+    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
+        return raw[1:-1]
+    return raw
+
+def quote_env_value(value: str) -> str:
+    """Inverse of unquote_env_value: wraps (and escapes) a value that a dotenv
+    parser would misread when unquoted (leading quote, surrounding
+    whitespace, ` #` comment marker); other values are returned unchanged."""
+    if value != value.strip() or value[:1] in ("'", '"') or " #" in value:
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return value
+
 def read_env_file(file_path: str) -> dict:
     """Parse an existing .env into {key: value} (last occurrence wins). Returns
     {} when the file is missing or unreadable; never raises. Values are
-    returned as stored (quotes are not interpreted) so they can be written
-    back verbatim."""
+    returned unquoted and unescaped (the real secret), so callers re-quote
+    them on write (quote_env_value / format_env_line) and the form shows the
+    password, not its quoted spelling."""
     values = {}
     try:
         with open(file_path, "r", encoding="utf-8") as f:
             for line in f:
                 match = re.match(r"^([^=#\s][^=]*)=(.*?)\r?\n?$", line)
                 if match:
-                    values[match.group(1).strip()] = match.group(2)
+                    values[match.group(1).strip()] = unquote_env_value(match.group(2))
     except OSError:
         return {}
     return values
@@ -680,7 +700,9 @@ def configure_environment() -> bool:
             return True
 
     write_log("Writing environment variables...", level="DEBUG")
-    save_env_vars(vars_dict, file_path=env_file)
+    # Values are stored dotenv-safe (quoted when needed) so read_env_file's
+    # unquoting round-trips them on the next run.
+    save_env_vars({k: quote_env_value(str(v)) for k, v in vars_dict.items()}, file_path=env_file)
 
     # Restrict permissions (Edge Case 7 - Windows NTFS icacls, Linux POSIX chmod).
     # save_env_vars() already applies this via state.restrict_file_permissions(),

@@ -556,3 +556,11 @@ def test_save_env_secret_beats_stale_metadata_and_typed_value_beats_env(saver, t
     _, md = saver({"KOPIA_PASSWORD": SimpleNamespace(get=lambda: "typed")})
     assert md["env_vars"]["MYSQL_ROOT_PASSWORD"] == "from-env"
     assert md["env_vars"]["KOPIA_PASSWORD"] == "typed"
+
+
+def test_form_prefills_quoted_secret_without_its_quotes(make_frame, tmp_path):
+    """The GUI writes ` #` passwords quoted; the form must show the password,
+    not the quoted spelling, or every deploy adds a quote layer."""
+    (tmp_path / ".env").write_text('HTTP_PASSWORD="pw #1"\n', encoding="utf-8")
+    frame, _ = make_frame(selected={"fakeapp"}, saved_env={})
+    assert frame.env_entries["HTTP_PASSWORD"].get() == "pw #1"
