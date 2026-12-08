@@ -241,7 +241,10 @@ def test_jellyfin_wizard_runs_before_seerr_stitching(tmp_path, monkeypatch):
     monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "_logs"))
     monkeypatch.setenv("TEST_MODE", "false")
     monkeypatch.setenv("HTTP_PASSWORD", "pw")
-    monkeypatch.delenv("JELLYFIN_KEY", raising=False)
+    # The code under test writes JELLYFIN_KEY into os.environ itself; setenv then
+    # delenv makes monkeypatch remove it again at teardown.
+    monkeypatch.setenv("JELLYFIN_KEY", "x")
+    monkeypatch.delenv("JELLYFIN_KEY")
     order = []
     monkeypatch.setattr("src.apps.loader.load_apps",
                         lambda: {"seerr": _SeerrProbe(order), "jellyfin": _JellyfinProbe(order)})
