@@ -135,3 +135,27 @@ def test_healthy_service_uses_no_budget_beyond_one_probe(world, monkeypatch):
     assert row["status"] == vd.STATUS_OK
     assert world.sleeps == []
     assert world.clock.now == PROBE_COST
+
+
+def test_retry_round_stops_probing_services_once_the_probe_deadline_passes_mid_round(world, monkeypatch):
+    monkeypatch.setattr(vd, "VERIFY_DEADLINE_SECONDS", 40, raising=False)
+    monkeypatch.setattr(vd, "_LOG_RESERVE_SECONDS", 10, raising=False)  # probes stop at t=30
+    names = ["a", "b", "c", "d"]
+    _fail_all(world, names)
+    world.probe_cost = 0
+    probed = []
+    inner = vd._probe
+
+    def counting_probe(svc, *a, **k):
+        probed.append(svc)
+        if len(probed) > len(names):  # first retry probe overruns the whole budget
+            world.probe_cost = 40
+        return inner(svc, *a, **k)
+
+    monkeypatch.setattr(vd, "_probe", counting_probe)
+
+    rows = vd.verify_services([(n, "1") for n in names], {})
+
+    assert probed == names + ["a"]  # b, c, d are not re-probed after the clock passed t=30
+    assert [r["status"] for r in rows] == [vd.STATUS_FAIL] * 4  # they keep their first result
+    assert world.clock.now <= 40 + 40  # bounded by the one overrunning probe, not by every service
