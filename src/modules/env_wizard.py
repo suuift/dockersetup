@@ -389,14 +389,28 @@ COMMON_ZONES = [
     "Pacific/Fiji"
 ]
 
+def _primary_gid(uid: int):
+    """The user's primary group from the passwd database, or None. Unlike
+    os.getgid() this ignores the effective group of the running process, which
+    `sg docker ...` / `newgrp docker` change to the docker group."""
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_gid
+    except (ImportError, KeyError, OSError):
+        return None
+
 def detect_puid_pgid() -> tuple:
     """(PUID, PGID) defaults for the containers: the invoking user when run
-    through sudo (SUDO_UID/SUDO_GID), otherwise the current user's uid/gid where
-    the OS has them (Linux/macOS), otherwise "1000". The one rule the CLI wizard,
-    the GUI form and the sample answer file share."""
+    through sudo (SUDO_UID/SUDO_GID), otherwise the current user's uid and
+    primary group (passwd database; os.getgid() only when that has no entry)
+    where the OS has them (Linux/macOS), otherwise "1000". The one rule the CLI
+    wizard, the GUI form and the sample answer file share."""
     if platform.system() != "Windows" and hasattr(os, "getuid"):
+        uid = os.environ.get("SUDO_UID")
+        uid = int(uid) if uid and uid.isdigit() else os.getuid()
+        primary = _primary_gid(uid)
         fallback_uid = str(os.getuid())
-        fallback_gid = str(os.getgid())
+        fallback_gid = str(primary if primary is not None else os.getgid())
     else:
         fallback_uid = "1000"
         fallback_gid = "1000"

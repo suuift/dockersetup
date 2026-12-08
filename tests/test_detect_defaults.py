@@ -5,12 +5,24 @@ sample answer file), the timezone is accepted without a confirm in headless and
 answer-file mode, and no prompt is needed for any of them. No docker, no prompts.
 """
 import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from src.modules import env_wizard
+
+
+class FakePwd:
+    """Stand-in for the pwd module: {uid: primary gid}."""
+    def __init__(self, table):
+        self.table = table
+
+    def getpwuid(self, uid):
+        if uid not in self.table:
+            raise KeyError(uid)
+        return SimpleNamespace(pw_gid=self.table[uid])
 
 
 @pytest.fixture(autouse=True)
@@ -25,12 +37,32 @@ def linux_user(monkeypatch):
     monkeypatch.setattr(env_wizard, "platform", SimpleNamespace(system=lambda: "Linux"))
     monkeypatch.setattr(os, "getuid", lambda: 4242, raising=False)
     monkeypatch.setattr(os, "getgid", lambda: 4343, raising=False)
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({4242: 4343}))
     monkeypatch.delenv("SUDO_UID", raising=False)
     monkeypatch.delenv("SUDO_GID", raising=False)
 
 
 def test_detect_puid_pgid_uses_current_user_on_linux(linux_user):
     assert env_wizard.detect_puid_pgid() == ("4242", "4343")
+
+
+def test_pgid_is_the_primary_group_not_the_effective_one_under_sg_docker(linux_user, monkeypatch):
+    """`sg docker ...` makes os.getgid() the docker group (999); the user's own
+    primary group (4343, from passwd) is what files should be owned by."""
+    monkeypatch.setattr(os, "getgid", lambda: 999, raising=False)
+    assert env_wizard.detect_puid_pgid() == ("4242", "4343")
+
+
+def test_pgid_falls_back_to_getgid_when_passwd_has_no_entry(linux_user, monkeypatch):
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({}))
+    monkeypatch.setattr(os, "getgid", lambda: 999, raising=False)
+    assert env_wizard.detect_puid_pgid() == ("4242", "999")
+
+
+def test_sudo_uid_without_sudo_gid_uses_that_users_primary_group(linux_user, monkeypatch):
+    monkeypatch.setenv("SUDO_UID", "1001")
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({1001: 1005, 4242: 4343}))
+    assert env_wizard.detect_puid_pgid() == ("1001", "1005")
 
 
 def test_detect_puid_pgid_prefers_sudo_invoker(linux_user, monkeypatch):

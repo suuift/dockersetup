@@ -10,6 +10,7 @@ substituted.
 import copy
 import os
 import platform
+import sys
 import tkinter as tk
 from types import SimpleNamespace
 
@@ -134,7 +135,8 @@ def test_gui_puid_pgid_follow_the_real_uid_gid_on_linux(make_frame, monkeypatch)
     monkeypatch.setattr(ef, "detect_puid_pgid", env_wizard.detect_puid_pgid)  # the real helper
     monkeypatch.setattr(env_wizard, "platform", SimpleNamespace(system=lambda: "Linux"))
     monkeypatch.setattr(os, "getuid", lambda: 4242, raising=False)
-    monkeypatch.setattr(os, "getgid", lambda: 4343, raising=False)
+    monkeypatch.setattr(os, "getgid", lambda: 999, raising=False)  # effective group under `sg docker`
+    monkeypatch.setitem(sys.modules, "pwd", SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_gid=4343)))
     monkeypatch.delenv("SUDO_UID", raising=False)
     monkeypatch.delenv("SUDO_GID", raising=False)
     frame, _ = make_frame()
