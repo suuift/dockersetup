@@ -146,6 +146,7 @@ def test_qc7_parent_does_not_ask_for_a_second_enter_after_the_rerun(monkeypatch,
     monkeypatch.setattr(dockersetup, "get_deployment_dir_interactive", lambda *a, **k: str(tmp_path))
     monkeypatch.setattr(dockersetup, "get_metadata", lambda: {})
     monkeypatch.setattr(dockersetup, "set_log_path", lambda *a, **k: None)
+    monkeypatch.setattr(dockersetup, "write_log", lambda *a, **k: None)  # clear=True would reset the shared logger state
     monkeypatch.setattr(dockersetup.questionary, "text", lambda *a, **k: MagicMock(ask=lambda: "1"))
     monkeypatch.setattr(preflight, "run_system_preflight", preflight._continue_with_docker_group)
     asked = []
