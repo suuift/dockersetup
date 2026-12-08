@@ -27,7 +27,7 @@ class ProwlarrApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log, write_step
         from src.utils.state import get_metadata
-        from src.apps.stitch_helpers import get_existing_items, get_existing_names, resolve_port, get_seed_opt_in, record_failure, run_link_test
+        from src.apps.stitch_helpers import get_existing_items, get_existing_names, resolve_port, get_seed_opt_in, record_failure, run_link_test, is_retry_pass
         import os
         results = []
         if self.key in keys:
@@ -188,7 +188,8 @@ class ProwlarrApp(BaseApp):
             else:
                 write_log("Skipping free indexer seeding (opt-in declined).", level="DEBUG")
 
-            if os.getenv("DS_HEADLESS") != "true":
+            # Prompted once: the second stitching pass must not ask again.
+            if os.getenv("DS_HEADLESS") != "true" and not is_retry_pass():
                 from src.utils.logger import safe_confirm, console
                 import questionary
                 console.print("\n----------------------------------------------------------", style="cyan")
@@ -224,11 +225,14 @@ class ProwlarrApp(BaseApp):
                                         {"name": "apiKey", "value": api_key.strip()}
                                     ]
                                 }
-                                try:
-                                    rest_invoker(prowlarr_indexers_url, method="POST", json_payload=premium_payload)
-                                    results.append(f"Successfully configured premium indexer: {prov}")
-                                    console.print(f"[✓] Linked {prov} to Prowlarr", style="green")
-                                except Exception as e:
-                                    write_log(f"Failed to add premium indexer {prov}: {str(e)}", level="WARN")
+                                if prov.lower() in get_existing_names(prowlarr_indexers_url, rest_invoker):
+                                    write_log(f"Prowlarr already has an indexer named {prov}; not adding it again.", level="DEBUG")
+                                else:
+                                    try:
+                                        rest_invoker(prowlarr_indexers_url, method="POST", json_payload=premium_payload)
+                                        results.append(f"Successfully configured premium indexer: {prov}")
+                                        console.print(f"[✓] Linked {prov} to Prowlarr", style="green")
+                                    except Exception as e:
+                                        write_log(f"Failed to add premium indexer {prov}: {str(e)}", level="WARN")
 
         return results

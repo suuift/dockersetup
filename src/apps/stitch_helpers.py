@@ -35,6 +35,21 @@ def record_failure(message: str):
     write_log(f"Stitch failure recorded: {message}", level="WARN")
 
 
+_retry_pass = False
+
+
+def set_retry_pass(value: bool) -> None:
+    """Marks the second stitching pass (auto_configure sets it around the
+    retry). Plugins must not prompt the user or add prompted entries again
+    while it is set."""
+    global _retry_pass
+    _retry_pass = bool(value)
+
+
+def is_retry_pass() -> bool:
+    return _retry_pass
+
+
 def pop_failures() -> list:
     """Return and clear all failures recorded since the last call."""
     global _stitch_failures

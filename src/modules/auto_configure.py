@@ -637,14 +637,19 @@ def auto_stitch_services(retry_delay=None, sleep=None) -> bool:
         write_step(f"Retrying stitching for {len(retry_apps)} app(s) that reported failures")
         if retry_delay > 0:
             (sleep or time.sleep)(retry_delay)
-        for svc in retry_apps:
-            results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
-            config_results.extend(results)
-            if failures:
-                app_failures[svc] = failures
-            else:
-                del app_failures[svc]
-                write_log(f"Stitching for {svc} succeeded on the second pass.", level="INFO")
+        from src.apps.stitch_helpers import set_retry_pass
+        set_retry_pass(True)  # plugins skip their interactive prompts
+        try:
+            for svc in retry_apps:
+                results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
+                config_results.extend(results)
+                if failures:
+                    app_failures[svc] = failures
+                else:
+                    del app_failures[svc]
+                    write_log(f"Stitching for {svc} succeeded on the second pass.", level="INFO")
+        finally:
+            set_retry_pass(False)
     for failures in app_failures.values():
         stitch_failures.extend(failures)
 
