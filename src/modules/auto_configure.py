@@ -707,7 +707,7 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     if not http_pass:
         write_log("HTTP_PASSWORD not found. Skipping credential-dependent automation.", level="WARN")
     
-    # --- 3. Execute Strategies dynamically via App Plugins ---
+    # --- 2a. Export management credentials for the plugins ---
     os.environ["HTTP_USERNAME"] = http_user
     os.environ["HTTP_PASSWORD"] = http_pass
     tier = metadata.get("tier", "1")
@@ -718,13 +718,15 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # Jellyfin admin account and Jellyfin's own library step needs the key.
     _export_jellyfin_key(env_path)  # also drops a key left over from another deploy dir
     # Failures are tracked per app so a second pass can replace (not append
-    # to) an app's first-pass failures.
+    # to) an app's first-pass failures. The wizard step is one of them.
     app_failures = {}
     if os.getenv("TEST_MODE") != "true":
         results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep)
         config_results.extend(results)
         if failures:
             app_failures[JELLYFIN_WIZARD] = failures
+
+    # --- 3. Execute Strategies dynamically via App Plugins ---
     # Seerr last: its setup wizard needs the media server's libraries, which
     # the Jellyfin/Plex plugins create in this loop.
     for svc in sorted(selected, key=lambda name: name == "seerr"):
