@@ -15,6 +15,9 @@ class PaperlessApp(BaseApp):
         return """  paperless:
     image: ghcr.io/paperless-ngx/paperless-ngx:latest
     container_name: paperless
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     volumes:
       - $DOCKERDIR/appdata/paperless/data:/data

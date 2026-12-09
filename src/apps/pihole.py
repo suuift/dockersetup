@@ -17,6 +17,9 @@ class PiholeApp(BaseApp):
         return f"""  pihole:
     image: pihole/pihole:latest
     container_name: pihole
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     environment:
       - TZ=${{TZ}}

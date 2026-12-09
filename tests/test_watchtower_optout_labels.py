@@ -11,6 +11,16 @@ Opted out:
   upgraded at a time, and :latest can jump several.
 - immich-server:release: the Immich docs say to read the release notes for
   breaking changes before every upgrade.
+- pihole (docker-pi-hole README, "Upgrade Notes": v5 to v6 needs a migration),
+  authentik (docs: upgrades must follow the sequence of major releases, "do not
+  skip"), paperless-ngx (docs: breaking changes with a migration guide per major),
+  kasm (linuxserver README: recreating the container does not upgrade Kasm, the
+  installer must be run with KASM_SETUP=true), adguardhome and seafile (owner
+  decision; no upstream document checked).
+
+Image tags (linuxserver/docker-lidarr README tag table: `latest` is the stable
+release, `nightly` the nightly one; gluetun wiki "Docker image tags": `:latest`
+is the edge of development, `:v3` the latest stable release).
 """
 
 import re
@@ -24,7 +34,20 @@ OPT_OUT = "com.centurylinklabs.watchtower.enable=false"
 DATABASE_IMAGE = re.compile(
     r"^(?:[\w.\-]+(?::\d+)?/)*(?:postgres|mariadb|mysql|mongo|redis|valkey)(?::|$)", re.IGNORECASE
 )
-NEEDS_MANUAL_UPGRADE = {"nextcloud": "nextcloud:latest", "immich": "ghcr.io/immich-app/immich-server:release"}
+NEEDS_MANUAL_UPGRADE = {
+    "nextcloud": "nextcloud:latest",
+    "immich": "ghcr.io/immich-app/immich-server:release",
+    "pihole": "pihole/pihole:latest",
+    "adguardhome": "adguard/adguardhome:latest",
+    "authentik": "ghcr.io/goauthentik/server:latest",
+    "seafile": "seafileltd/seafile-mc:latest",
+    "paperless": "ghcr.io/paperless-ngx/paperless-ngx:latest",
+    "kasm": "lscr.io/linuxserver/kasm:latest",
+}
+PINNED_IMAGES = {
+    "lidarr": "lscr.io/linuxserver/lidarr:latest",
+    "gluetun": "qmcgaw/gluetun:v3",
+}
 
 
 def _services() -> list[tuple[str, str, dict]]:
@@ -66,6 +89,23 @@ def test_moving_major_tag_apps_opt_out_of_watchtower():
     for app_key, image in NEEDS_MANUAL_UPGRADE.items():
         assert image in by_image, f"{app_key}: image changed, update this test"
         assert OPT_OUT in _labels(by_image[image]), f"{app_key} ({image}) lacks the opt-out label"
+
+
+def test_lidarr_and_gluetun_follow_stable_tags():
+    images = {str(s.get("image")) for _, _, s in _services()}
+    for app_key, image in PINNED_IMAGES.items():
+        assert image in images, f"{app_key}: expected {image}"
+
+
+def test_no_service_auto_updates_from_a_nightly_or_untagged_image():
+    """Untagged means :latest, and gluetun's :latest is its development edge."""
+    bad = []
+    for key, name, service in _services():
+        image = str(service.get("image", ""))
+        last = image.rsplit("/", 1)[-1]
+        if ":" not in last or last.endswith((":nightly", ":develop", ":dev")):
+            bad.append(f"{key}/{name}: {image}")
+    assert not bad, bad
 
 
 def test_ordinary_services_are_still_updated():
