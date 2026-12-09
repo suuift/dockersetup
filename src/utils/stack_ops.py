@@ -208,9 +208,17 @@ def retire_stale_stacks(deploy_dir: str, active_names, progress_cb=None, now=Non
     so it is not started again. When `down` fails the folder is left in place
     (the next deploy retries) and the stack is reported as failed.
 
+    An empty active_names retires nothing (see below).
+
     Returns (retired: list[str], failed: list[str]).
     """
     progress_cb = progress_cb or (lambda msg: None)
+    if not list(active_names):
+        # An empty selection is far more likely a lost or unsaved selection than
+        # a wish to stop everything; removing every app is done with Full Reset.
+        if find_stale_stacks(deploy_dir, []):
+            progress_cb("[WARN] The service selection is empty; not stopping any stack.")
+        return [], []
     stacks_dir = os.path.join(deploy_dir, "stacks")
     stamp = time.strftime("%Y%m%d-%H%M%S", now or time.localtime())
     retired, failed = [], []

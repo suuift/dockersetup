@@ -75,14 +75,26 @@ def test_nothing_is_stopped_when_every_stack_is_still_selected(deploy, docker):
     assert not (deploy / "stacks" / ".removed").exists()
 
 
-def test_removing_every_app_still_retires_the_stacks(deploy, docker):
+def test_an_empty_selection_never_retires_every_stack(deploy, docker):
     build_and_deploy(["sonarr", "jellyfin"])
     docker.calls.clear()
     set_metadata({**get_metadata(), "selected_services": []})
     compose_build.build_compose_stacks()
     assert get_metadata()["generated_stacks"] == []
-    deploy_start.deploy_stacks()
-    assert sorted(c.argv[3] for c in downs(docker)) == ["media-pvr", "media-server"]
+    assert deploy_start.deploy_stacks() is True
+    assert downs(docker) == []
+    assert (deploy / "stacks" / "media-pvr" / "docker-compose.yml").exists()
+    assert (deploy / "stacks" / "media-server" / "docker-compose.yml").exists()
+    assert not (deploy / "stacks" / ".removed").exists()
+
+
+def test_retire_stale_stacks_refuses_an_empty_active_list_directly(deploy, docker):
+    build_and_deploy(["sonarr", "jellyfin"])
+    docker.calls.clear()
+    messages = []
+    assert stack_ops.retire_stale_stacks(str(deploy), [], progress_cb=messages.append) == ([], [])
+    assert downs(docker) == [] and (deploy / "stacks" / "media-pvr").exists()
+    assert any("empty" in m.lower() for m in messages)
 
 
 def test_failed_down_keeps_the_folder_for_the_next_run(deploy, docker):
@@ -119,3 +131,4 @@ def test_retired_folders_are_skipped_by_teardown_all_stacks(deploy, docker):
     ok, failed = stack_ops.teardown_all_stacks(str(deploy))
     assert ok and failed == []
     assert [c.stack for c in docker.calls] == ["media-server"]
+
