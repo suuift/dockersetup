@@ -709,6 +709,22 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     from src.apps.loader import load_apps
     apps_dict = load_apps()
 
+    # links_created: a link whose source or target app is no longer selected is
+    # forgotten, so adding that app again later links it from scratch.
+    app_keys = {}
+    for app in apps_dict.values():
+        app_keys[str(app.key).lower()] = str(app.key).lower()
+        app_keys[str(getattr(app, "name", app.key)).lower()] = str(app.key).lower()
+    links = metadata.get("links_created")
+    if isinstance(links, list):
+        def _still_wanted(link) -> bool:
+            ends = [part.strip().lower() for part in str(link).split("->")]
+            return all(app_keys.get(end, end) in wanted for end in ends if end in app_keys)
+        kept = [link for link in links if _still_wanted(link)]
+        if kept != links:
+            metadata = {**metadata, "links_created": kept}
+            set_metadata(metadata)
+
     configurable_apps = [app.key for app in apps_dict.values() if app.is_configurable]
 
     # --- 1. Service Readiness & Key Extraction ---

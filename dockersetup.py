@@ -504,6 +504,10 @@ def main():
 
         project_root = get_project_root()
 
+        # --relink: links the user deleted inside an app are created again on this run.
+        if "--relink" in sys.argv:
+            os.environ["DS_RELINK"] = "true"
+
         # --plan only reads: it wins over every flag that would write (--generate-config, --backup-config, ...).
         if "--plan" in sys.argv:
             os.environ["DS_HEADLESS"] = "true"  # read-only and non-interactive

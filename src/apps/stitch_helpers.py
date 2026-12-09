@@ -136,17 +136,57 @@ def set_seed_opt_in(value: bool) -> None:
     os.environ["DS_SEED_OPT_IN"] = "true" if value else "false"
 
 
-def get_existing_items(list_url: str, rest_invoker) -> dict:
-    """Entries already configured at an additive list-style REST endpoint,
-    keyed by lower-cased name (value: the server's own object). Empty when the
-    list cannot be read."""
+def read_existing_items(list_url: str, rest_invoker):
+    """Like get_existing_items, but None when the list cannot be read, so "nothing
+    there" and "could not look" stay apart."""
     try:
         existing = rest_invoker(list_url, method="GET")
         if isinstance(existing, list):
             return {item.get("name", "").lower(): item for item in existing if isinstance(item, dict)}
     except Exception as e:
         write_log(f"Could not list existing entries at {list_url.split('?')[0]}: {str(e)}", level="DEBUG")
-    return {}
+    return None
+
+
+def get_existing_items(list_url: str, rest_invoker) -> dict:
+    """Entries already configured at an additive list-style REST endpoint,
+    keyed by lower-cased name (value: the server's own object). Empty when the
+    list cannot be read."""
+    return read_existing_items(list_url, rest_invoker) or {}
+
+
+def relink_requested() -> bool:
+    """True for a run started with --relink: links a user deleted are created again."""
+    return os.environ.get("DS_RELINK") == "true"
+
+
+def link_recorded(link: str) -> bool:
+    """True when metadata links_created lists `link` ("qBittorrent->sonarr"): setup
+    created it, or found it there, on an earlier run."""
+    from src.utils.state import get_metadata
+    created = get_metadata().get("links_created")
+    return isinstance(created, list) and link.lower() in {str(x).lower() for x in created}
+
+
+def record_link(link: str):
+    """Remember that `link` exists because of setup, so a later run can tell a link
+    the user deleted from one that was never made."""
+    from src.utils.state import get_metadata, set_metadata
+    if link_recorded(link):
+        return
+    metadata = dict(get_metadata())
+    metadata["links_created"] = list(metadata.get("links_created") or []) + [link]
+    set_metadata(metadata)
+
+
+def link_left_alone(link: str, results: list) -> bool:
+    """True when `link` is missing in the app although setup made it before: the user
+    removed it, so it stays removed (--relink creates it again)."""
+    if relink_requested() or not link_recorded(link):
+        return False
+    write_log(f"{link} was removed in the app; leaving it (run with --relink to create it again).", level="INFO")
+    results.append(f"{link}: removed in the app, left as is (run with --relink to create it again)")
+    return True
 
 
 def get_existing_names(list_url: str, rest_invoker) -> set:
@@ -440,13 +480,18 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
         list_url = f"http://localhost:{pvr_port}/api/{api_v}/downloadclient?apikey={api_key}"
         test_url = f"http://localhost:{pvr_port}/api/{api_v}/downloadclient/test?apikey={api_key}"
 
-        existing = get_existing_items(list_url, rest_invoker)
+        listing = read_existing_items(list_url, rest_invoker)
+        existing = listing or {}
+        link = f"{client_name}->{app}"
         if client_name.lower() in existing:
             # Check-before-create must not skip the connectivity test: a
             # persistent failure has to stay recorded on a re-run / retry.
             write_log(f"{app} already linked to {client_name}; testing the existing link.", level="DEBUG")
+            record_link(link)
             run_link_test(test_url, existing[client_name.lower()], rest_invoker,
                           f"{client_name} -> {app}")
+            continue
+        if listing is not None and link_left_alone(link, results):
             continue
 
         payload = {
@@ -464,6 +509,7 @@ def link_download_client_to_pvrs(client_name: str, client_host: str, client_port
         try:
             created = rest_invoker(list_url, method="POST", json_payload=payload)
             results.append(f"Connected {client_name} to {app}")
+            record_link(link)
         except Exception as e:
             write_log(f"Failed to connect {client_name} to {app}: {str(e)}", level="WARN")
             record_failure(f"{client_name} -> {app}: link failed ({str(e)})")

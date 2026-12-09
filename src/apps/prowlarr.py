@@ -27,7 +27,10 @@ class ProwlarrApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log, write_step
         from src.utils.state import get_metadata
-        from src.apps.stitch_helpers import get_existing_items, get_existing_names, resolve_port, get_seed_opt_in, record_failure, run_link_test, is_retry_pass
+        from src.apps.stitch_helpers import (
+            get_existing_names, resolve_port, get_seed_opt_in, record_failure, run_link_test, is_retry_pass,
+            read_existing_items, record_link, link_left_alone,
+        )
         import os
         results = []
         if self.key in keys:
@@ -40,7 +43,8 @@ class ProwlarrApp(BaseApp):
             metadata = get_metadata()
             selected = metadata.get("selected_services", [])
 
-            existing_apps = get_existing_items(p_url, rest_invoker)
+            apps_listing = read_existing_items(p_url, rest_invoker)
+            existing_apps = apps_listing or {}
 
             pvr_categories = {
                 "sonarr":  {"sync": [5000, 5010, 5020, 5030, 5040, 5045, 5050], "anime": [5070], "port": 8989},
@@ -55,7 +59,10 @@ class ProwlarrApp(BaseApp):
                         # Check-before-create must not skip the connectivity
                         # test, or a persistent failure is lost on a re-run.
                         write_log(f"Prowlarr already linked to {app}; testing the existing link.", level="DEBUG")
+                        record_link(f"Prowlarr->{app}")
                         run_link_test(p_test_url, existing_apps[app.lower()], rest_invoker, f"Prowlarr -> {app}")
+                        continue
+                    if apps_listing is not None and link_left_alone(f"Prowlarr->{app}", results):
                         continue
                     write_log(f"Stitching Prowlarr to {app}...")
                     fields = [
@@ -79,6 +86,7 @@ class ProwlarrApp(BaseApp):
                     try:
                         created = rest_invoker(p_url, method="POST", json_payload=payload)
                         results.append(f"Linked Prowlarr to {app}")
+                        record_link(f"Prowlarr->{app}")
                     except Exception as e:
                         write_log(f"Failed to link Prowlarr to {app}: {str(e)}", level="WARN")
                         record_failure(f"Prowlarr -> {app}: link failed ({str(e)})")
