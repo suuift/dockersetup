@@ -436,3 +436,49 @@ def test_malformed_compose_services_do_not_raise_and_later_files_still_count(mon
     good.mkdir(parents=True)
     (good / "docker-compose.yml").write_text("services:\n  plex:\n    runtime: nvidia\n", encoding="utf-8")
     assert gpu.had_nvidia_transcoding(str(deploy_dir)) is True
+
+
+# ---------------------------------------- Windows: connected subnets count at any size (QC r3)
+
+def _win_host(routes=(), addrs=()):
+    """Get-NetRoute / Get-NetIPAddress output as the PowerShell command emits it."""
+    return json.dumps({"routes": [{"p": p, "nh": nh} for p, nh in routes], "addrs": list(addrs)})
+
+
+def test_windows_connected_interface_subnet_counts_even_when_wider_than_a_24(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    host = _win_host(routes=[("0.0.0.0/0", "192.168.88.1"), ("192.168.88.0/22", "0.0.0.0"), ("192.168.88.10/32", "0.0.0.0")],
+                     addrs=["192.168.88.10/22"])
+    d, store = netdocker(host={"powershell": host})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.92.0/24", "media-internal": "192.168.93.0/24"}   # 192.168.88.0/22 skipped, as on Linux
+
+
+def test_windows_on_link_route_counts_without_an_address_entry(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    d, store = netdocker(host={"powershell": _win_host(routes=[("192.168.88.0/22", "0.0.0.0")])})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.92.0/24", "media-internal": "192.168.93.0/24"}
+
+
+def test_windows_remote_routes_keep_the_24_cut_off(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    host = _win_host(routes=[("0.0.0.0/1", "10.8.0.1"), ("128.0.0.0/1", "10.8.0.1"), ("192.168.0.0/16", "10.8.0.1"),
+                             ("192.168.89.0/24", "10.8.0.1")], addrs=["192.168.1.5/24"])
+    d, store = netdocker(host={"powershell": host})
+    network.setup_networks()
+    # the /16 via a gateway is ignored, the specific remote /24 is avoided
+    assert dict(d.created) == {"npm_proxy": "192.168.90.0/24", "media-internal": "192.168.91.0/24"}
+
+
+def test_windows_route_print_on_link_row_counts_at_any_size(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    table = chr(10).join([
+        "IPv4 Route Table",
+        "          0.0.0.0          0.0.0.0      192.168.1.1   192.168.1.50     25",
+        "      192.168.0.0      255.255.0.0       10.8.0.1       10.8.0.6     35",
+        "     192.168.88.0    255.255.252.0         On-link    192.168.88.2    281",
+    ])
+    d, store = netdocker(host={"route": table})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.92.0/24", "media-internal": "192.168.93.0/24"}

@@ -55,31 +55,58 @@ def _docker_subnets() -> list:
     return _parse_networks(out.split())
 
 
+# Windows: every IPv4 route (prefix + next hop) and every interface address (address/prefix
+# length), as one JSON object. Verified with Get-NetRoute (DestinationPrefix, NextHop) and
+# Get-NetIPAddress (IPAddress, PrefixLength) on Windows PowerShell.
+_WIN_PS = ("$r = @(Get-NetRoute -AddressFamily IPv4 | ForEach-Object "
+           "{ [pscustomobject]@{p = \"$($_.DestinationPrefix)\"; nh = \"$($_.NextHop)\"} }); "
+           "$a = @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object "
+           "{ \"$($_.IPAddress)/$($_.PrefixLength)\" }); "
+           "[pscustomobject]@{routes = $r; addrs = $a} | ConvertTo-Json -Compress -Depth 3")
+
+
+def _is_on_link(next_hop) -> bool:
+    """A route whose next hop is the host's own interface (no gateway): Get-NetRoute
+    reports 0.0.0.0, `route print` reports On-link."""
+    return str(next_hop or "").strip().lower() in ("", "0.0.0.0", "on-link", "::")
+
+
 def _host_subnets() -> list:
-    """IPv4 subnets the host itself uses: its routes of /24 or more specific
-    (MIN_ROUTE_PREFIX; broader ones such as a VPN's 0.0.0.0/1 + 128.0.0.0/1 are
-    ignored) and the subnets of its interface addresses (the LAN, VPNs, other
-    bridges), whatever their size. Linux reads `ip -j route` / `ip -j addr`;
-    Windows `Get-NetRoute`, falling back to `route print`. [] when none can be read."""
+    """IPv4 subnets the host itself uses. Connected ones count whatever their size
+    (the LAN, VPNs, other bridges): the interface addresses' subnets and, on Windows,
+    on-link routes. Remote routes (reached through a gateway) only count at /24 or
+    more specific (MIN_ROUTE_PREFIX; broader ones such as a VPN's 0.0.0.0/1 +
+    128.0.0.0/1 are ignored). Linux reads `ip -j route` / `ip -j addr`; Windows
+    Get-NetRoute + Get-NetIPAddress, falling back to `route print`. [] when none can be read."""
     def run(cmd):
         return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=20,
                               env=get_clean_env()).stdout
+    def as_list(value):
+        return [] if value is None else [value] if isinstance(value, (str, dict)) else list(value)
     routes, connected = [], []
     try:
         if platform.system() == "Windows":
             try:
-                out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                           "Get-NetRoute -AddressFamily IPv4 | Select-Object -ExpandProperty DestinationPrefix | ConvertTo-Json -Compress"])
-                data = json.loads(out) if out.strip() else []
-                routes = [data] if isinstance(data, str) else list(data)
+                out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WIN_PS])
+                data = json.loads(out) if out.strip() else {}
+                if isinstance(data, dict):
+                    entries, addrs = as_list(data.get("routes")), as_list(data.get("addrs"))
+                else:  # a plain list of destination prefixes: all remote routes
+                    entries, addrs = as_list(data), []
+                connected.extend(addrs)
+                for entry in entries:
+                    prefix, next_hop = (entry.get("p"), entry.get("nh")) if isinstance(entry, dict) else (entry, None)
+                    (connected if next_hop is not None and _is_on_link(next_hop) else routes).append(prefix)
             except Exception:
+                routes, connected = [], []
                 for line in run(["route", "print", "-4"]).splitlines():
                     parts = line.split()
-                    if len(parts) >= 2:
+                    if len(parts) >= 3:
                         try:
-                            routes.append(f"{ipaddress.ip_address(parts[0])}/{ipaddress.ip_address(parts[1])}")
+                            dest = f"{ipaddress.ip_address(parts[0])}/{ipaddress.ip_address(parts[1])}"
                         except ValueError:
-                            pass
+                            continue
+                        (connected if _is_on_link(parts[2]) else routes).append(dest)
         else:
             for route in json.loads(run(["ip", "-j", "route"]) or "[]"):
                 dst = route.get("dst")
