@@ -81,3 +81,19 @@ def test_sudo_gid_is_only_the_fallback_when_passwd_has_no_entry(box, monkeypatch
     monkeypatch.setenv("SUDO_UID", "1001")
     monkeypatch.setenv("SUDO_GID", "999")
     assert env_wizard.detect_puid_pgid() == ("1001", "999")
+
+
+def test_sudo_uid_zero_is_root_without_sudo(box, monkeypatch):
+    """`sudo` run from a root shell sets SUDO_UID=0: there is no regular user to learn from, so the
+    root fallback applies (deploy dir owner) instead of PUID=0 / the root group."""
+    _root(monkeypatch, owner=(1500, 1600))
+    monkeypatch.setenv("SUDO_UID", "0")
+    monkeypatch.setenv("SUDO_GID", "0")
+    assert env_wizard.detect_puid_pgid("/opt/docker") == ("1500", "1600")
+    assert any(level == "WARN" for level, _ in box)
+
+
+def test_sudo_uid_zero_with_root_owned_dir_falls_back_to_1000(box, monkeypatch):
+    _root(monkeypatch, owner=(0, 0))
+    monkeypatch.setenv("SUDO_UID", "0")
+    assert env_wizard.detect_puid_pgid("/opt/docker") == ("1000", "1000")

@@ -426,14 +426,17 @@ def _root_fallback_ids(deploy_dir, existing_env) -> tuple:
 
 def detect_puid_pgid(deploy_dir: str = None, existing_env: dict = None) -> tuple:
     """(PUID, PGID) defaults for the containers. Under sudo: the invoking user
-    (a numeric SUDO_UID) and that user's primary group from the passwd database
-    (SUDO_GID only when passwd has no entry). As root with no sudo invoker:
+    (a numeric, non-zero SUDO_UID) and that user's primary group from the passwd
+    database (SUDO_GID only when passwd has no entry). As root with no sudo invoker
+    (including SUDO_UID=0):
     the existing .env values, else the owner of `deploy_dir` when not root,
     else 1000:1000 with a warning. Otherwise the current user's uid and primary
     group (os.getgid() only when passwd has no entry) where the OS has them
     (Linux/macOS), or "1000" on Windows. The one rule the CLI wizard, the GUI
     form and the sample answer file share."""
     sudo_uid = _numeric_env("SUDO_UID")
+    if sudo_uid is not None and int(sudo_uid) == 0:
+        sudo_uid = None  # sudo run from a root shell: no regular invoker, same as root without sudo
     if sudo_uid is not None:
         primary = _primary_gid(int(sudo_uid)) if platform.system() != "Windows" else None
         if primary is not None:
