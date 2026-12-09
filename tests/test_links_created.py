@@ -152,3 +152,36 @@ def test_an_unreadable_prowlarr_application_list_is_not_a_deleted_link(stitch_en
     set_metadata({**get_metadata(), "links_created": ["Prowlarr->sonarr"]})
     _run()
     assert server.posts == 1  # same as before this feature: try to create it
+
+
+def test_a_relink_variable_from_the_shell_is_not_honoured(monkeypatch):
+    monkeypatch.setenv("TEST_MODE", "true")
+    monkeypatch.setenv("DS_HEADLESS", "true")
+    monkeypatch.setenv("DS_RELINK", "true")  # inherited from the environment, no --relink flag
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli", "--plan"])
+    seen = []
+    import os
+    monkeypatch.setattr(dockersetup, "run_plan", lambda root: seen.append(os.environ.get("DS_RELINK")) or 0)
+    with pytest.raises(SystemExit):
+        dockersetup.main()
+    assert seen == [None]
+
+
+def test_relink_does_not_reach_the_gui(monkeypatch, capsys):
+    """A window deploys again and again; --relink is for one command-line run, so the GUI never sees it."""
+    import os
+    import src.gui
+    monkeypatch.setenv("TEST_MODE", "true")
+    monkeypatch.setenv("DS_RELINK", "false")  # restored at teardown, whatever main() does
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--relink"])
+    monkeypatch.setattr(dockersetup.sys, "platform", "win32")
+    seen = []
+
+    class FakeGui:
+        def mainloop(self):
+            seen.append(os.environ.get("DS_RELINK"))
+    monkeypatch.setattr(src.gui, "DockerSetupGUI", FakeGui)
+    with pytest.raises(SystemExit):
+        dockersetup.main()
+    assert seen == [None]
+    assert "command-line runs only" in capsys.readouterr().out

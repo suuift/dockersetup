@@ -542,7 +542,9 @@ def main():
 
         project_root = get_project_root()
 
-        # --relink: links the user deleted inside an app are created again on this run.
+        # --relink: links the user deleted inside an app are created again, for this CLI run
+        # only. A DS_RELINK inherited from the shell is cleared, so only the flag turns it on.
+        os.environ.pop("DS_RELINK", None)
         if "--relink" in sys.argv:
             os.environ["DS_RELINK"] = "true"
 
@@ -591,6 +593,9 @@ def main():
                 sys.exit(0)
         
         if is_gui:
+            if os.environ.pop("DS_RELINK", None):
+                # A window can deploy again and again; a flag meant for one run must not stick to all of them.
+                console.print("[i] --relink applies to command-line runs only; it is ignored in the GUI.", style="yellow")
             try:
                 from src.gui import DockerSetupGUI
                 app = DockerSetupGUI()
