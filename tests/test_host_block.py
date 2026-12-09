@@ -75,3 +75,19 @@ def test_a_test_that_supplies_its_own_stand_in_is_not_blocked(host_guard, monkey
     monkeypatch.setattr("builtins.input", lambda *a: "ok")
     assert input() == "ok"
     assert host_guard.hits == []
+
+
+def swallow_everything(call):
+    """The shape of relaunch_elevated: any Exception becomes 'declined'."""
+    try:
+        return call()
+    except Exception:
+        return "swallowed"
+
+
+def test_the_block_escapes_an_except_exception(host_guard):
+    with host_guard.expect_hits(1):
+        with pytest.raises(HostActionBlocked):
+            swallow_everything(lambda: input("x"))
+    assert not issubclass(HostActionBlocked, Exception)
+    assert swallow_everything(lambda: 1 / 0) == "swallowed"  # an ordinary error is swallowed, as before
