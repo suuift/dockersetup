@@ -298,14 +298,14 @@ def _mark_setting_handled(app_name: str, field: str, value):
     set_metadata(metadata)
 
 
-def _predates_records() -> bool:
-    """True for a deployment set up before applied_settings existed: an earlier
-    run finished (auto_config_results) but no run has marked the install as
-    tracked yet. Its current settings are the user's, so they are recorded
-    as found and never changed."""
+def _predates_records(app_name: str) -> bool:
+    """True for an app an earlier run, from before applied_settings existed,
+    already stitched (auto_configure marks it in metadata legacy_apps). Its
+    current settings are the user's: they are recorded as found and never
+    changed. An app that run did not reach (unreachable now) records nothing
+    and stays marked, so a later run treats it the same way."""
     from src.utils.state import get_metadata
-    metadata = get_metadata()
-    return "auto_config_results" in metadata and not metadata.get("applied_settings_tracked")
+    return str(app_name).lower() in {str(a).lower() for a in get_metadata().get("legacy_apps") or []}
 
 
 # authenticationMethod values meaning "login not set up yet" (the app default);
@@ -336,7 +336,7 @@ def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, r
                 method = current_config.get("authenticationMethod")
                 if isinstance(method, str):
                     method = method.strip().lower()
-                if _predates_records() and method not in _AUTH_EXTERNAL:
+                if _predates_records(app_name) and method not in _AUTH_EXTERNAL:
                     write_log(f"{app_name} was set up by an earlier version; recording its login mode ({method}) and leaving it.", level="INFO")
                     _mark_setting_handled(app_name, "authenticationMethod", "none" if method in _AUTH_DEFAULT else str(method))
                 elif method in _AUTH_DEFAULT:
@@ -359,7 +359,7 @@ def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, r
             else:
                 naming_config = rest_invoker(f"{base_url}/config/naming", method="GET", headers=headers)
                 if naming_config:
-                    if not naming_config.get(rename_field) and not _predates_records():
+                    if not naming_config.get(rename_field) and not _predates_records(app_name):
                         naming_config[rename_field] = True
                         rest_invoker(f"{base_url}/config/naming", method="PUT", json_payload=naming_config, headers=headers)
                         results.append(f"Enabled renaming rules for {app_name}")

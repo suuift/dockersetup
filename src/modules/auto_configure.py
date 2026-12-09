@@ -664,16 +664,26 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
         write_log("No selected services found in metadata. Skipping configuration.", level="WARN")
         return True
 
-    # An app that is no longer selected loses its "already set up" records, so
-    # adding it again later is set up from scratch.
-    applied = metadata.get("applied_settings")
+    # Per-app memory of what earlier runs left alone (see stitch_helpers):
+    # - legacy_apps: apps an earlier run, from before applied_settings existed,
+    #   already stitched. Decided once, from the previous run's report; their
+    #   current settings are recorded as the user's and never changed.
+    # - applied_settings: an app that is no longer selected loses its records
+    #   (and its legacy mark), so adding it again later is set up from scratch.
+    wanted = {str(svc).lower() for svc in selected}
+    updated = dict(metadata)
+    if "legacy_apps" not in updated:
+        report = " ".join(str(line) for key in ("auto_config_results", "auto_config_failures")
+                          for line in (updated.get(key) or [])).lower()
+        updated["legacy_apps"] = sorted(svc for svc in wanted if svc in report) if "auto_config_results" in updated else []
+    else:
+        updated["legacy_apps"] = [svc for svc in updated["legacy_apps"] if str(svc).lower() in wanted]
+    applied = updated.get("applied_settings")
     if isinstance(applied, dict):
-        wanted = {str(svc).lower() for svc in selected}
-        kept = {name: v for name, v in applied.items() if str(name).lower() in wanted}
-        if kept != applied:
-            metadata = dict(metadata)
-            metadata["applied_settings"] = kept
-            set_metadata(metadata)
+        updated["applied_settings"] = {name: v for name, v in applied.items() if str(name).lower() in wanted}
+    if updated != metadata:
+        metadata = updated
+        set_metadata(metadata)
 
     from src.apps.loader import load_apps
     apps_dict = load_apps()
@@ -868,7 +878,6 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # Update metadata. Re-read it: stitching saves records of its own
     # (applied_settings) that the copy loaded at the start does not have.
     metadata = dict(get_metadata())
-    metadata["applied_settings_tracked"] = True  # see stitch_helpers._predates_records
     metadata["auto_config_results"] = config_results
     metadata["auto_config_failures"] = stitch_failures
     set_metadata(metadata)

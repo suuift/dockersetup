@@ -184,10 +184,27 @@ def test_install_recorded_under_the_wrong_radarr_field_is_handled_once_correctly
     assert server.naming["renameMovies"] is False
 
 
-# ---- an install that predates the records is recorded, not changed ----
+# ---- an install that predates the records is recorded, not changed (per app) ----
+
+def _full_run(monkeypatch, *apps):
+    from src.modules import auto_configure
+    monkeypatch.setattr("src.apps.loader.load_apps", lambda: {a.key: a for a in apps})
+    monkeypatch.setattr(stitch_helpers, "_seed_opt_in_cache", False)
+    auto_configure.auto_stitch_services(retry_delay=0)
+
+
+def _jellyfin_stub():
+    other = SonarrLikeApp(FakeArrConfig())
+    other.key = other.name = "jellyfin"
+    other.run_stitching = lambda keys, d, r: []
+    return other
+
+
+OLD_RUN = ["Configured Sonarr with external authentication", "Enabled renaming rules for Sonarr"]
+
 
 def test_existing_install_records_state_without_changing_it(deploy):
-    set_metadata({"selected_services": ["sonarr"], "auto_config_results": ["old run"]})
+    set_metadata({"selected_services": ["sonarr"], "legacy_apps": ["sonarr"]})
     server = FakeArrConfig(auth="forms", renaming=False)  # the user's choices
     run(server)
     assert server.puts == []
@@ -200,23 +217,68 @@ def test_existing_install_records_state_without_changing_it(deploy):
     assert server.puts == []  # recorded: still never touched
 
 
+def test_old_install_with_login_still_at_default_is_recorded_not_changed(deploy, monkeypatch):
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": list(OLD_RUN)})
+    app = SonarrLikeApp(FakeArrConfig(auth="none", renaming=False))
+    _full_run(monkeypatch, app)
+    assert app.server.puts == []
+    assert app.server.host["authenticationMethod"] == "none"
+    assert app.server.naming["renameEpisodes"] is False
+    assert get_metadata()["applied_settings"]["Sonarr"]["authenticationMethod"] == "none"
+
+
+def test_old_app_unreachable_on_the_migration_run_is_still_left_alone_next_time(deploy, monkeypatch):
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": list(OLD_RUN)})
+    server = FakeArrConfig(auth="none", renaming=False)
+    app = SonarrLikeApp(server)
+
+    def down(url, method="GET", **kw):
+        raise ConnectionError("sonarr not up yet")
+
+    app.server = down
+    _full_run(monkeypatch, app)  # migration run: nothing recorded for Sonarr
+    assert "Sonarr" not in (get_metadata().get("applied_settings") or {})
+    assert "Sonarr" not in " ".join(get_metadata()["auto_config_results"])  # the old results are gone
+
+    app.server = server  # Sonarr is back, the user's choices unchanged
+    _full_run(monkeypatch, app)
+    assert server.puts == []
+    assert get_metadata()["applied_settings"]["Sonarr"]["authenticationMethod"] == "none"
+
+
+def test_app_added_during_the_migration_run_gets_first_setup(deploy, monkeypatch):
+    set_metadata({"selected_services": ["sonarr", "jellyfin"],
+                  "auto_config_results": ["Connected Jellyfin to something"]})
+    sonarr = SonarrLikeApp(FakeArrConfig(auth="none", renaming=False))
+    _full_run(monkeypatch, sonarr, _jellyfin_stub())
+    assert sonarr.server.host["authenticationMethod"] == "external"
+    assert sonarr.server.naming["renameEpisodes"] is True
+
+
+def test_legacy_apps_are_decided_once_and_forgotten_when_removed(deploy, monkeypatch):
+    set_metadata({"selected_services": ["sonarr", "jellyfin"], "auto_config_results": list(OLD_RUN)})
+    sonarr = SonarrLikeApp(FakeArrConfig(auth="forms"))
+    _full_run(monkeypatch, sonarr, _jellyfin_stub())
+    assert get_metadata()["legacy_apps"] == ["sonarr"]
+    set_metadata({**get_metadata(), "selected_services": ["jellyfin"]})  # removed
+    _full_run(monkeypatch, sonarr, _jellyfin_stub())
+    assert get_metadata()["legacy_apps"] == []
+
+
 def test_install_after_a_failed_first_run_is_still_new(deploy):
-    """auto_config_results exists after a first run that failed to set things up;
-    that run marked the install as tracked, so the next run sets it up."""
-    set_metadata({"selected_services": ["sonarr"], "auto_config_results": [], "applied_settings_tracked": True})
+    """A first run of this version that failed to set things up recorded no
+    legacy apps, so the next run sets the app up."""
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": [], "legacy_apps": []})
     server = FakeArrConfig()
     run(server)
     assert server.host["authenticationMethod"] == "external"
     assert server.naming["renameEpisodes"] is True
 
 
-def test_full_run_marks_the_install_as_tracked(deploy, monkeypatch):
-    from src.modules import auto_configure
+def test_full_run_on_a_fresh_install_sets_up_and_has_no_legacy_apps(deploy, monkeypatch):
     app = SonarrLikeApp(FakeArrConfig())
-    monkeypatch.setattr("src.apps.loader.load_apps", lambda: {app.key: app})
-    monkeypatch.setattr(stitch_helpers, "_seed_opt_in_cache", False)
-    auto_configure.auto_stitch_services(retry_delay=0)
-    assert get_metadata()["applied_settings_tracked"] is True
+    _full_run(monkeypatch, app)
+    assert get_metadata()["legacy_apps"] == []
     assert app.server.host["authenticationMethod"] == "external"
 
 
