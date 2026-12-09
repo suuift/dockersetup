@@ -181,6 +181,8 @@ def test_plan_exit_1_on_errors(deploy, monkeypatch, docker, capsys, bad):
 
 
 def test_main_routes_the_plan_flag_before_anything_else(monkeypatch):
+    monkeypatch.setenv("TEST_MODE", "true")  # no UAC prompt, no update check, whatever the routing does
+    monkeypatch.setenv("DS_HEADLESS", "true")
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli", "--plan"])
     # A dispatcher that ignored the flag would fall into the headless menu; make that a no-op.
     monkeypatch.setattr(dockersetup, "get_deployment_dir_interactive", lambda *a, **k: None)
