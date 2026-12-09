@@ -115,7 +115,15 @@ def write_env_file(env_path: str, env_vars: dict) -> None:
     existing = read_env_file(env_path)
     env_vars.update(secrets_missing_from(env_vars, existing))
     for key, value in existing.items():
-        env_vars.setdefault(key, value)
+        if key in env_vars:
+            continue
+        if not _ENV_KEY_RE.match(key):
+            write_log(f"Skipping .env line {key!r}: not a valid variable name", level="WARN")
+            continue
+        env_vars[key] = value
+    for key in [k for k in env_vars if not _ENV_KEY_RE.match(k) and k in existing]:
+        write_log(f"Skipping .env line {key!r}: not a valid variable name", level="WARN")
+        del env_vars[key]
     formatted = {}
     for k, v in env_vars.items():
         line = format_env_line(k, v)
