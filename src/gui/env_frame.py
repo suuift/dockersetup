@@ -104,6 +104,8 @@ class EnvFrame(BaseFrame):
 
         metadata = get_metadata()
         saved_env = dict(metadata.get("env_vars", {}))
+        # Secrets are not kept in metadata; the controller holds this session's.
+        saved_env.update(getattr(self.controller, "secret_env_vars", None) or {})
         # Secrets in the deployment's .env (possibly hand-edited, or newer than
         # metadata) are what the stack really uses: show those, not stale copies.
         deploy_dir = get_deploy_dir()
