@@ -307,6 +307,8 @@ def test_nothing_free_and_docker_refuses_reports_the_docker_error(netdocker):
     with pytest.raises(RuntimeError, match="npm_proxy"):
         network.setup_networks()
     assert d.created == []
+    # nothing looked free, so docker is asked once and its answer is final: no retry loop
+    assert d.create_attempts == [("npm_proxy", "192.168.89.0/24")]
 
 
 def test_a_failed_network_create_reports_dockers_stderr_in_the_error_and_the_log(netdocker, monkeypatch):
