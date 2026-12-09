@@ -603,8 +603,19 @@ def configure_environment() -> bool:
 
     tz = select_timezone_interactive(detected_tz, existing_env.get("TZ", "") if headless else "")
     default_puid, default_pgid = detect_puid_pgid(deploy_dir, existing_env)
-    default_puid = headless_default("PUID", default_puid)
-    default_pgid = headless_default("PGID", default_pgid)
+
+    def headless_id(key: str, detected: str) -> str:
+        """headless_default for PUID/PGID: the .env value must be numeric (the interactive
+        prompt validates its input, headless returns the default unchecked); otherwise
+        the detected id is used and a warning says so."""
+        value = headless_default(key, detected)
+        if headless and not re.fullmatch(r"[0-9]+", str(value).strip()):
+            write_log(f"{key} in .env is not numeric ({value!r}); using the detected {detected}.", level="WARN")
+            return detected
+        return value
+
+    default_puid = headless_id("PUID", default_puid)
+    default_pgid = headless_id("PGID", default_pgid)
     puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
     pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
 

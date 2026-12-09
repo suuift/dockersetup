@@ -72,3 +72,19 @@ def test_answer_file_values_win_over_the_existing_env(tmp_path, monkeypatch):
                   answer_env={"ANSWER_FILE_MODE": "true", "ANSWER_ENV_TZ": "Europe/Berlin",
                               "ANSWER_ENV_PUID": "99", "ANSWER_ENV_HTTP_USERNAME": "ops"})
     assert (values["TZ"], values["PUID"], values["HTTP_USERNAME"]) == ("Europe/Berlin", "99", "ops")
+
+
+def test_headless_non_numeric_puid_pgid_in_env_fall_back_to_the_detected_ids(tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(env_wizard, "write_log", lambda msg, level="INFO": warnings.append((level, msg)))
+    values = _run(tmp_path, monkeypatch, ["PUID=abc", "PGID=$(id)"], ["sonarr"])
+    assert (values["PUID"], values["PGID"]) == ("4242", "4343")
+    assert sum(1 for level, msg in warnings if level == "WARN" and ("PUID" in msg or "PGID" in msg)) == 2
+
+
+def test_headless_numeric_puid_pgid_in_env_are_kept_without_a_warning(tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(env_wizard, "write_log", lambda msg, level="INFO": warnings.append((level, msg)))
+    values = _run(tmp_path, monkeypatch, ["PUID=1234", "PGID=4321"], ["sonarr"])
+    assert (values["PUID"], values["PGID"]) == ("1234", "4321")
+    assert not [m for level, m in warnings if level == "WARN" and ("PUID" in m or "PGID" in m)]
