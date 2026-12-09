@@ -97,3 +97,27 @@ def test_sudo_uid_zero_with_root_owned_dir_falls_back_to_1000(box, monkeypatch):
     _root(monkeypatch, owner=(0, 0))
     monkeypatch.setenv("SUDO_UID", "0")
     assert env_wizard.detect_puid_pgid("/opt/docker") == ("1000", "1000")
+
+
+# ---- platform-independent pins for "SUDO_UID is read before the no-getuid/Windows shortcut"
+# (c9fc7db). They fake the platform and delete os.getuid, so they run the same on Windows and Linux.
+
+def test_numeric_sudo_uid_is_honoured_where_os_has_no_getuid(box, monkeypatch):
+    monkeypatch.delattr(os, "getuid", raising=False)
+    monkeypatch.setitem(sys.modules, "pwd", FakePwd({1001: 1005}))
+    monkeypatch.setenv("SUDO_UID", "1001")
+    monkeypatch.setenv("SUDO_GID", "999")
+    assert env_wizard.detect_puid_pgid() == ("1001", "1005")
+
+
+def test_no_getuid_without_sudo_uid_still_defaults_to_1000(box, monkeypatch):
+    monkeypatch.delattr(os, "getuid", raising=False)
+    assert env_wizard.detect_puid_pgid() == ("1000", "1000")
+
+
+def test_numeric_sudo_uid_is_honoured_on_windows_without_a_passwd_lookup(box, monkeypatch):
+    monkeypatch.setattr(env_wizard, "platform", SimpleNamespace(system=lambda: "Windows"))
+    monkeypatch.delattr(os, "getuid", raising=False)
+    monkeypatch.setenv("SUDO_UID", "1001")
+    monkeypatch.setenv("SUDO_GID", "1002")
+    assert env_wizard.detect_puid_pgid() == ("1001", "1002")
