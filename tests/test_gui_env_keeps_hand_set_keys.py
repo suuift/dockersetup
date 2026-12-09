@@ -67,3 +67,36 @@ def test_kept_keys_with_an_invalid_name_are_skipped_with_a_warning(tmp_path, mon
     assert not any(" " in key for key in env)
     warned = " ".join(message for level, message in logged if level == "WARN")
     assert "export FOO" in warned and "MY KEY" in warned and "export MY_API_KEY" in warned
+
+
+def test_a_hand_set_reference_still_expands_in_compose(tmp_path):
+    """`X=${BASE}/a` must not be single-quoted (that makes it literal)."""
+    path = str(tmp_path / ".env")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("BASE=/data\nX=${BASE}/a\nY=\"${BASE}/b\"\nZ=$BASE/c\n")
+    write_env_file(path, {"PUID": "1000"})
+    lines = _raw_lines(path)
+    assert "X=${BASE}/a" in lines
+    assert 'Y="${BASE}/b"' in lines
+    assert "Z=$BASE/c" in lines
+
+
+def test_inline_comments_are_dropped_only_when_the_value_is_unchanged(tmp_path):
+    path = str(tmp_path / ".env")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "A=abc # note\n"
+            'B="a #b" # note\n'
+            "C='x y'   # note\n"
+            "D=  padded  \n"
+            "E=a#b\n"
+        )
+    write_env_file(path, {"PUID": "1000"})
+    lines = _raw_lines(path)
+    assert "A=abc" in lines
+    assert 'B="a #b"' in lines
+    assert "C='x y'" in lines
+    assert "D=padded" in lines
+    assert "E=a#b" in lines
+    env = read_env_file(path)
+    assert (env["A"], env["B"], env["C"], env["D"], env["E"]) == ("abc", "a #b", "x y", "padded", "a#b")
