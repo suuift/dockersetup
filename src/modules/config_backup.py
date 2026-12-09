@@ -1,10 +1,10 @@
 """Config backup and restore (--backup-config / --restore-config).
 
 A backup is a timestamped zip in <deploy dir>/backups holding only the
-generated configuration: the master .env, .metadata.json and every stack's
-docker-compose.yml and .env. Appdata is NOT included. The zip contains
-secrets (passwords, API keys), so it is restricted to the owner and the
-command warns about it.
+generated configuration: the master .env, .metadata.json, the setup file
+dockersetup.yml and every stack's docker-compose.yml and .env. Appdata is
+NOT included. The zip contains secrets (passwords, API keys), so it is
+restricted to the owner and the command warns about it.
 """
 
 import os
@@ -16,6 +16,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 
+from src.modules.answer_file import SETUP_FILE_NAME
 from src.utils.logger import write_log
 from src.utils.paths import resolve_path_slash
 from src.utils.state import clear_metadata_cache, restrict_file_permissions
@@ -31,7 +32,7 @@ PRE_RESTORE_PREFIX = "dockersetup-pre-restore-"
 # "." and ".." (and "..." on Windows) cannot be used as one. Matched with
 # fullmatch: "$" would also accept a trailing newline.
 _STACK_NAME = r"[^/\\:\x00-\x1f]*[^/\\:\x00-\x1f. ]"
-_ALLOWED_NAME = re.compile(rf"\.env|\.metadata\.json|stacks/{_STACK_NAME}/(docker-compose\.yml|\.env)")
+_ALLOWED_NAME = re.compile(rf"\.env|\.metadata\.json|dockersetup\.yml|stacks/{_STACK_NAME}/(docker-compose\.yml|\.env)")
 
 
 def _is_allowed(name: str) -> bool:
@@ -62,7 +63,7 @@ def _restrict_dir(path: str):
 def _collect(deploy_dir: str) -> list:
     """(absolute path, archive name) of every config file that exists."""
     found = []
-    for name in (".env", ".metadata.json"):
+    for name in (".env", ".metadata.json", SETUP_FILE_NAME):
         path = os.path.join(deploy_dir, name)
         if os.path.isfile(path):
             found.append((path, name))

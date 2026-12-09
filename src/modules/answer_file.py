@@ -33,6 +33,11 @@ ENV_OVERRIDE_PREFIX = "ANSWER_ENV_"
 # other names are ignored with a warning.
 ENV_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
+# The setup file DockerSetup writes into the deploy folder after every run: the
+# answer-file schema, holding the apps and the non-secret choices (never a secret value).
+SETUP_FILE_NAME = "dockersetup.yml"
+SETUP_FILE_VERSION = 1
+
 
 class AnswerFileEnv(BaseModel):
     """Environment-variable selections. Values are free-form strings; the
@@ -96,10 +101,22 @@ class AnswerFile(BaseModel):
     silently no-op'ing."""
     model_config = ConfigDict(extra="forbid")
 
+    # Schema version. Absent = a file written before versions existed (version 1).
+    version: int = 1
     deploy_dir: str
     selected_services: List[str]
     env: AnswerFileEnv = AnswerFileEnv()
     flags: AnswerFileFlags = AnswerFileFlags()
+
+    @field_validator("version")
+    @classmethod
+    def _known_version(cls, v):
+        if v != SETUP_FILE_VERSION:
+            raise ValueError(
+                f"version {v} is not supported by this DockerSetup (it reads version {SETUP_FILE_VERSION}); "
+                "update DockerSetup or remove the version line."
+            )
+        return v
 
     @field_validator("selected_services")
     @classmethod
@@ -405,6 +422,9 @@ def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, en
             return []
 
     lines = [SAMPLE_CONFIG_HEADER]
+    lines.append("# File format version (optional; this DockerSetup reads version 1).")
+    lines.append(f"version: {SETUP_FILE_VERSION}")
+    lines.append("")
     lines.append("# Folder the stack is deployed into (compose files, appdata, .env).")
     lines.append(f"deploy_dir: {deploy_dir}")
     lines.append("")
@@ -452,3 +472,112 @@ def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, en
         f.write(content)
     _restrict_file_permissions(output_path)
     return output_path
+
+
+# ---------------------------------------------------------------------------
+# The setup file (<deploy>/dockersetup.yml), written after every run
+# ---------------------------------------------------------------------------
+
+SETUP_FILE_HEADER = """# DockerSetup setup file. DockerSetup rewrites this file after every run.
+#
+# It lists your apps and your non-secret choices. Passwords and keys are NOT
+# stored here; they stay in the .env file next to it ("generate" means: keep the
+# value in .env, or create one when there is none).
+#
+# Reuse it with: dockersetup.py --config <this file>
+# Show what a run would change, without changing anything: dockersetup.py --plan
+"""
+
+# .env keys the setup file carries under the answer file's own env names.
+_SETUP_BUILTIN_ENV = (("TZ", "tz"), ("PUID", "puid"), ("PGID", "pgid"),
+                      ("DATADRIVE", "datadrive"), ("HTTP_USERNAME", "http_username"))
+_PORT_KEY = re.compile(r"^[A-Z][A-Z0-9_]*_PORT$")
+
+
+def setup_file_path(deploy_dir: str) -> str:
+    return resolve_path_slash(os.path.join(deploy_dir, SETUP_FILE_NAME))
+
+
+def _setup_file_env(selected_services: List[str], env_values: Dict[str, str]) -> Dict[str, str]:
+    """The non-secret `env:` entries of the setup file, from the deployment's
+    .env: the built-in settings, the host-port overrides and the per-service
+    settings of the selected apps. Anything secret-named is left out (it stays
+    in the .env); only the management password is written, as "generate"."""
+    from src.apps.loader import load_apps
+    from src.modules.current_state import is_private_key
+    from src.modules.env_wizard import ANSWER_ENV_DENYLIST, ANSWER_ENV_BUILTINS
+
+    def usable(key: str) -> bool:
+        value = env_values.get(key)
+        return (bool(value) and ENV_KEY_PATTERN.match(key) is not None and key not in ANSWER_ENV_DENYLIST
+                and key not in ANSWER_ENV_BUILTINS and not is_private_key(key)
+                and not any(c in value for c in ("\n", "\r", "\x00")))
+
+    entries: Dict[str, str] = {}
+    for env_key, name in _SETUP_BUILTIN_ENV:
+        value = env_values.get(env_key)
+        if value and not any(c in value for c in ("\n", "\r", "\x00")):
+            entries[name] = value
+    entries["http_password"] = GENERATE_SENTINEL
+
+    extras: List[str] = [k for k in env_values if _PORT_KEY.match(k) and str(env_values[k]).isdigit() and usable(k)]
+    try:
+        apps = load_apps()
+    except Exception as e:
+        write_log(f"Could not list per-service settings for the setup file: {str(e)}", level="WARN")
+        apps = {}
+    for svc in selected_services:
+        model = getattr(apps.get(svc), "config_model", None)
+        for field_name in (getattr(model, "model_fields", None) or {}):
+            if field_name not in extras and usable(field_name):
+                extras.append(field_name)
+    for key in sorted(extras):
+        entries[key] = env_values[key]
+    return entries
+
+
+def build_setup_file_text(deploy_dir: str, metadata: Dict[str, Any], env_values: Dict[str, str]) -> Optional[str]:
+    """YAML text of the setup file for this deployment, or None when no services
+    are selected (nothing worth recording; the schema needs at least one)."""
+    services = list(dict.fromkeys(metadata.get("selected_services") or []))
+    if not services:
+        return None
+    lines = [SETUP_FILE_HEADER, f"version: {SETUP_FILE_VERSION}",
+             f"deploy_dir: {_yaml_scalar(resolve_path_slash(deploy_dir))}", "selected_services:"]
+    lines += [f"  - {_yaml_scalar(s)}" for s in services]
+    lines.append("env:")
+    lines += [f"  {key}: {_yaml_scalar(value)}" for key, value in _setup_file_env(services, env_values).items()]
+    lines.append("flags:")
+    if isinstance(metadata.get("seed_opt_in"), bool):
+        lines.append(f"  seed_opt_in: {str(metadata['seed_opt_in']).lower()}")
+    lines.append("  skip_sections: []")
+    if os.environ.get("AUTO_INSTALL") == "false":
+        lines.append("  auto_install: false")
+    return "\n".join(lines) + "\n"
+
+
+def write_setup_file(deploy_dir: Optional[str] = None) -> Optional[str]:
+    """Writes <deploy>/dockersetup.yml from the deployment's metadata and .env
+    (atomically, owner-only) and returns its path. Never raises: the setup file
+    is a record of the run, so a failure to write it is logged and the run goes
+    on. Returns None when nothing was written."""
+    from src.modules.env_wizard import read_env_file
+    from src.utils.paths import get_deploy_dir
+    from src.utils.state import _atomic_write_text, get_metadata, restrict_file_permissions
+
+    try:
+        deploy_dir = deploy_dir or get_deploy_dir()
+        if not deploy_dir:
+            return None
+        text = build_setup_file_text(deploy_dir, get_metadata(),
+                                     read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env"))))
+        if text is None:
+            return None
+        path = setup_file_path(deploy_dir)
+        _atomic_write_text(path, text)
+        restrict_file_permissions(path)
+        write_log(f"Setup file written to {path}", level="DEBUG")
+        return path
+    except Exception as e:
+        write_log(f"Could not write the setup file {SETUP_FILE_NAME}: {str(e)}", level="WARN")
+        return None

@@ -74,6 +74,30 @@ def docker_guard(real_docker_popen_guard):
     return real_docker_popen_guard
 
 
+_host_guard = None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def host_action_guard():
+    """No test may reach real elevation (UAC), the network self-update, a console
+    prompt (input / questionary) or the real GUI window (tests/host_block.py).
+    A hit raises HostActionBlocked at the call and fails the session at teardown."""
+    global _host_guard
+    from tests.host_block import HostGuard
+
+    _host_guard = HostGuard().install()
+    yield _host_guard
+    _host_guard.uninstall()
+    assert not _host_guard.hits, f"a test reached a blocked host action: {_host_guard.hits}"
+
+
+@pytest.fixture
+def host_guard(host_action_guard):
+    return host_action_guard
+
+
 def pytest_terminal_summary(terminalreporter):
     if _docker_guard is not None:
         terminalreporter.write_line(f"real-docker guard hits: {len(_docker_guard.hits)}")
+    if _host_guard is not None:
+        terminalreporter.write_line(f"host-action guard hits: {len(_host_guard.hits)}")

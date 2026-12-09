@@ -137,9 +137,14 @@ dockersetup.exe --config my-answers.yml
 
 **Recommended defaults, no answer file:** `dockersetup.exe --defaults` deploys the recommended (minimal) service preset into the default deployment folder (`C:/docker`, `/opt/docker` as root, `~/docker` otherwise) with zero prompts: the timezone, PUID/PGID and free ports are detected, every other value takes its default, and passwords are generated (or kept, on a re-run). Run over an existing deployment it keeps the services already selected and just upgrades them. It prints the same `PASS` / `PARTIAL` / `FAIL` summary and exit code as `--config`. In the interactive menu, pressing Enter at the "existing deployment" prompt also picks the upgrade.
 
+**The setup file.** Every run (GUI, wizard, `--config`, `--defaults`) ends by saving `<deploy dir>/dockersetup.yml`: your apps and your non-secret choices (time zone, PUID/PGID, media folder, management user name, host-port overrides, per-service settings that are not secrets, seeding on or off; account names such as `OPENVPN_USER` or `VPN_USER` are left out like secrets), in the same format as the answer file below plus a `version: 1` line. Passwords and keys are not in it: `http_password` is written as `generate` (keep the value in `.env`, or create one) and every other secret stays in `.env`. It is rewritten after the compose step of each run, so it is there even when a later step fails. Reuse it with `dockersetup.exe --config <deploy dir>/dockersetup.yml`; `--backup-config` includes it.
+
+**Show what a run would change, changing nothing:** `dockersetup.exe --plan [--deploy-dir C:/docker]` compares `<deploy dir>/dockersetup.yml` (or the file given with `--config`) with the deployment's files (`.metadata.json`, `.env`, the stack folders, the current templates) and prints what would be added, removed or changed: apps to add or remove, settings that differ from the `.env` (a value you edited by hand in a non-secret `.env` entry shows as "change ... back": the setup file wins), and a template update. Removing an app leaves it out of the generated files and keeps its data folder; its container is removed when its stack is started again, except when it was the last app of its stack, where today's run leaves the container running (the plan says so and names the `docker compose -p <stack> down` to run). Paths such as the media folder compare equal whatever the slash style (`D:\Media` and `D:/Media`). Secret values and account names are never shown. It writes nothing and never calls docker, and it wins over any other flag given with it (`--generate-config`, `--backup-config`, `--defaults`). Exit code: `0` nothing to change, `2` changes pending, `1` error (no setup file, invalid file, unknown service, or a `.metadata.json` that cannot be read: the plan is not guessed from an unreadable state).
+
 **Answer file schema** (YAML):
 
 ```yaml
+version: 1                  # optional; absent means version 1
 deploy_dir: C:/docker
 selected_services:
   - sonarr
@@ -205,7 +210,7 @@ Watchtower updates the containers this setup created automatically once a day at
 ## Backup and Restore of the Configuration
 
 ```bash
-# Back up .env, .metadata.json and the stack compose files (not appdata)
+# Back up .env, .metadata.json, dockersetup.yml and the stack compose files (not appdata)
 dockersetup.exe --backup-config [--deploy-dir C:/docker]
 
 # Restore them from a backup (asks first; add --yes when there is no terminal)
