@@ -371,6 +371,11 @@ def main():
                 sys.argv, get_default_deployment_dir(), headless,
                 confirm=lambda message: bool(questionary.confirm(message, default=False).ask()),
                 out=lambda line: console.print(line, markup=False)))
+        # Windows: ask for Administrator through the UAC prompt (README) instead of failing
+        # later in preflight; a declined prompt falls through to preflight's clear error.
+        if os.getenv("TEST_MODE") != "true":
+            from src.modules.preflight import ensure_elevated
+            ensure_elevated()
 
         config_path = _get_cli_arg("--config")
         if config_path:

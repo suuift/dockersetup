@@ -84,7 +84,9 @@ class AnswerFileFlags(BaseModel):
     # None = not stated in the file: seed, same as a headless run always did.
     seed_opt_in: Optional[bool] = None
     skip_sections: List[str] = []
-    auto_install: bool = False
+    # None = not stated in the file: an answer-file run installs Docker/WSL2 itself
+    # (nobody is there to do it); an explicit false still wins.
+    auto_install: Optional[bool] = None
 
 
 class AnswerFile(BaseModel):
@@ -158,10 +160,11 @@ def apply_answer_file(answer: AnswerFile) -> str:
     os.environ["DS_HEADLESS"] = "true"
     os.environ["ANSWER_FILE_MODE"] = "true"
     os.environ["SKIP_SELECTION"] = "false"
-    if answer.flags.auto_install:
-        os.environ["AUTO_INSTALL"] = "true"
-    else:
+    # Unset means true in answer-file mode; only an explicit false opts out.
+    if answer.flags.auto_install is False:
         os.environ["AUTO_INSTALL"] = "false"
+    else:
+        os.environ["AUTO_INSTALL"] = "true"
 
     # Persist env.* values so headless env_wizard.configure_environment() can
     # prefer them over its computed defaults (ANSWER_FILE_MODE-gated lookup).
@@ -319,7 +322,7 @@ def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, en
     lines.append("flags:")
     lines.append(f"  seed_opt_in: {str(bool(metadata.get('seed_opt_in', True))).lower()}")
     lines.append("  skip_sections: []")
-    lines.append("  auto_install: false  # if true, auto-installs Docker/WSL2 without prompting")
+    lines.append("  auto_install: true  # default when omitted; false stops instead of installing Docker/WSL2")
     lines.append("")
 
     content = "\n".join(lines)
