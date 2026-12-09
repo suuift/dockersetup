@@ -100,25 +100,64 @@ def format_env_line(key, value) -> str:
     return f"{key}={value}\n"
 
 
+def _read_env_raw(env_path: str) -> dict:
+    """{key: raw right-hand side} of an existing .env (last occurrence wins),
+    exactly as written, so a hand-set value can be written back unchanged."""
+    raw = {}
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                match = re.match(r"^([^=#\s][^=]*)=(.*?)\r?\n?$", line)
+                if match:
+                    raw[match.group(1).strip()] = match.group(2)
+    except OSError:
+        return {}
+    return raw
+
+
+def _without_inline_comment(raw: str) -> str:
+    """The right-hand side without its trailing ` # comment` (and without
+    surrounding whitespace), spelled as before: quotes and `$` references are
+    kept, so compose reads the same value."""
+    quoted = re.fullmatch(r'("(?:[^"\\]|\\.)*"|\'[^\']*\')(?:\s+#.*)?', raw)
+    if quoted:
+        return quoted.group(1)
+    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+
+
 def write_env_file(env_path: str, env_vars: dict) -> None:
     """Writes env_vars as the complete .env at env_path via the shared
     state.save_env_vars (atomic write + owner-only permissions).
 
     Every pair is validated/quoted with format_env_line first, so a bad key or
     a newline/CR/NUL value raises ValueError before the file is touched.
-    replace=True keeps the old overwrite semantics (no stale keys survive),
-    except for secrets: a secret-named key already in the file that env_vars
-    does not carry (written by stitching, e.g. NPM_ADMIN_PASSWORD or
-    <SVC>_API_KEY, or added by hand) is carried over so it is not lost.
+    Every key already in the file that env_vars does not carry is kept (secrets
+    written by stitching, e.g. NPM_ADMIN_PASSWORD or <SVC>_API_KEY, and settings
+    added by hand such as WATCHTOWER_MONITOR_ONLY or WATCHTOWER_SCHEDULE); a value
+    in env_vars (the form) always wins, including a blank one. Kept keys whose
+    name is not a plain identifier (`export FOO=1`, `MY KEY=1`) are skipped with a
+    warning instead of failing the deploy. Kept settings are written back as they
+    were spelled (a `${BASE}/a` reference still expands in compose); only a
+    trailing inline comment is dropped.
     """
     env_vars = dict(env_vars)
     existing = read_env_file(env_path)
-    env_vars.update(secrets_missing_from(env_vars, existing))
+    carried = secrets_missing_from(env_vars, existing)
+    env_vars.update({k: v for k, v in carried.items() if _ENV_KEY_RE.match(k)})
+    kept = {}
+    for key, raw in _read_env_raw(env_path).items():
+        if key in env_vars:
+            continue
+        if not _ENV_KEY_RE.match(key):
+            write_log(f"Skipping .env line {key!r}: not a valid variable name", level="WARN")
+            continue
+        kept[key] = _without_inline_comment(raw)
     formatted = {}
     for k, v in env_vars.items():
         line = format_env_line(k, v)
         key, _, value = line[:-1].partition("=")
         formatted[key] = value
+    formatted.update(kept)
     os.makedirs(os.path.dirname(env_path), exist_ok=True)
     save_env_vars(formatted, file_path=env_path, replace=True)
 

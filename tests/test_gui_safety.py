@@ -81,13 +81,14 @@ def test_env_line_quotes_ambiguous_values():
     assert format_env_line("K", "a #b") == 'K="a #b"\n'
 
 
-def test_write_env_file_replaces_and_matches_format_env_line(tmp_path):
+def test_write_env_file_keeps_other_keys_and_matches_format_env_line(tmp_path):
     env = tmp_path / "sub" / ".env"
     env.parent.mkdir()
     env.write_text("STALE=1\n# c\n", encoding="utf-8")
     vars_ = {"PUID": "1000", "PAD": " p ", "Q": '"q"', "C": "a #b", "E": None}
     write_env_file(str(env), vars_)
-    expected = "".join(format_env_line(k, v) for k, v in vars_.items())
+    # STALE=1 is not a form value, so it is kept (after the form's keys).
+    expected = "".join(format_env_line(k, v) for k, v in vars_.items()) + "STALE=1" + chr(10)
     assert env.read_text(encoding="utf-8") == expected
     assert not [p for p in env.parent.iterdir() if p.name.endswith(".tmp")]
 

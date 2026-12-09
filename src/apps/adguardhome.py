@@ -17,6 +17,9 @@ class AdguardHomeApp(BaseApp):
         return f"""  adguardhome:
     image: adguard/adguardhome:latest
     container_name: adguardhome
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     volumes:
       - {self.get_appdata_dir()}/workdir:/opt/adguardhome/work

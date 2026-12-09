@@ -15,6 +15,9 @@ class MariadbAdminerApp(BaseApp):
         return """  mariadb:
     image: lscr.io/linuxserver/mariadb:latest
     container_name: mariadb
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-core
     networks:
       - media-internal

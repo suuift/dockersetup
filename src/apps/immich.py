@@ -15,6 +15,9 @@ class ImmichApp(BaseApp):
         return """  immich:
     image: ghcr.io/immich-app/immich-server:release
     container_name: immich
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     volumes:
       - $DOCKERDIR/appdata/immich/data:/config

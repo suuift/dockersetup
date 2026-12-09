@@ -17,6 +17,9 @@ class AuthentikApp(BaseApp):
         return f"""  authentik:
     image: ghcr.io/goauthentik/server:latest
     container_name: authentik
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     command: start
     environment:

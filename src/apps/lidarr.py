@@ -13,7 +13,7 @@ class LidarrApp(BaseApp):
 
     def get_compose_template(self) -> str:
         return """  lidarr:
-    image: lscr.io/linuxserver/lidarr:nightly
+    image: lscr.io/linuxserver/lidarr:latest
     container_name: lidarr
     <<: *common-keys-apps
     volumes:

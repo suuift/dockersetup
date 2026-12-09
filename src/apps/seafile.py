@@ -16,6 +16,9 @@ class SeafileApp(BaseApp):
         return f"""  seafile:
     image: seafileltd/seafile-mc:latest
     container_name: seafile
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     environment:
       - DB_HOST=mariadb

@@ -26,7 +26,7 @@ class GluetunApp(BaseApp):
 
     def get_compose_template(self) -> str:
         return """  gluetun:
-    image: qmcgaw/gluetun
+    image: qmcgaw/gluetun:v3
     container_name: gluetun
     cap_add:
       - NET_ADMIN

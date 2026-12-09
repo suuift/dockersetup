@@ -15,6 +15,9 @@ class KasmApp(BaseApp):
         return """  kasm:
     image: lscr.io/linuxserver/kasm:latest
     container_name: kasm
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-core
     privileged: true
     environment:
