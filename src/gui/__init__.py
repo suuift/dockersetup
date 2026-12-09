@@ -50,6 +50,7 @@ from src.modules.deploy_preflight import get_port_owner
 from src.modules.directories import setup_directories
 from src.modules.network import setup_networks
 from src.modules.compose_build import build_compose_stacks
+from src.modules.answer_file import write_setup_file
 from src.utils.gpu import configure_hw_transcoding
 from src.modules.deploy_start import deploy_stacks
 from src.modules.auto_configure import auto_stitch_services
@@ -933,6 +934,7 @@ class DockerSetupGUI(ctk.CTk):
             # is enabled when found, NVIDIA only for a deployment that already used it).
             configure_hw_transcoding(get_metadata().get("selected_services", []), interactive=False)
             build_compose_stacks()
+            write_setup_file()  # the record of this run, kept even if a later step fails
             self._set_step_status("Compose", "Completed", "green")
             if cancelled_now("Compose", ["Containers", "Stitch"]):
                 return

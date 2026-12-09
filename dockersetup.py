@@ -294,6 +294,8 @@ def _run_answer(answer, keep_saved_choices: bool = False) -> int:
         from src.modules.auto_configure import auto_stitch_services
         from src.modules.verify_deploy import run_verification
 
+        from src.modules.answer_file import write_setup_file
+
         run_system_preflight()
         if not run_deploy_preflight():
             console.print("[!] SETUP FAILED: deploy preflight declined (e.g. unresolved port conflicts).", style="bold red")
@@ -302,6 +304,7 @@ def _run_answer(answer, keep_saved_choices: bool = False) -> int:
         setup_directories()
         setup_networks()
         build_compose_stacks()
+        write_setup_file()  # the record of this run, kept even if a later step fails
         deploy_stacks()
         auto_stitch_services()
 
@@ -636,6 +639,7 @@ def main():
                     from src.modules.deploy_start import deploy_stacks
                     from src.modules.auto_configure import auto_stitch_services
                     from src.modules.verify_deploy import run_verification
+                    from src.modules.answer_file import write_setup_file
 
                     run_system_preflight()
                     select_services()
@@ -646,6 +650,7 @@ def main():
                     setup_directories()
                     setup_networks()
                     build_compose_stacks()
+                    write_setup_file()  # the record of this run, kept even if a later step fails
                     deploy_stacks()
                     auto_stitch_services()
                     run_verification()

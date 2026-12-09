@@ -137,9 +137,12 @@ dockersetup.exe --config my-answers.yml
 
 **Recommended defaults, no answer file:** `dockersetup.exe --defaults` deploys the recommended (minimal) service preset into the default deployment folder (`C:/docker`, `/opt/docker` as root, `~/docker` otherwise) with zero prompts: the timezone, PUID/PGID and free ports are detected, every other value takes its default, and passwords are generated (or kept, on a re-run). Run over an existing deployment it keeps the services already selected and just upgrades them. It prints the same `PASS` / `PARTIAL` / `FAIL` summary and exit code as `--config`. In the interactive menu, pressing Enter at the "existing deployment" prompt also picks the upgrade.
 
+**The setup file.** Every run (GUI, wizard, `--config`, `--defaults`) ends by saving `<deploy dir>/dockersetup.yml`: your apps and your non-secret choices (time zone, PUID/PGID, media folder, management user name, host-port overrides, per-service settings that are not secrets, seeding on or off), in the same format as the answer file below plus a `version: 1` line. Passwords and keys are not in it: `http_password` is written as `generate` (keep the value in `.env`, or create one) and every other secret stays in `.env`. It is rewritten after the compose step of each run, so it is there even when a later step fails. Reuse it with `dockersetup.exe --config <deploy dir>/dockersetup.yml`.
+
 **Answer file schema** (YAML):
 
 ```yaml
+version: 1                  # optional; absent means version 1
 deploy_dir: C:/docker
 selected_services:
   - sonarr
