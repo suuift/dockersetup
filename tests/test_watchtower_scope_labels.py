@@ -92,26 +92,61 @@ def sandbox(monkeypatch):
     shutil.rmtree(TEST_DEPLOY_DIR, ignore_errors=True)
 
 
-def test_every_generated_service_carries_the_label(sandbox):
+OPTED_OUT_SERVICES = {
+    "mariadb", "mongodb", "postgresql",  # databases
+    "nextcloud", "immich", "pihole", "adguardhome", "authentik", "seafile", "paperless", "kasm",
+    "docker-prune",
+}
+
+
+def _build_everything(routed: str = "") -> dict:
+    """Generate every app's stack in the sandbox and return {stack/service: service}."""
     from src.modules import compose_build
     from src.utils.state import save_env_vars, set_metadata
 
     keys = sorted(k for k, app in load_apps().items() if app.get_compose_template().strip())
-    set_metadata({"selected_services": keys, "tier": "1"})
+    metadata = {"selected_services": keys, "tier": "1"}
+    if routed:
+        metadata["env_vars"] = {"ROUTED_SERVICES": routed}
+    set_metadata(metadata)
     save_env_vars({"PUID": "1000", "PGID": "1000", "TZ": "UTC"},
                   file_path=os.path.join(TEST_DEPLOY_DIR, ".env"))
     assert compose_build.build_compose_stacks() is True
 
-    seen = 0
-    unlabelled = []
+    generated = {}
     stacks = os.path.join(TEST_DEPLOY_DIR, "stacks")
     for stack in os.listdir(stacks):
         with open(os.path.join(stacks, stack, "docker-compose.yml"), encoding="utf-8") as handle:
-            services = YAML(typ="safe").load(handle.read())["services"]
-        for name, service in services.items():
-            seen += 1
-            values = _label_values(service)
-            if len(values) != 1 or values[0] not in ("true", "false"):
-                unlabelled.append(f"{stack}/{name}: {values}")
-    assert seen > 50
-    assert not unlabelled, unlabelled
+            for name, service in YAML(typ="safe").load(handle.read())["services"].items():
+                generated[f"{stack}/{name}"] = service
+    return generated
+
+
+def _assert_exact_labels(generated: dict) -> None:
+    assert len(generated) > 50
+    wrong = []
+    opted_out = set()
+    for path, service in generated.items():
+        name = path.split("/", 1)[1]
+        expected = "false" if name in OPTED_OUT_SERVICES else "true"
+        if name in OPTED_OUT_SERVICES:
+            opted_out.add(name)
+        if _label_values(service) != [expected]:
+            wrong.append(f"{path}: {_label_values(service)} (expected {expected})")
+    assert not wrong, wrong
+    assert len(opted_out) == 12 and opted_out == OPTED_OUT_SERVICES
+
+
+def test_every_generated_service_has_exactly_the_expected_label_value(sandbox):
+    """false for the 12 opt-outs, true for every other service."""
+    _assert_exact_labels(_build_everything())
+
+
+def test_labels_are_exact_when_services_are_routed_through_gluetun(sandbox):
+    """The gluetun rewrite (network_mode, depends_on, dropped ports) must not
+    lose or change a label, including on a routed service that opted out."""
+    generated = _build_everything(routed="sonarr, pihole")
+    routed = {path.split("/", 1)[1]: service for path, service in generated.items()}
+    assert routed["sonarr"]["network_mode"] == "container:gluetun"
+    assert routed["pihole"]["network_mode"] == "container:gluetun"
+    _assert_exact_labels(generated)
