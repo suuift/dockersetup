@@ -4,7 +4,7 @@ class WatchtowerApp(BaseApp):
     name = "Watchtower"
     port = 0
     category = "none"
-    description = "Checks your running containers for new Docker image versions once a day (04:17 in your timezone), updates them automatically and removes the old images. Databases and other containers that need a manual upgrade are left alone. Set WATCHTOWER_MONITOR_ONLY=true in the .env to only report new versions."
+    description = "Checks your running containers for new Docker image versions once a day (04:17 in your timezone), updates them automatically and removes the old images. It only touches the containers this setup created, and leaves databases and other containers that need a manual upgrade alone. Set WATCHTOWER_MONITOR_ONLY=true in the .env to only report new versions."
     stack_group = "maintenance"
     recommendations = []
     is_configurable = False
@@ -28,6 +28,10 @@ class WatchtowerApp(BaseApp):
       # minute 17 avoids the empty registry buckets at the top of the hour.
       WATCHTOWER_MONITOR_ONLY: ${WATCHTOWER_MONITOR_ONLY:-false}
       WATCHTOWER_CLEANUP: "true"
+      # Only containers labelled com.centurylinklabs.watchtower.enable=true are
+      # updated; dockersetup labels every container it generates, so your other
+      # containers on this Docker host are never touched.
+      WATCHTOWER_LABEL_ENABLE: "true"
       WATCHTOWER_SCHEDULE: "${WATCHTOWER_SCHEDULE:-0 17 4 * * *}"
       <<: *default-tz-puid-pgid
 """

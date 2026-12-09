@@ -12,6 +12,34 @@ def indent_service_block(block: str) -> str:
     """
     return "\n".join("  " + line if line.strip() else "" for line in block.splitlines())
 
+WATCHTOWER_ENABLE_LABEL = "com.centurylinklabs.watchtower.enable"
+
+def add_watchtower_enable_labels(template: str) -> str:
+    """Give every service of a template the Watchtower enable label (`true`), so
+    Watchtower, which runs with WATCHTOWER_LABEL_ENABLE=true, only ever updates
+    containers dockersetup generated and never the user's other containers. A
+    service that already carries the label (the `false` opt-out of databases and
+    other containers that need a manual upgrade) is left as it is. Works on the
+    un-indented template: services at 2 spaces, their keys at 4."""
+    label_item = f'      - "{WATCHTOWER_ENABLE_LABEL}=true"'
+    label_pair = f'      {WATCHTOWER_ENABLE_LABEL}: "true"'
+    lines = template.split("\n")
+    starts = [i for i, line in enumerate(lines) if re.match(r"^  [\w.\-]+:\s*$", line)]
+    for index in reversed(range(len(starts))):
+        start = starts[index]
+        end = starts[index + 1] if index + 1 < len(starts) else len(lines)
+        block = lines[start:end]
+        if any(WATCHTOWER_ENABLE_LABEL in line for line in block if not line.lstrip().startswith("#")):
+            continue
+        labels_at = next((i for i, line in enumerate(block) if re.match(r"^    labels:\s*$", line)), None)
+        if labels_at is None:
+            lines[start + 1:start + 1] = ["    labels:", label_item]
+        elif labels_at + 1 < len(block) and block[labels_at + 1].lstrip().startswith("- "):
+            lines.insert(start + labels_at + 1, label_item)
+        else:
+            lines.insert(start + labels_at + 1, label_pair)
+    return "\n".join(lines)
+
 COMPOSE_HEADER = """networks:
   default:
     driver: bridge
@@ -239,6 +267,7 @@ def build_compose_stacks() -> bool:
                     if "{{DYNAMIC_MOUNTS}}" in svc_content:
                         svc_content = svc_content.replace("{{DYNAMIC_MOUNTS}}", dynamic_mounts_string)
 
+                    svc_content = add_watchtower_enable_labels(svc_content)
                     output += "\n" + indent_service_block(svc_content)
                 else:
                     write_log(f"Plugin NOT FOUND for service: {svc}", level="WARN")
