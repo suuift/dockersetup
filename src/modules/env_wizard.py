@@ -164,6 +164,22 @@ def split_secret_env(env_vars: dict):
         (secret if is_secret_name(k) else plain)[k] = v
     return plain, secret
 
+def _folder_key(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path))) if path else ""
+
+def session_secrets(holder, deploy_dir) -> dict:
+    """The secrets a wizard session (the GUI controller) holds in memory for
+    `deploy_dir`; {} when it holds none or holds them for another folder, so
+    one deployment's passwords never reach another."""
+    secrets = getattr(holder, "secret_env_vars", None)
+    if secrets and getattr(holder, "secret_env_dir", None) == _folder_key(deploy_dir):
+        return dict(secrets)
+    return {}
+
+def remember_session_secrets(holder, deploy_dir, secrets: dict):
+    holder.secret_env_vars = dict(secrets)
+    holder.secret_env_dir = _folder_key(deploy_dir)
+
 # env.* answer-file keys the wizard consumes through its own prompts; every
 # other ANSWER_ENV_<KEY> is a pass-through (see answer_file.apply_answer_file).
 ANSWER_ENV_PREFIX = "ANSWER_ENV_"

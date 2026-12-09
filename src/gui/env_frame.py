@@ -17,7 +17,7 @@ from src.utils.validation import (
     detect_available_windows_drives,
     detect_linux_mount_points,
 )
-from src.modules.env_wizard import COMMON_ZONES, detect_timezone, detect_puid_pgid, new_random_password, read_env_file, is_secret_name
+from src.modules.env_wizard import COMMON_ZONES, detect_timezone, detect_puid_pgid, new_random_password, read_env_file, is_secret_name, session_secrets
 from src.apps.loader import load_apps
 
 ERROR_COLOR = "#E03131"
@@ -105,7 +105,7 @@ class EnvFrame(BaseFrame):
         metadata = get_metadata()
         saved_env = dict(metadata.get("env_vars", {}))
         # Secrets are not kept in metadata; the controller holds this session's.
-        saved_env.update(getattr(self.controller, "secret_env_vars", None) or {})
+        saved_env.update(session_secrets(self.controller, get_deploy_dir()))
         # Secrets in the deployment's .env (possibly hand-edited, or newer than
         # metadata) are what the stack really uses: show those, not stale copies.
         deploy_dir = get_deploy_dir()

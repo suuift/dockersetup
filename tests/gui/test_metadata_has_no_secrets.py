@@ -8,6 +8,7 @@ through the deploy step. Drives the real methods on the ScenarioController
 """
 
 import json
+import os
 import types
 from types import SimpleNamespace
 
@@ -137,9 +138,44 @@ def test_env_form_is_prefilled_with_the_secrets_of_this_session(isolated_deploy,
     monkeypatch.setattr(ef, "load_apps", lambda: {})
     ctrl = FakeController(tk_root, [], [])
     ctrl.secret_env_vars = {"HTTP_PASSWORD": "typed-earlier-pw"}
+    ctrl.secret_env_dir = os.path.normcase(os.path.abspath(str(isolated_deploy)))
     frame = ef.EnvFrame(tk_root, ctrl)
     try:
         frame.build_dynamic_env_fields()
         assert frame.env_entries["HTTP_PASSWORD"].get() == "typed-earlier-pw"
+    finally:
+        frame.destroy()
+
+
+def test_secrets_of_one_deploy_folder_never_reach_another(tmp_path, monkeypatch):
+    """Deploy A, then pick folder B (old metadata, no .env): B keeps its own secrets."""
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir()
+    b.mkdir()
+    monkeypatch.setenv("DEPLOY_DIR", str(b))
+    state.set_metadata({"selected_services": ["sonarr"], "env_vars": {"MYSQL_ROOT_PASSWORD": "b-root"}})
+    monkeypatch.setenv("DEPLOY_DIR", str(a))
+    stub = _stub_save(a, entries={"MYSQL_ROOT_PASSWORD": Entry("a-root"), "HTTP_PASSWORD": Entry("a-http")})
+    assert stub.secret_env_vars["MYSQL_ROOT_PASSWORD"] == "a-root"
+
+    stub.welcome_frame = SimpleNamespace(entry_deploy_path=SimpleNamespace(get=lambda: str(b)))
+    from src.gui import DockerSetupGUI
+    DockerSetupGUI.save_current_selections(stub, keep_existing=True)
+
+    assert stub.secret_env_vars["MYSQL_ROOT_PASSWORD"] == "b-root"
+    assert "a-http" not in stub.secret_env_vars.values()
+
+
+def test_env_form_ignores_the_secrets_held_for_another_folder(isolated_deploy, monkeypatch, tk_root, tmp_path):
+    from src.gui import env_frame as ef
+    from tests.gui.helpers import FakeController
+    monkeypatch.setattr(ef, "load_apps", lambda: {})
+    ctrl = FakeController(tk_root, [], [])
+    ctrl.secret_env_vars = {"HTTP_PASSWORD": "folder-a-pw"}
+    ctrl.secret_env_dir = os.path.normcase(os.path.abspath(str(tmp_path / "other-folder")))
+    frame = ef.EnvFrame(tk_root, ctrl)
+    try:
+        frame.build_dynamic_env_fields()
+        assert frame.env_entries["HTTP_PASSWORD"].get() != "folder-a-pw"
     finally:
         frame.destroy()
