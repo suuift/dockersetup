@@ -279,29 +279,77 @@ def ensure_media_server_notification(base_url: str, headers: dict, rest_invoker,
         record_failure(f"{app_name} -> {server_kind}: notification link failed ({str(e)})")
 
 
+def _setting_handled(app_name: str, field: str) -> bool:
+    """True once a setup run has dealt with this app setting (applied it, or
+    found the user's own choice there). From then on it is the user's."""
+    from src.utils.state import get_metadata
+    applied = get_metadata().get("applied_settings")
+    return isinstance(applied, dict) and field in (applied.get(app_name) or {})
+
+
+def _mark_setting_handled(app_name: str, field: str, value):
+    from src.utils.state import get_metadata, set_metadata
+    metadata = dict(get_metadata())
+    applied = dict(metadata.get("applied_settings") or {})
+    app_settings = dict(applied.get(app_name) or {})
+    app_settings[field] = value
+    applied[app_name] = app_settings
+    metadata["applied_settings"] = applied
+    set_metadata(metadata)
+
+
+# authenticationMethod values meaning "login not set up yet" (the app default);
+# the API sends the enum name, older builds the number.
+_AUTH_DEFAULT = (None, "", "none", 0)
+_AUTH_EXTERNAL = ("external", 3)
+
+
 def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, results: list, rename_field: str = None):
     """
     Shared X-Api-Key + authenticationMethod:external + optional renaming-rule
     pattern duplicated across sonarr/radarr/lidarr/mylar.
+
+    First setup only: the login mode is set to external while it is still at
+    the app default, and renaming is enabled once. A user's own choice
+    (Forms/Basic login, renaming switched off) is never overwritten on a
+    re-run; metadata applied_settings records what setup already handled.
     """
     from src.utils.logger import write_step
     write_step(f"Injecting Authentication for {app_name}...")
     try:
-        current_config = rest_invoker(f"{base_url}/config/host", method="GET", headers=headers)
-        if current_config:
-            current_config["authenticationMethod"] = "external"
-            rest_invoker(f"{base_url}/config/host", method="PUT", json_payload=current_config, headers=headers)
-            results.append(f"Configured {app_name} with external authentication")
+        if _setting_handled(app_name, "authenticationMethod"):
+            write_log(f"{app_name} login mode was already handled by an earlier run; leaving it.", level="DEBUG")
+        else:
+            current_config = rest_invoker(f"{base_url}/config/host", method="GET", headers=headers)
+            if current_config:
+                method = current_config.get("authenticationMethod")
+                if isinstance(method, str):
+                    method = method.strip().lower()
+                if method in _AUTH_DEFAULT:
+                    current_config["authenticationMethod"] = "external"
+                    rest_invoker(f"{base_url}/config/host", method="PUT", json_payload=current_config, headers=headers)
+                    results.append(f"Configured {app_name} with external authentication")
+                    _mark_setting_handled(app_name, "authenticationMethod", "external")
+                elif method in _AUTH_EXTERNAL:
+                    _mark_setting_handled(app_name, "authenticationMethod", "external")
+                else:
+                    write_log(f"{app_name} already uses its own login mode ({method}); leaving it.", level="INFO")
+                    _mark_setting_handled(app_name, "authenticationMethod", str(method))
     except Exception as e:
         write_log(f"Failed to inject auth for {app_name}: {str(e)}", level="WARN")
 
     if rename_field:
         try:
-            naming_config = rest_invoker(f"{base_url}/config/naming", method="GET", headers=headers)
-            if naming_config:
-                naming_config[rename_field] = True
-                rest_invoker(f"{base_url}/config/naming", method="PUT", json_payload=naming_config, headers=headers)
-                results.append(f"Enabled renaming rules for {app_name}")
+            if _setting_handled(app_name, rename_field):
+                write_log(f"{app_name} renaming setting was already handled by an earlier run; leaving it.", level="DEBUG")
+            else:
+                naming_config = rest_invoker(f"{base_url}/config/naming", method="GET", headers=headers)
+                if naming_config:
+                    if not naming_config.get(rename_field):
+                        naming_config[rename_field] = True
+                        rest_invoker(f"{base_url}/config/naming", method="PUT", json_payload=naming_config, headers=headers)
+                        results.append(f"Enabled renaming rules for {app_name}")
+                    _mark_setting_handled(app_name, rename_field, True)
         except Exception as e:
             write_log(f"Failed to enable renaming for {app_name}: {str(e)}", level="WARN")
 

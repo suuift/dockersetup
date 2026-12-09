@@ -854,7 +854,9 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
         for fail in stitch_failures:
             console.print(f" [x] {fail}", style="red")
 
-    # Update metadata
+    # Update metadata. Re-read it: stitching saves records of its own
+    # (applied_settings) that the copy loaded at the start does not have.
+    metadata = dict(get_metadata())
     metadata["auto_config_results"] = config_results
     metadata["auto_config_failures"] = stitch_failures
     set_metadata(metadata)
