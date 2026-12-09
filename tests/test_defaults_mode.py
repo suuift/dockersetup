@@ -141,7 +141,20 @@ def test_existing_deployment_menu_defaults_to_upgrade(raw, expected):
 def test_relaunch_command_keeps_the_defaults_flag(monkeypatch):
     from src.modules import preflight
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--defaults"])
-    assert preflight._build_relaunch_command().endswith("--defaults")
+    command = preflight._build_relaunch_command().split()
+    # The resume marker (unattended bootstrap) comes last; --defaults must survive the relaunch.
+    assert "--defaults" in command
+    assert command[-1] == "--resumed"
+
+
+def test_resume_argv_keeps_defaults_and_config(monkeypatch, tmp_path):
+    from src.modules import preflight
+    answer = tmp_path / "a.yaml"
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--defaults", "--config", str(answer)])
+    argv = preflight._resume_argv()
+    assert "--defaults" in argv
+    assert argv[argv.index("--config") + 1] == os.path.abspath(str(answer))
+    assert argv[-1] == "--resumed"
 
 
 def test_main_menu_enter_on_an_existing_deployment_runs_the_upgrade(monkeypatch):
