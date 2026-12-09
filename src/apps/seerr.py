@@ -24,6 +24,82 @@ class SeerrApp(BaseApp):
       <<: *default-tz-puid-pgid
 """
 
+    @staticmethod
+    def _first_signin_steps(selected: list) -> str:
+        """Action Needed text (kept recognisable by verify_deploy's
+        "requires first sign-in" marker) with the exact steps for the media
+        server(s) that are selected."""
+        steps = []
+        if "plex" in selected:
+            steps.append("Plex: put your Plex token in .env as PLEX_TOKEN and re-run DockerSetup, or open "
+                         "http://localhost:5055, choose 'Sign in with Plex' and sign in")
+        if "jellyfin" in selected:
+            steps.append("Jellyfin: open http://localhost:5055, choose 'Use your Jellyfin account', enter "
+                         "server 'jellyfin' port 8096 and sign in as the Jellyfin admin "
+                         "(HTTP_USERNAME / HTTP_PASSWORD from .env)")
+        if not steps:
+            steps.append("open http://localhost:5055 and sign in with your Plex or Jellyfin account")
+        return ("Seerr: requires first sign-in before Sonarr/Radarr can be auto-linked. "
+                + " | ".join(steps) + ". Then re-run DockerSetup to link Sonarr/Radarr.")
+
+    @staticmethod
+    def _enable_libraries(base_url: str, rest_invoker, headers: dict, media_kind: str) -> bool:
+        """Syncs the media server's libraries into Seerr and enables them
+        (Seerr's setup wizard cannot finish without one enabled library).
+        Endpoints per seerr-team/seerr server/routes/settings/index.ts:
+        POST /settings/{plex,jellyfin}/library/sync returns the library list,
+        PUT /settings/{plex,jellyfin}/library/:id {"enabled": true} enables one.
+        Returns True when at least one library is enabled."""
+        from src.utils.logger import write_log
+
+        prefix = f"{base_url}/settings/{media_kind}/library"
+        try:
+            libraries = rest_invoker(f"{prefix}/sync", method="POST", headers=headers)
+        except Exception as e:
+            write_log(f"Seerr: {media_kind} library sync failed: {str(e)}", level="WARN")
+            return False
+        if not isinstance(libraries, list):
+            return False
+        enabled = 0
+        for library in libraries:
+            if not isinstance(library, dict) or library.get("id") is None:
+                continue
+            if library.get("enabled"):
+                enabled += 1
+                continue
+            try:
+                rest_invoker(f"{prefix}/{library['id']}", method="PUT",
+                             json_payload={"enabled": True}, headers=headers)
+                enabled += 1
+            except Exception as e:
+                write_log(f"Seerr: could not enable {media_kind} library {library.get('name', library['id'])}: {str(e)}",
+                          level="WARN")
+        return enabled > 0
+
+    @staticmethod
+    def _is_initialized(session, base_url: str) -> bool:
+        """True when Seerr's setup wizard was already finished. GET
+        /settings/public is unauthenticated and returns the public settings
+        with `initialized` (seerr-team/seerr server/routes/index.ts; the
+        setup page reads currentSettings.initialized from it). Anything
+        unreadable counts as not initialized (the first-run behaviour)."""
+        try:
+            res = session.get(f"{base_url}/settings/public", timeout=10, verify=False)
+            res.raise_for_status()
+            data = res.json()
+            return isinstance(data, dict) and data.get("initialized") is True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _no_library_steps(media_kind: str) -> str:
+        """Action Needed text (kept recognisable by verify_deploy's
+        "requires first sign-in" marker) for when no library could be enabled."""
+        server = "Plex" if media_kind == "plex" else "Jellyfin"
+        return (f"Seerr: requires first sign-in setup to be finished - no {server} library could be enabled yet. "
+                f"Add a movie or TV library in {server}, then open http://localhost:5055, finish the setup wizard "
+                f"(enable a library) and re-run DockerSetup.")
+
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log
         from src.apps.stitch_helpers import resolve_quality_profile_id, resolve_port, record_failure
@@ -36,17 +112,10 @@ class SeerrApp(BaseApp):
         metadata = get_metadata()
         selected = metadata.get("selected_services", [])
 
-        # --- 1. Complete first-run initialization if needed ---
-        try:
-            status = rest_invoker(f"{base_url}/status", method="GET")
-            initialized = bool(isinstance(status, dict) and status.get("version"))
-        except Exception:
-            initialized = False
-
-        try:
-            rest_invoker(f"{base_url}/settings/initialize", method="POST")
-        except Exception as e:
-            write_log(f"Seerr: initialize call skipped/failed (may already be initialized): {str(e)}", level="DEBUG")
+        # --- 1. First-run initialization ---
+        # POST /settings/initialize (ends the browser setup wizard) needs an
+        # admin session or API key and at least one enabled library, so it is
+        # called after the sign-in below.
 
         # --- 2. Media server backend: Plex takes precedence, else Jellyfin.
         # Seerr's /settings/* endpoints require an authenticated session, and
@@ -56,6 +125,7 @@ class SeerrApp(BaseApp):
         # subsequent calls.
         import requests
         media_linked = False
+        media_kind = None
         seerr_headers = None
         session = requests.Session()
 
@@ -63,6 +133,12 @@ class SeerrApp(BaseApp):
             res = session.get(f"{base_url}/settings/main", timeout=10, verify=False)
             res.raise_for_status()
             return res.json().get("apiKey")
+
+        def _hostname_already_configured(res) -> bool:
+            try:
+                return "hostname already configured" in str(res.json().get("error", "")).lower()
+            except Exception:
+                return False
 
         if "plex" in selected:
             plex_token = os.getenv("PLEX_TOKEN")
@@ -76,6 +152,7 @@ class SeerrApp(BaseApp):
                                  headers=seerr_headers)
                     results.append("Linked Seerr to Plex media server")
                     media_linked = True
+                    media_kind = "plex"
                 except Exception as e:
                     write_log(f"Seerr: failed to link Plex: {str(e)}", level="WARN")
                     record_failure(f"Seerr -> Plex: link failed ({str(e)})")
@@ -87,8 +164,11 @@ class SeerrApp(BaseApp):
             jf_pass = os.getenv("JELLYFIN_PASSWORD") or os.getenv("HTTP_PASSWORD") or ""
             if jf_pass:
                 try:
-                    # Jellyfin login is disabled until Jellyfin is declared as
-                    # the media server (500: "Jellyfin login is disabled").
+                    # Best-effort and expected to be rejected (403) on a fresh
+                    # Seerr: /settings/jellyfin needs an admin session, which
+                    # exists only after the login below. Kept for Seerr
+                    # versions that answered "Jellyfin login is disabled"
+                    # (500) until a host was declared.
                     try:
                         session.post(f"{base_url}/settings/jellyfin", json={
                             "hostname": "jellyfin",
@@ -97,7 +177,7 @@ class SeerrApp(BaseApp):
                         }, timeout=15, verify=False)
                     except Exception:
                         pass
-                    res = session.post(f"{base_url}/auth/jellyfin", json={
+                    login = {
                         "username": jf_user,
                         "password": jf_pass,
                         "hostname": "jellyfin",
@@ -105,11 +185,19 @@ class SeerrApp(BaseApp):
                         "useSsl": False,
                         "email": f"{jf_user}@local.host",
                         "serverType": 2,
-                    }, timeout=15, verify=False)
+                    }
+                    res = session.post(f"{base_url}/auth/jellyfin", json=login, timeout=15, verify=False)
+                    if res.status_code >= 400 and _hostname_already_configured(res):
+                        # Re-run: Seerr already stores the Jellyfin host and
+                        # rejects a login that sends it again.
+                        for field in ("hostname", "port", "useSsl"):
+                            login.pop(field)
+                        res = session.post(f"{base_url}/auth/jellyfin", json=login, timeout=15, verify=False)
                     res.raise_for_status()
                     seerr_headers = {"X-Api-Key": _authenticated_api_key()}
                     results.append("Linked Seerr to Jellyfin media server")
                     media_linked = True
+                    media_kind = "jellyfin"
                 except Exception as e:
                     write_log(f"Seerr: failed to link Jellyfin: {str(e)}", level="WARN")
                     # A 500/"login is disabled" means Seerr is locked to a
@@ -124,8 +212,25 @@ class SeerrApp(BaseApp):
         if not seerr_headers:
             # Without a media-server sign-in Seerr's settings API is
             # unreachable - a documented first-run step, not a failure.
-            record_failure("Seerr: requires first sign-in (Plex or Jellyfin) before Sonarr/Radarr can be auto-linked")
+            record_failure(self._first_signin_steps(selected))
             return results
+
+        # Mark Seerr as set up so the browser opens the dashboard, not the
+        # setup wizard. The wizard's last step needs at least one enabled
+        # library, so sync and enable the media server's libraries first; if
+        # none can be enabled, leave the wizard for the user. Only for a Seerr
+        # that is not initialized yet: on a set-up Seerr the user owns which
+        # libraries are enabled, and an empty library list there is not a
+        # first-run problem.
+        if self._is_initialized(session, base_url):
+            write_log("Seerr: already initialized; leaving its library settings alone.", level="DEBUG")
+        elif self._enable_libraries(base_url, rest_invoker, seerr_headers, media_kind):
+            try:
+                rest_invoker(f"{base_url}/settings/initialize", method="POST", headers=seerr_headers)
+            except Exception as e:
+                write_log(f"Seerr: initialize call failed: {str(e)}", level="WARN")
+        else:
+            record_failure(self._no_library_steps(media_kind))
 
         # --- 3. Link Sonarr/Radarr with resolved quality profiles ---
         for app in ["sonarr", "radarr"]:

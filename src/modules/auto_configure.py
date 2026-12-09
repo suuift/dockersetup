@@ -404,6 +404,102 @@ def auto_link_jellyfin(deploy_dir: str, env_path: str) -> tuple:
     return True, "Jellyfin: API key created and saved automatically"
 
 
+JELLYFIN_WIZARD = "jellyfin-wizard"  # pseudo app name for the wizard step's second-pass retry
+JELLYFIN_WIZARD_ATTEMPTS = 3
+JELLYFIN_WIZARD_RETRY_PAUSE = 5
+
+
+def wait_for_jellyfin_ready(port: int, max_timeout_seconds: int = 120, sleep=None,
+                            should_cancel=None, clock=None) -> bool:
+    """True once Jellyfin answers /System/Info/Public with 200 and a JSON
+    server description. Unlike wait_for_service this does not accept any HTTP
+    reply (a 503 while the server is still starting would count there).
+    The wait is bounded by a wall-clock deadline of max_timeout_seconds that
+    includes the request time (a hanging request cannot stretch it), and
+    should_cancel (the GUI's Cancel flag) ends it early with False.
+    sleep / clock are injectable for tests."""
+    sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    url = f"http://127.0.0.1:{port}/System/Info/Public"
+    deadline = clock() + max_timeout_seconds
+    while True:
+        if should_cancel is not None and should_cancel():
+            return False
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        try:
+            res = requests.get(url, timeout=min(5, remaining))
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, dict) and (data.get("Version") or data.get("Id")):
+                    return True
+        except Exception:
+            pass
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return False
+        if not _wait_before_retry(min(5, remaining), sleep, should_cancel):
+            return False
+
+
+def _jellyfin_key_from_env_file(env_path: str):
+    match = re.search(r"^JELLYFIN_KEY=(.+)$", _read_env_content(env_path), re.MULTILINE)
+    return match.group(1).strip().strip("'\"") if match else None
+
+
+def _export_jellyfin_key(env_path: str):
+    """Makes this process's JELLYFIN_KEY match the current deployment's .env:
+    set when the .env has one, removed when it does not, so a key from an
+    earlier deploy directory in the same process is never reused."""
+    key = _jellyfin_key_from_env_file(env_path)
+    if key:
+        os.environ["JELLYFIN_KEY"] = key
+    else:
+        os.environ.pop("JELLYFIN_KEY", None)
+    return key
+
+
+def _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep=None, should_cancel=None) -> tuple:
+    """Completes Jellyfin's startup wizard and creates its API key (once: skipped
+    when JELLYFIN_KEY is already in the .env). Waits for a real ready response
+    and retries a few times. On success the key is also exported to the process
+    environment for the Jellyfin plugin's library step.
+    Returns (results, failures)."""
+    if "jellyfin" not in selected:
+        return [], []
+    if _export_jellyfin_key(env_path):
+        return [], []
+    sleep = sleep or time.sleep
+    try:
+        port = int(os.getenv("JELLYFIN_PORT", "8096"))
+    except ValueError:
+        port = 8096
+    console.print("Waiting for jellyfin to become ready... ", end="", style="white")
+    if not wait_for_jellyfin_ready(port, 120, sleep=sleep, should_cancel=should_cancel):
+        if should_cancel is not None and should_cancel():
+            console.print("[CANCELLED]", style="yellow")
+            return [], ["Jellyfin: cancelled while waiting for it to become ready; "
+                        "first-run wizard and API key were not created"]
+        console.print("[TIMEOUT]", style="yellow")
+        return [], [f"Jellyfin: did not become ready on port {port} (/System/Info/Public); "
+                    f"first-run wizard and API key were not created"]
+    console.print("[OK]", style="green")
+    msg = "Jellyfin: setup did not run"
+    for attempt in range(1, JELLYFIN_WIZARD_ATTEMPTS + 1):
+        try:
+            ok, msg = auto_link_jellyfin(deploy_dir, env_path)
+        except Exception as e:
+            ok, msg = False, f"Jellyfin: unexpected error ({str(e)})"
+        if ok:
+            _export_jellyfin_key(env_path)
+            return [msg], []
+        if attempt < JELLYFIN_WIZARD_ATTEMPTS:
+            write_log(f"Jellyfin wizard attempt {attempt} of {JELLYFIN_WIZARD_ATTEMPTS} failed: {msg}", level="WARN")
+            sleep(JELLYFIN_WIZARD_RETRY_PAUSE)
+    return [], [msg]
+
+
 def auto_link_portainer(deploy_dir: str, env_path: str) -> tuple:
     """
     Attempts to script Portainer's first-run admin init + API token creation.
@@ -628,16 +724,29 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     if not http_pass:
         write_log("HTTP_PASSWORD not found. Skipping credential-dependent automation.", level="WARN")
     
-    # --- 3. Execute Strategies dynamically via App Plugins ---
+    # --- 2a. Export management credentials for the plugins ---
     os.environ["HTTP_USERNAME"] = http_user
     os.environ["HTTP_PASSWORD"] = http_pass
     tier = metadata.get("tier", "1")
     os.environ["DEPLOY_TIER"] = tier
 
+    # --- 2b. Jellyfin first-run wizard ---
+    # Has to be completed before any plugin runs: Seerr signs in with the
+    # Jellyfin admin account and Jellyfin's own library step needs the key.
+    _export_jellyfin_key(env_path)  # also drops a key left over from another deploy dir
     # Failures are tracked per app so a second pass can replace (not append
-    # to) an app's first-pass failures.
+    # to) an app's first-pass failures. The wizard step is one of them.
     app_failures = {}
-    for svc in selected:
+    if os.getenv("TEST_MODE") != "true":
+        results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep, should_cancel)
+        config_results.extend(results)
+        if failures:
+            app_failures[JELLYFIN_WIZARD] = failures
+
+    # --- 3. Execute Strategies dynamically via App Plugins ---
+    # Seerr last: its setup wizard needs the media server's libraries, which
+    # the Jellyfin/Plex plugins create in this loop.
+    for svc in sorted(selected, key=lambda name: name == "seerr"):
         app = apps_dict.get(svc)
         if app:
             results, failures = _run_app_stitching(app, keys, deploy_dir)
@@ -651,6 +760,18 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     from src.modules.verify_deploy import _is_action_needed
     retry_apps = [svc for svc, fails in app_failures.items()
                   if not all(_is_action_needed(f) for f in fails)]
+    if JELLYFIN_WIZARD in retry_apps:
+        # The plugins that need the wizard's key skip quietly without it, so
+        # they run again after the wizard succeeds.
+        # Only those that have a plugin: a selected service without one is
+        # never stitched (the first pass skips it too).
+        retry_apps.extend(svc for svc in ("jellyfin", "seerr")
+                          if svc in selected and svc in apps_dict and svc not in retry_apps)
+    # Dependency order: the wizard makes the key, Jellyfin's plugin creates the
+    # libraries with it, Seerr (which signs in and enables those libraries) is
+    # last. Stable sort keeps the first-pass order for every other app.
+    retry_rank = {JELLYFIN_WIZARD: 0, "jellyfin": 1, "seerr": 3}
+    retry_apps.sort(key=lambda name: retry_rank.get(name, 2))
     if retry_apps:
         if retry_delay is None:
             retry_delay = 0 if os.getenv("TEST_MODE") == "true" else STITCH_RETRY_DELAY_SECONDS
@@ -673,32 +794,25 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
                     if should_cancel is not None and should_cancel():
                         write_log("Cancel requested: skipping the remaining stitching retries.", level="WARN")
                         break
-                    results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
+                    if svc == JELLYFIN_WIZARD:
+                        results, failures = _complete_jellyfin_setup(selected, deploy_dir, env_path, sleep, should_cancel)
+                    else:
+                        results, failures = _run_app_stitching(apps_dict[svc], keys, deploy_dir)
                     # The re-run repeats the lines for work the first pass
                     # already reported; only add the ones that are new.
                     config_results.extend(r for r in results if r not in config_results)
                     if failures:
                         app_failures[svc] = failures
                     else:
-                        del app_failures[svc]
+                        app_failures.pop(svc, None)
                         write_log(f"Stitching for {svc} succeeded on the second pass.", level="INFO")
             finally:
                 set_retry_pass(False)
     for failures in app_failures.values():
         stitch_failures.extend(failures)
 
-    # --- 3b. Token Automation: Jellyfin / Portainer / Tautulli ---
+    # --- 3b. Token Automation: Portainer / Tautulli (Jellyfin ran in step 2b) ---
     if os.getenv("TEST_MODE") != "true":
-        if "jellyfin" in selected and not re.search(r"^JELLYFIN_KEY=.+$", _read_env_content(env_path), re.MULTILINE):
-            try:
-                ok, msg = auto_link_jellyfin(deploy_dir, env_path)
-                if ok:
-                    config_results.append(msg)
-                else:
-                    stitch_failures.append(msg)
-            except Exception as e:
-                stitch_failures.append(f"Jellyfin: unexpected error ({str(e)})")
-
         if "portainer" in selected and not re.search(r"^PORTAINER_KEY=.+$", _read_env_content(env_path), re.MULTILINE):
             try:
                 ok, msg = auto_link_portainer(deploy_dir, env_path)
