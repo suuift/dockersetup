@@ -178,6 +178,29 @@ def _find_alternative_port(start: int, reserved: set, in_use=_port_in_use,
             return candidate
     return None
 
+# Rough disk need per service in GB (image plus first-run data; media is not
+# counted). Estimates, not measurements: images move with every release. Apps
+# not listed count DEFAULT_SERVICE_GB.
+SERVICE_DISK_GB = {
+    "immich": 8.0, "kasm": 8.0, "satisfactory": 10.0, "enshrouded": 8.0, "valheim": 3.0,
+    "tmodloader": 2.0, "nextcloud": 3.0, "seafile": 3.0, "paperless": 3.0, "home-assistant": 2.0,
+    "plex": 1.5, "jellyfin": 1.5, "authentik": 3.0, "karakeep": 3.0, "fileflows": 2.0,
+    "mongodb (+mongo-express)": 2.0, "postgresql (+cloudbeaver)": 2.0, "mariadb (+adminer)": 1.5,
+    "dokploy": 3.0, "code-server": 2.0, "stirling-pdf": 2.0, "kopia": 1.0, "lidarr": 1.0,
+}
+DEFAULT_SERVICE_GB = 0.5   # a typical linuxserver-style image
+BASE_DISK_GB = 2.0         # compose files, logs, docker overhead
+FALLBACK_DISK_GB = 10.0    # no selection to estimate from
+
+
+def estimate_required_gb(selected_services) -> float:
+    """Disk the selected services need on the deployment drive; FALLBACK_DISK_GB
+    when nothing is selected."""
+    if not selected_services:
+        return FALLBACK_DISK_GB
+    return round(BASE_DISK_GB + sum(SERVICE_DISK_GB.get(s, DEFAULT_SERVICE_GB) for s in selected_services), 1)
+
+
 def run_deploy_preflight() -> bool:
     write_step("Running deployment preflight checks")
 
@@ -195,13 +218,20 @@ def run_deploy_preflight() -> bool:
     try:
         total, used, free = shutil.disk_usage(deploy_dir)
         free_gb = round(free / (1024 ** 3), 2)
-        
-        if free_gb < 10.0:
-            write_log(f"Low disk space on target directory ({free_gb} GB free). Recommended: 10GB+", level="WARN")
+        selected_for_disk = get_metadata().get("selected_services", [])
+        required_gb = estimate_required_gb(selected_for_disk)
+
+        if free_gb < required_gb:
+            write_log(f"Low disk space on target directory ({free_gb} GB free). Recommended: {required_gb}GB+ "
+                      f"for {len(selected_for_disk) or 'the default'} service(s)", level="WARN")
         else:
-            write_log(f"Sufficient disk space ({free_gb} GB free)", level="DEBUG")
+            write_log(f"Sufficient disk space ({free_gb} GB free, about {required_gb} GB needed)", level="DEBUG")
     except Exception as e:
         write_log(f"Failed to check disk space: {str(e)}", level="WARN")
+
+    # GPU: detect it and decide hardware transcoding for Plex/Jellyfin (before the compose files are built)
+    from src.utils.gpu import configure_hw_transcoding
+    configure_hw_transcoding(get_metadata().get("selected_services", []))
 
     # 2. Check for port conflicts based on selected services
     metadata = get_metadata()

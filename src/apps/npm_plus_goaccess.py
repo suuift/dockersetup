@@ -18,13 +18,14 @@ class NpmPlusGoaccessApp(BaseApp):
     exclusivity_group = "reverse_proxy"
 
     def get_compose_template(self) -> str:
+        from src.modules.network import network_ip
         return """  npm-plus:
     <<: *common-keys-core
     container_name: npmplus
     image: 'zoeyvid/npmplus:latest'
     networks:
       npm_proxy:
-        ipv4_address: 192.168.89.254
+        ipv4_address: __NPM_IP__
     ports:
       - '${NPM_HTTP_PORT:-80}:80'
       - '${NPM_HTTPS_PORT:-443}:443/tcp'
@@ -51,7 +52,7 @@ class NpmPlusGoaccessApp(BaseApp):
     volumes:
       - $DOCKERDIR/appdata/npm/logs:/opt/log
       - $DOCKERDIR/appdata/goaccess/config:/config
-"""
+""".replace("__NPM_IP__", network_ip("npm_proxy", 254))
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         import os

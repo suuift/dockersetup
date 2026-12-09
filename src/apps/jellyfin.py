@@ -12,7 +12,8 @@ class JellyfinApp(BaseApp):
     config_model = None
 
     def get_compose_template(self) -> str:
-        return """  jellyfin:
+        from src.utils.gpu import apply_hw_transcoding
+        return apply_hw_transcoding("""  jellyfin:
     image: lscr.io/linuxserver/jellyfin:latest
     container_name: jellyfin
     <<: *common-keys-core
@@ -28,7 +29,7 @@ class JellyfinApp(BaseApp):
       - $DATADRIVE/music:/music
       - $DATADRIVE/audiobooks:/audiobooks
       - $DATADRIVE/books:/books
-"""
+""", "      <<: *default-tz-puid-pgid\n", "      NVIDIA_VISIBLE_DEVICES: all\n")
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log

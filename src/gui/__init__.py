@@ -50,6 +50,7 @@ from src.modules.deploy_preflight import get_port_owner
 from src.modules.directories import setup_directories
 from src.modules.network import setup_networks
 from src.modules.compose_build import build_compose_stacks
+from src.utils.gpu import configure_hw_transcoding
 from src.modules.deploy_start import deploy_stacks
 from src.modules.auto_configure import auto_stitch_services
 from src.modules.env_wizard import (
@@ -928,6 +929,9 @@ class DockerSetupGUI(ctk.CTk):
             self._set_step_status("Compose", "Running", "#FFCC00")
             self._set_progress(0.3)
             self.log_message("[INFO] Generating Docker Compose stacks config files...")
+            # GPU detection for Plex/Jellyfin hardware transcoding, without a prompt (/dev/dri
+            # is enabled when found, NVIDIA only for a deployment that already used it).
+            configure_hw_transcoding(get_metadata().get("selected_services", []), interactive=False)
             build_compose_stacks()
             self._set_step_status("Compose", "Completed", "green")
             if cancelled_now("Compose", ["Containers", "Stitch"]):

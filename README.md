@@ -125,12 +125,17 @@ Before starting, ensure your system meets the following criteria:
 DockerSetup can run non-interactively from an "answer file" instead of the wizard - useful for scripted provisioning or repeat deployments.
 
 ```bash
-# Capture the current deployment's selections as a starting point
+# Write a commented template (works with no deployment): every supported key with
+# its explanation, the recommended service preset, your detected timezone and PUID/PGID
+# and, for the selected services, their optional per-service settings
 dockersetup.exe --generate-config my-answers.yml
+# Run it with DEPLOY_DIR set to an existing deployment to capture its selections instead
 
 # Edit my-answers.yml, then run it
 dockersetup.exe --config my-answers.yml
 ```
+
+**Recommended defaults, no answer file:** `dockersetup.exe --defaults` deploys the recommended (minimal) service preset into the default deployment folder (`C:/docker`, `/opt/docker` as root, `~/docker` otherwise) with zero prompts: the timezone, PUID/PGID and free ports are detected, every other value takes its default, and passwords are generated (or kept, on a re-run). Run over an existing deployment it keeps the services already selected and just upgrades them. It prints the same `PASS` / `PARTIAL` / `FAIL` summary and exit code as `--config`. In the interactive menu, pressing Enter at the "existing deployment" prompt also picks the upgrade.
 
 **Answer file schema** (YAML):
 

@@ -54,7 +54,7 @@ def _self_argv() -> list:
 def _resume_argv() -> list:
     """Command line for a resume entry: this setup with the same --config, as an
     absolute path (a RunOnce/systemd job does not start in the current directory),
-    plus the --resumed marker."""
+    and the same --defaults, plus the --resumed marker."""
     argv = [sys.executable]
     if not getattr(sys, "frozen", False):
         argv.append(os.path.abspath(sys.argv[0]))
@@ -62,6 +62,8 @@ def _resume_argv() -> list:
         idx = sys.argv.index("--config")
         if idx + 1 < len(sys.argv):
             argv += ["--config", os.path.abspath(sys.argv[idx + 1])]
+    if "--defaults" in sys.argv:
+        argv.append("--defaults")
     argv.append(RESUMED_FLAG)
     return argv
 

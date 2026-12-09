@@ -12,6 +12,7 @@ commented sample capturing the *current* deployment's selections for reuse,
 and hardens the file's permissions on write.
 """
 
+import json
 import os
 import platform
 import re
@@ -143,12 +144,33 @@ def validate_selected_services(answer: AnswerFile) -> List[str]:
     return answer.selected_services
 
 
-def apply_answer_file(answer: AnswerFile) -> str:
+def recommended_services() -> List[str]:
+    """The recommended (minimal tier) preset, in registry order, limited to the
+    services the registry actually has."""
+    from src.apps.loader import get_apps_list
+    from src.modules.tier_select import MINIMAL_KEYS
+    return [app.key for app in get_apps_list() if app.key in MINIMAL_KEYS]
+
+
+def build_defaults_answer(deploy_dir: str, existing_services: Optional[List[str]] = None) -> AnswerFile:
+    """AnswerFile for ``--defaults``: the recommended preset (or, over an
+    existing deployment, the services it already has) with every env value left
+    unset, so the wizard's detected values and defaults apply and secrets are
+    generated or kept."""
+    services = list(existing_services) if existing_services else recommended_services()
+    return AnswerFile(deploy_dir=deploy_dir, selected_services=services)
+
+
+def apply_answer_file(answer: AnswerFile, keep_saved_choices: bool = False) -> str:
     """Feeds an AnswerFile's selections into the existing metadata/env
     mechanisms so the standard pipeline runs with zero prompts. Returns the
     resolved deploy_dir. Sets DS_HEADLESS-equivalent env flags but leaves
     normal console output (write_log/console.print) intact - this is
-    "non-interactive", not "silent"."""
+    "non-interactive", not "silent".
+
+    keep_saved_choices (--defaults over an existing deployment): a tier and a
+    seed opt-in already saved in the metadata are kept instead of reset to
+    "config" / seeding, unless the answer states the seed flag itself."""
     from src.utils.state import get_metadata, set_metadata
 
     deploy_dir = resolve_path_slash(answer.deploy_dir)
@@ -213,18 +235,25 @@ def apply_answer_file(answer: AnswerFile) -> str:
 
     metadata = get_metadata()
     metadata["selected_services"] = selected_services
-    metadata["tier"] = "config"
+    seed_opt_in = answer.flags.seed_opt_in
+    if keep_saved_choices:
+        if not metadata.get("tier"):
+            metadata["tier"] = "config"
+        if seed_opt_in is None and isinstance(metadata.get("seed_opt_in"), bool):
+            seed_opt_in = metadata["seed_opt_in"]
+    else:
+        metadata["tier"] = "config"
     # Record the effective choice (unset seeds), so a stale value left by an
     # earlier run in this deploy dir cannot contradict what this run does.
-    metadata["seed_opt_in"] = True if answer.flags.seed_opt_in is None else bool(answer.flags.seed_opt_in)
+    metadata["seed_opt_in"] = True if seed_opt_in is None else bool(seed_opt_in)
     set_metadata(metadata)
 
     # Headless runs always seed unless the answer is recorded up front, so
     # hand an explicit flags.seed_opt_in to the stitching phase (the same
     # hand-off the GUI's seed checkbox uses).
-    if answer.flags.seed_opt_in is not None:
+    if seed_opt_in is not None:
         from src.apps.stitch_helpers import set_seed_opt_in
-        set_seed_opt_in(answer.flags.seed_opt_in)
+        set_seed_opt_in(seed_opt_in)
 
     from src.utils.state import clear_metadata_cache
     clear_metadata_cache()
@@ -293,34 +322,126 @@ SAMPLE_CONFIG_HEADER = """\
 """
 
 
+_PLAIN_YAML = re.compile(r"[A-Za-z0-9_./\\][A-Za-z0-9_./\\ :+-]*")
+_YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "null", "~", "y", "n"}
+
+
+def _yaml_scalar(value: Any) -> str:
+    """A string as a YAML scalar that loads back as the same string: plain when
+    that is unambiguous, otherwise double-quoted."""
+    text = str(value)
+    plain = (_PLAIN_YAML.fullmatch(text) and not text.endswith(" ") and ": " not in text
+             and text.lower() not in _YAML_WORDS and not re.fullmatch(r"[0-9.+-]+", text))
+    return text if plain else json.dumps(text)
+
+
+def _per_service_setting_lines(services: List[str], env_vars: Dict[str, str]) -> List[str]:
+    """Commented-out `env:` entries for every per-service setting (the apps'
+    config fields) of the given services: description, the default, and
+    a blank for secrets, so they are never copied from a live deployment."""
+    from src.apps.loader import load_apps
+    from src.utils.validation import is_secret_field
+
+    try:
+        apps = load_apps()
+    except Exception as e:
+        write_log(f"Could not list per-service settings for the sample answer file: {str(e)}", level="WARN")
+        return []
+
+    lines: List[str] = []
+    seen = set()  # a field shared by several apps (BASE_DOMAIN) is one env key
+    for svc in services:
+        app = apps.get(svc)
+        model = getattr(app, "config_model", None) if app else None
+        fields = getattr(model, "model_fields", None) or {}
+        if not fields:
+            continue
+        header_at = len(lines)
+        lines.append(f"  # {app.name} settings (optional; uncomment to set):")
+        for field_name, info in fields.items():
+            if field_name in seen:
+                continue
+            seen.add(field_name)
+            extra = info.json_schema_extra or {}
+            if is_secret_field(field_name, extra):
+                # A token or key you get from the service itself: a generated
+                # value would be wrong, so it stays blank until you fill it in.
+                value = '""'
+            else:
+                default = env_vars.get(field_name, info.default if info.default is not None else "")
+                value = _yaml_scalar(str(default).lower() if isinstance(default, bool) else default)
+            description = " ".join((info.description or field_name).split())
+            lines.append(f"  # {field_name}: {value}  # {description}")
+        if len(lines) == header_at + 1:
+            del lines[header_at]  # every field was already listed under another app
+    return lines
+
+
 def generate_sample_config(output_path: str, metadata: Dict[str, Any] = None, env_vars: Dict[str, str] = None) -> str:
-    """Dumps a commented sample YAML capturing the *current* deployment's
-    selections (if any) for reuse, or a generic template if there is no
-    current deployment. Sets restrictive permissions on the written file
-    since it documents/holds secrets."""
+    """Dumps a commented sample YAML for reuse: the *current* deployment's
+    selections when there is one, otherwise a template with the recommended
+    service preset and the values detected on this machine (timezone,
+    PUID/PGID). Every supported key is present and explained; secrets are left
+    as `generate` and never copied. Works without any deployment. Sets
+    restrictive permissions on the written file since users add secrets to it."""
+    from src.modules.env_wizard import detect_timezone, detect_puid_pgid
+
     metadata = metadata or {}
     env_vars = env_vars or {}
 
-    selected_services = metadata.get("selected_services") or ["sonarr", "radarr", "prowlarr"]
+    selected_services = metadata.get("selected_services") or recommended_services()
     deploy_dir = os.environ.get("DEPLOY_DIR") or ("C:/docker" if platform.system() == "Windows" else "/opt/docker")
+    detected_puid, detected_pgid = detect_puid_pgid(os.environ.get("DEPLOY_DIR"), env_vars)
+    default_datadrive = "D:/Media" if platform.system() == "Windows" else resolve_path_slash(os.path.expanduser("~/media"))
 
     def env_or(key, fallback):
         return env_vars.get(key, fallback)
 
+    def known_service_keys() -> List[str]:
+        try:
+            from src.apps.loader import load_apps
+            return sorted(load_apps())
+        except Exception:
+            return []
+
     lines = [SAMPLE_CONFIG_HEADER]
+    lines.append("# Folder the stack is deployed into (compose files, appdata, .env).")
     lines.append(f"deploy_dir: {deploy_dir}")
+    lines.append("")
+    lines.append("# Services to install (one key per line).")
+    all_keys = known_service_keys()
+    if all_keys:
+        lines.append("# Available keys:")
+        row = "#  "
+        for key in all_keys:  # keys stay whole: some contain spaces or hyphens
+            if len(row) + len(key) + 2 > 96 and row.strip("# "):
+                lines.append(row)
+                row = "#  "
+            row += f" {key},"
+        lines.append(row.rstrip(","))
     lines.append("selected_services:")
     for s in selected_services:
         lines.append(f"  - {s}")
+    lines.append("")
     lines.append("env:")
-    lines.append(f"  tz: {env_or('TZ', 'UTC')}")
-    lines.append(f"  puid: \"{env_or('PUID', '1000')}\"")
-    lines.append(f"  pgid: \"{env_or('PGID', '1000')}\"")
-    lines.append(f"  datadrive: {env_or('DATADRIVE', 'D:/Media' if platform.system() == 'Windows' else '/media')}")
-    lines.append(f"  http_username: {env_or('HTTP_USERNAME', 'admin')}")
+    lines.append("  # Timezone, detected from this machine. Any IANA name, e.g. Europe/Paris.")
+    lines.append(f"  tz: {_yaml_scalar(env_or('TZ', detect_timezone()))}")
+    lines.append("  # User and group ids the containers run as (default: the user running DockerSetup).")
+    lines.append(f"  puid: {json.dumps(str(env_or('PUID', detected_puid)))}")
+    lines.append(f"  pgid: {json.dumps(str(env_or('PGID', detected_pgid)))}")
+    lines.append("  # Media library folder (movies, tv, music ... live under it).")
+    lines.append(f"  datadrive: {_yaml_scalar(env_or('DATADRIVE', default_datadrive))}")
+    lines.append("  # Login for the management tools.")
+    lines.append(f"  http_username: {_yaml_scalar(env_or('HTTP_USERNAME', 'admin'))}")
     lines.append("  http_password: generate  # or set a plaintext password here")
+    lines.append("  # Database, MongoDB, Kopia and CrowdSec passwords are generated when left out (and kept on a re-run).")
+    lines.append("  # Any other UPPER_SNAKE_CASE key is written to the .env as-is.")
+    lines.extend(_per_service_setting_lines(selected_services, env_vars))
+    lines.append("")
     lines.append("flags:")
+    lines.append("  # false skips seeding the free Prowlarr indexers and auto-download lists.")
     lines.append(f"  seed_opt_in: {str(bool(metadata.get('seed_opt_in', True))).lower()}")
+    lines.append("  # Section names to skip (reserved; leave empty).")
     lines.append("  skip_sections: []")
     lines.append("  auto_install: true  # default when omitted; false stops instead of installing Docker/WSL2")
     lines.append("")

@@ -258,8 +258,7 @@ def run_unattended(config_path: str, project_root: str) -> int:
     """Answer-file (--config) unattended install path: validates the config,
     feeds it into metadata/env, then runs the standard pipeline with zero
     prompts. Returns a process exit code (0 = PASS, 1 = PARTIAL/FAIL/error)."""
-    from src.modules.answer_file import load_answer_file, apply_answer_file
-    from src.utils.state import get_metadata
+    from src.modules.answer_file import load_answer_file
 
     try:
         answer = load_answer_file(config_path)
@@ -267,8 +266,16 @@ def run_unattended(config_path: str, project_root: str) -> int:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
 
+    return _run_answer(answer)
+
+
+def _run_answer(answer, keep_saved_choices: bool = False) -> int:
+    """Applies a validated AnswerFile and runs the standard pipeline with zero
+    prompts (shared by --config and --defaults)."""
+    from src.modules.answer_file import apply_answer_file
+
     try:
-        d_dir = apply_answer_file(answer)
+        d_dir = apply_answer_file(answer, keep_saved_choices=keep_saved_choices)
     except ValueError as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
@@ -317,6 +324,51 @@ def run_unattended(config_path: str, project_root: str) -> int:
         return 1
 
 
+def run_defaults(project_root: str) -> int:
+    """--defaults: the recommended path with zero prompts. Deploys the minimal
+    (recommended) service preset into the default deployment folder with every
+    detectable value (timezone, PUID/PGID, free ports) and every default
+    accepted, and generated secrets. Over an existing deployment it keeps the
+    services already selected (an upgrade) instead of resetting the selection.
+    Returns the same exit code as --config."""
+    from src.modules.answer_file import build_defaults_answer
+    from src.utils.state import get_metadata
+
+    os.environ["DS_HEADLESS"] = "true"  # non-interactive: no prompts, no "Press Enter" on exit
+    try:
+        d_dir = get_deployment_dir_interactive(project_root)
+    except RuntimeError as e:
+        console.print(f"[!] {str(e)}", style="bold red")
+        return 1
+    if not d_dir:
+        return 1
+    os.environ["DEPLOY_DIR"] = d_dir
+
+    existing = get_metadata().get("selected_services") or None
+    if existing:
+        console.print(f"[i] Existing deployment found at {d_dir}: upgrading with its current {len(existing)} service(s).", style="cyan")
+    try:
+        answer = build_defaults_answer(d_dir, existing_services=existing)
+    except ValueError as e:
+        console.print(f"[!] {str(e)}", style="bold red")
+        return 1
+    # Over an existing deployment the saved tier and seed choice are kept.
+    return _run_answer(answer, keep_saved_choices=bool(existing))
+
+
+def normalize_existing_deploy_choice(raw) -> str:
+    """Map the answer to the existing-deployment menu to its option number.
+    Enter on its own picks the upgrade ([2]); Q/4/Ctrl+C (None) cancel."""
+    if raw is None:
+        return "4"
+    choice = raw.strip().lower()
+    if not choice:
+        return "2"
+    if choice == "q":
+        return "4"
+    return choice
+
+
 def run_generate_config(project_root: str) -> int:
     """--generate-config: dumps a commented sample YAML capturing the
     current deployment's selections (if any) for reuse."""
@@ -333,13 +385,8 @@ def run_generate_config(project_root: str) -> int:
     if deploy_dir:
         os.environ["DEPLOY_DIR"] = deploy_dir
         metadata = get_metadata()
-        env_path = resolve_path_slash(os.path.join(deploy_dir, ".env"))
-        if os.path.exists(env_path):
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    m = re.match(r"^([^#=]+)=(.*)$", line.strip())
-                    if m:
-                        env_vars[m.group(1).strip()] = m.group(2).strip()
+        from src.modules.env_wizard import read_env_file
+        env_vars = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
 
     written = generate_sample_config(output_path, metadata=metadata, env_vars=env_vars)
     console.print(f"[✓] Sample answer file written to {written}", style="green")
@@ -376,6 +423,9 @@ def main():
         if os.getenv("TEST_MODE") != "true":
             from src.modules.preflight import ensure_elevated
             ensure_elevated()
+
+        if "--defaults" in sys.argv:
+            sys.exit(run_defaults(project_root))
 
         config_path = _get_cli_arg("--config")
         if config_path:
@@ -462,13 +512,13 @@ def main():
                     if os.getenv("DS_HEADLESS") != "true":
                         console.print("What would you like to do?")
                         console.print("[1] Add / Remove Services (Re-run Wizard)")
-                        upgrade_label = "[2] Upgrade Templates (NEW UPDATES AVAILABLE!)" if needs_upgrade else "[2] Re-generate Stacks (Upgrade Templates)"
+                        upgrade_label = "[2] Upgrade Templates (NEW UPDATES AVAILABLE!) [default]" if needs_upgrade else "[2] Re-generate Stacks (Upgrade Templates) [default]"
                         upgrade_style = "green" if needs_upgrade else "white"
                         console.print(upgrade_label, style=upgrade_style)
                         console.print("[3] Full Reset (Wipe selection/config and start fresh)")
                         console.print("[4] Cancel")
                         
-                        sub_choice = questionary.text("Select an option:").ask()
+                        sub_choice = normalize_existing_deploy_choice(questionary.text("Select an option (Enter = 2):").ask())
                         if sub_choice == "2":
                             os.environ["SKIP_SELECTION"] = "true"
                             console.print("[UPGRADE] Regenerating stacks with latest templates...", style="cyan")
@@ -565,7 +615,7 @@ def main():
                             else:
                                 console.print("[i] Reset cancelled. No containers or configurations were modified.", style="yellow")
                                 continue
-                        elif sub_choice == "4" or not sub_choice:
+                        elif sub_choice == "4":
                             continue
                     else:
                         os.environ["SKIP_SELECTION"] = "true"

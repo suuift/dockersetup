@@ -389,7 +389,85 @@ COMMON_ZONES = [
     "Pacific/Fiji"
 ]
 
-def select_timezone_interactive(detected_tz: str) -> str:
+def _primary_gid(uid: int):
+    """The user's primary group from the passwd database, or None. Unlike
+    os.getgid() this ignores the effective group of the running process, which
+    `sg docker ...` / `newgrp docker` change to the docker group."""
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_gid
+    except (ImportError, KeyError, OSError):
+        return None
+
+def _is_id(value) -> bool:
+    """True for a uid/gid string: ASCII digits only (str.isdigit() alone also accepts
+    other scripts' digits and superscripts, which are not ids and break int())."""
+    return isinstance(value, str) and value.isascii() and value.isdigit()
+
+def _numeric_env(name: str):
+    value = os.environ.get(name, "")
+    return value if _is_id(value) else None
+
+def _root_fallback_ids(deploy_dir, existing_env) -> tuple:
+    """(PUID, PGID) for root with no sudo invoker to learn from. Per key: what the
+    .env already has (when it is an id), else the owner of the deploy dir when
+    that is not root, else 1000 (with a warning, since root-owned files would be
+    wrong for the containers' user). A bad .env value is named in a warning, not echoed."""
+    existing_env = existing_env or {}
+    ids = {}
+    for key in ("PUID", "PGID"):
+        value = existing_env.get(key)
+        if _is_id(value):
+            ids[key] = value
+        elif value:
+            write_log(f"{key} in .env is not a plain number; ignoring it.", level="WARN")
+    if len(ids) == 2:
+        return ids["PUID"], ids["PGID"]
+    if deploy_dir:
+        try:
+            st = os.stat(deploy_dir)
+            if st.st_uid != 0:
+                write_log(f"Running as root without sudo: PUID/PGID default to the owner of "
+                          f"{deploy_dir} ({st.st_uid}:{st.st_gid}).", level="WARN")
+                ids.setdefault("PUID", str(st.st_uid))
+                ids.setdefault("PGID", str(st.st_gid))
+                return ids["PUID"], ids["PGID"]
+        except OSError:
+            pass
+    write_log("Running as root without sudo and no existing PUID/PGID: defaulting to 1000:1000. "
+              "Set PUID/PGID to the user that should own the media files.", level="WARN")
+    return ids.get("PUID", "1000"), ids.get("PGID", "1000")
+
+def detect_puid_pgid(deploy_dir: str = None, existing_env: dict = None) -> tuple:
+    """(PUID, PGID) defaults for the containers. Under sudo: the invoking user
+    (a numeric, non-zero SUDO_UID) and that user's primary group from the passwd
+    database (SUDO_GID only when passwd has no entry). As root with no sudo invoker
+    (including SUDO_UID=0):
+    the existing .env values, else the owner of `deploy_dir` when not root,
+    else 1000:1000 with a warning. Otherwise the current user's uid and primary
+    group (os.getgid() only when passwd has no entry) where the OS has them
+    (Linux/macOS), or "1000" on Windows. The one rule the CLI wizard, the GUI
+    form and the sample answer file share."""
+    sudo_uid = _numeric_env("SUDO_UID")
+    if sudo_uid is not None and int(sudo_uid) == 0:
+        sudo_uid = None  # sudo run from a root shell: no regular invoker, same as root without sudo
+    if sudo_uid is not None:
+        primary = _primary_gid(int(sudo_uid)) if platform.system() != "Windows" else None
+        if primary is not None:
+            return sudo_uid, str(primary)
+        sudo_gid = _numeric_env("SUDO_GID")
+        if sudo_gid is not None:
+            return sudo_uid, sudo_gid
+        return sudo_uid, sudo_uid
+    if platform.system() == "Windows" or not hasattr(os, "getuid"):
+        return "1000", "1000"
+    uid = os.getuid()
+    if uid == 0:
+        return _root_fallback_ids(deploy_dir, existing_env)
+    primary = _primary_gid(uid)
+    return str(uid), str(primary if primary is not None else os.getgid())
+
+def select_timezone_interactive(detected_tz: str, existing_tz: str = "") -> str:
     # Normalize None / "None" input
     if not detected_tz or detected_tz == "None":
         detected_tz = "UTC"
@@ -400,6 +478,9 @@ def select_timezone_interactive(detected_tz: str) -> str:
             return tz_override
 
     if os.getenv("DS_HEADLESS") == "true":
+        # A re-run keeps the zone already in the .env; detection is the fallback.
+        if existing_tz:
+            return existing_tz
         if detected_tz == "UTC":
             try:
                 utc_now = datetime.datetime.now(datetime.timezone.utc)
@@ -528,20 +609,32 @@ def configure_environment() -> bool:
 
     # Timezone detection
     detected_tz = detect_timezone()
-    tz = select_timezone_interactive(detected_tz)
-    if platform.system() != "Windows" and hasattr(os, "getuid"):
-        fallback_uid = str(os.getuid())
-        fallback_gid = str(os.getgid())
-    else:
-        fallback_uid = "1000"
-        fallback_gid = "1000"
-    default_puid = os.environ.get("SUDO_UID", fallback_uid)
-    default_pgid = os.environ.get("SUDO_GID", fallback_gid)
-    puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
-    pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
+    headless = os.getenv("DS_HEADLESS") == "true"
+
+    def headless_default(key: str, builtin: str) -> str:
+        """Headless default for a prompt: the value already in .env, then the built-in one."""
+        return (existing_env.get(key) or builtin) if headless else builtin
+
+    tz = select_timezone_interactive(detected_tz, existing_env.get("TZ", "") if headless else "")
+    default_puid, default_pgid = detect_puid_pgid(deploy_dir, existing_env)
+
+    def headless_id(key: str, detected: str) -> str:
+        """headless_default for PUID/PGID: the .env value must be numeric (the interactive
+        prompt validates its input, headless returns the default unchecked); otherwise
+        the detected id is used and a warning says so."""
+        value = headless_default(key, detected)
+        if headless and not _is_id(value):
+            write_log(f"{key} in .env is not a plain number; using {detected} instead.", level="WARN")
+            return detected
+        return value
+
+    default_puid = headless_id("PUID", default_puid)
+    default_pgid = headless_id("PGID", default_pgid)
+    puid = get_validated_input("PUID (User ID)", default_puid, r"^[0-9]+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
+    pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^[0-9]+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
 
     # Management Credentials
-    http_user = get_validated_input("Management Username", "admin", env_override_key="ANSWER_ENV_HTTP_USERNAME")
+    http_user = get_validated_input("Management Username", headless_default("HTTP_USERNAME", "admin"), env_override_key="ANSWER_ENV_HTTP_USERNAME")
 
     if os.getenv("DS_HEADLESS") == "true":
         answer_pass = os.environ.get("ANSWER_ENV_HTTP_PASSWORD") if os.getenv("ANSWER_FILE_MODE") == "true" else None
@@ -583,6 +676,7 @@ def configure_environment() -> bool:
     docker_dir = resolve_path_slash(deploy_dir)
     write_log(f"Docker Directory: {docker_dir}")
     default_drive_pool = "D:/Media" if platform.system() == "Windows" else resolve_path_slash(os.path.expanduser("~/media"))
+    default_drive_pool = headless_default("DATADRIVE", default_drive_pool)
     drive_pool = resolve_path_slash(get_validated_input("Media folder directory", default_drive_pool, env_override_key="ANSWER_ENV_DATADRIVE"))
 
     # File browser extra mounts (Edge Case 16)
@@ -699,7 +793,8 @@ def configure_environment() -> bool:
 
                     # A secret already in .env (API key, token, VPN key) is kept on a
                     # re-run instead of being reset to the field's blank default.
-                    if is_secret and existing_env.get(field_name):
+                    # Headless runs (--defaults, answer file) keep non-secret settings too.
+                    if existing_env.get(field_name) and (is_secret or headless):
                         default_val = existing_env[field_name]
 
                     answer_val = answer_env_override(field_name)
