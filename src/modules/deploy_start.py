@@ -104,6 +104,20 @@ def wait_for_pull_tasks(named_tasks: list, overall_timeout: int = 600, label: st
             results.append({"name": name, "success": False, "error": f"Timed out or failed waiting for pull: {e}"})
     return results
 
+def _retire_removed_stacks(deploy_dir: str, stacks: list):
+    from src.utils.stack_ops import retire_stale_stacks
+
+    def report(msg: str):
+        level = "WARN" if msg.startswith("[WARN]") else "INFO"
+        write_log(msg, level=level)
+        console.print(msg, style="yellow" if level == "WARN" else "white")
+
+    try:
+        retire_stale_stacks(deploy_dir, [s.get("Name") for s in stacks], progress_cb=report)
+    except Exception as e:
+        write_log(f"Could not check for stacks without selected apps: {str(e)}", level="WARN")
+
+
 def deploy_stacks() -> bool:
     write_step("Deploying container stacks to Docker")
 
@@ -111,6 +125,12 @@ def deploy_stacks() -> bool:
     deploy_dir = get_deploy_dir()
     metadata = get_metadata()
     stacks = metadata.get("generated_stacks", [])
+
+    # Stacks whose last selected app was removed: stop them and retire their
+    # compose file. Only when the build recorded its stack list (a metadata
+    # file without it must never make every stack look removed).
+    if "generated_stacks" in metadata:
+        _retire_removed_stacks(deploy_dir, stacks)
 
     if not stacks:
         write_log("No generated stacks found in metadata. Skipping deployment.", level="WARN")

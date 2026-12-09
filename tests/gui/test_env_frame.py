@@ -465,8 +465,12 @@ def saver(tk_root, tmp_path, monkeypatch):
         )
         DockerSetupGUI.save_current_selections(stub)
         created.append(stub)
-        # deep copy: get_metadata() returns the live cache, which the next save mutates in place
-        return stub, copy.deepcopy(state.get_metadata())
+        # deep copy: get_metadata() returns the live cache, which the next save mutates in place.
+        # all_env = what the deploy step writes to .env: metadata's non-secret env_vars plus the
+        # secrets the controller holds in memory (metadata itself no longer stores any).
+        md = copy.deepcopy(state.get_metadata())
+        md["all_env"] = {**md.get("env_vars", {}), **getattr(stub, "secret_env_vars", {})}
+        return stub, md
 
     return _save
 
@@ -485,7 +489,7 @@ def test_save_strips_values_and_serialises_bools(saver, tk_root):
         "HTTP_PASSWORD": SimpleNamespace(get=lambda: "pw"),
     }
     _, md = saver(entries)
-    env = md["env_vars"]
+    env = md["all_env"]
     assert env["PUID"] == "1000"
     assert env["ENABLE_FEATURE"] == "true" and env["OTHER_FLAG"] == "false"
     assert env["HTTP_PASSWORD"] == "pw"
@@ -500,28 +504,28 @@ def test_save_skips_destroyed_widgets_and_failing_getters(saver, tk_root):
 
     entries = {"DEAD": dead, "BROKEN": SimpleNamespace(get=boom), "TZ": SimpleNamespace(get=lambda: "UTC")}
     _, md = saver(entries)
-    assert "DEAD" not in md["env_vars"] and "BROKEN" not in md["env_vars"]
-    assert md["env_vars"]["TZ"] == "UTC"
+    assert "DEAD" not in md["all_env"] and "BROKEN" not in md["all_env"]
+    assert md["all_env"]["TZ"] == "UTC"
 
 
 def test_save_generates_password_when_blank(saver):
     _, md = saver({"HTTP_PASSWORD": SimpleNamespace(get=lambda: "  ")})
-    assert len(md["env_vars"]["HTTP_PASSWORD"]) >= 16
+    assert len(md["all_env"]["HTTP_PASSWORD"]) >= 16
     _, md2 = saver({})
-    assert md2["env_vars"]["HTTP_PASSWORD"] != md["env_vars"]["HTTP_PASSWORD"]
+    assert md2["all_env"]["HTTP_PASSWORD"] != md["all_env"]["HTTP_PASSWORD"]
 
 
 def test_save_sets_deploy_dirs_and_process_env(saver, tmp_path):
     (tmp_path / "deploy").mkdir()
     _, md = saver({}, deploy_path=f"  {tmp_path}/deploy  ")
-    assert md["env_vars"]["DOCKERDIR"] == f"{tmp_path}/deploy"
-    assert md["env_vars"]["USERDIR"] == f"{tmp_path}/deploy"
+    assert md["all_env"]["DOCKERDIR"] == f"{tmp_path}/deploy"
+    assert md["all_env"]["USERDIR"] == f"{tmp_path}/deploy"
     assert os.environ["DEPLOY_DIR"] == f"{tmp_path}/deploy"
 
 
 def test_save_fills_database_secrets_with_defaults(saver):
     _, md = saver({})
-    env = md["env_vars"]
+    env = md["all_env"]
     assert env["MYSQL_USER"] == "mediauser"
     for key in ["MYSQL_ROOT_PASSWORD", "MYSQL_PASSWORD", "DB_PASS", "MONGO_PASS", "KOPIA_PASSWORD"]:
         assert len(env[key]) >= 16, key
@@ -532,8 +536,8 @@ def test_save_fills_database_secrets_with_defaults(saver):
 
 def test_save_crowdsec_selected_generates_api_key_and_flag(saver):
     _, md = saver({}, selected=["crowdsec"])
-    assert md["env_vars"]["CROWDSEC_ENABLED"] == "true"
-    assert len(md["env_vars"]["CROWDSEC_API_KEY"]) >= 16
+    assert md["all_env"]["CROWDSEC_ENABLED"] == "true"
+    assert len(md["all_env"]["CROWDSEC_API_KEY"]) >= 16
 
 
 def test_save_preserves_previously_stored_secrets_and_form_overrides(saver):
@@ -541,7 +545,7 @@ def test_save_preserves_previously_stored_secrets_and_form_overrides(saver):
                                      "KOPIA_PASSWORD": "keep-kopia"}})
     entries = {"KOPIA_PASSWORD": SimpleNamespace(get=lambda: "typed-kopia")}
     _, md = saver(entries)
-    env = md["env_vars"]
+    env = md["all_env"]
     assert env["MYSQL_ROOT_PASSWORD"] == "keep-root"   # reused, not regenerated
     assert env["MYSQL_USER"] == "olduser"
     assert env["KOPIA_PASSWORD"] == "typed-kopia"      # value typed in the form wins
@@ -557,7 +561,7 @@ def test_save_roundtrips_with_a_real_env_frame(saver, make_frame):
     pw = frame.env_entries["HTTP_PASSWORD"].get()
 
     _, md = saver(frame.env_entries, chk={"fakeapp": True})
-    env = md["env_vars"]
+    env = md["all_env"]
     assert env["PUID"] == "1500" and env["PGID"] == "1000"
     assert env["API_TOKEN"] == "tok"
     assert env["ENABLE_FEATURE"] == "false"
@@ -584,7 +588,7 @@ def test_form_prefills_secrets_from_env_over_stale_metadata(make_frame, tmp_path
 def test_save_reuses_env_secrets_when_metadata_is_lost(saver, tmp_path):
     (tmp_path / ".env").write_text("MYSQL_ROOT_PASSWORD=r\nMONGO_PASS=m\nHTTP_PASSWORD=h\n", encoding="utf-8")
     _, md = saver({"HTTP_PASSWORD": SimpleNamespace(get=lambda: "")})
-    env = md["env_vars"]
+    env = md["all_env"]
     assert (env["MYSQL_ROOT_PASSWORD"], env["MONGO_PASS"], env["HTTP_PASSWORD"]) == ("r", "m", "h")
     assert len(env["KOPIA_PASSWORD"]) >= 16  # missing from .env: generated
 
@@ -593,8 +597,8 @@ def test_save_env_secret_beats_stale_metadata_and_typed_value_beats_env(saver, t
     (tmp_path / ".env").write_text("MYSQL_ROOT_PASSWORD=from-env\nKOPIA_PASSWORD=env-kopia\n", encoding="utf-8")
     state.set_metadata({"env_vars": {"MYSQL_ROOT_PASSWORD": "stale", "KOPIA_PASSWORD": "stale"}})
     _, md = saver({"KOPIA_PASSWORD": SimpleNamespace(get=lambda: "typed")})
-    assert md["env_vars"]["MYSQL_ROOT_PASSWORD"] == "from-env"
-    assert md["env_vars"]["KOPIA_PASSWORD"] == "typed"
+    assert md["all_env"]["MYSQL_ROOT_PASSWORD"] == "from-env"
+    assert md["all_env"]["KOPIA_PASSWORD"] == "typed"
 
 
 def test_form_prefills_quoted_secret_without_its_quotes(make_frame, tmp_path):

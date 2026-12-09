@@ -40,7 +40,7 @@ class RadarrApp(BaseApp):
             port = resolve_port(self.key, self.port)
             base_url = f"http://localhost:{port}/api/v3"
 
-            stitch_arr_auth(self.name, base_url, headers, rest_invoker, results, rename_field="renameEpisodes")
+            stitch_arr_auth(self.name, base_url, headers, rest_invoker, results, rename_field="renameMovies")
             ensure_root_folder(base_url, headers, rest_invoker, "/movies", results, self.name)
 
             quality_profile_id = resolve_quality_profile_id(base_url, headers, rest_invoker)

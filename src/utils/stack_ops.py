@@ -12,10 +12,12 @@ optional progress_cb(str) to observe/report progress instead.
 """
 
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import time
 
 from src.utils.paths import get_clean_env
 
@@ -111,8 +113,8 @@ def teardown_all_stacks(deploy_dir: str, remove_volumes: bool = False, progress_
     failed_stacks = []
     for stack in sorted(os.listdir(stacks_dir)):
         full_path = os.path.join(stacks_dir, stack)
-        if not os.path.isdir(full_path):
-            continue
+        if not os.path.isdir(full_path) or stack.startswith("."):
+            continue  # ".removed" holds stacks retired by retire_stale_stacks
         progress_cb(f"[INFO] Stopping stack: {stack}...")
         try:
             result = subprocess.run(down_args, cwd=full_path, env=get_clean_env(), capture_output=True)
@@ -159,3 +161,103 @@ def delete_stack_directories(deploy_dir: str, extra_dirs=None, progress_cb=None)
                 progress_cb(f"[SUCCESS] Removed directory: {d}")
             except Exception as e:
                 progress_cb(f"[ERROR] Failed to remove directory '{d}': {str(e)}")
+
+
+REMOVED_DIR_NAME = ".removed"
+# Present in every compose file build_compose_stacks writes (COMPOSE_HEADER);
+# a folder under stacks/ without it is not one of ours and is never touched.
+_GENERATED_COMPOSE_MARKER = "x-common-keys-apps"
+
+
+def _generated_compose_text(stack_dir: str):
+    """The compose file text of a stack folder this tool generated, else None."""
+    compose = os.path.join(stack_dir, "docker-compose.yml")
+    if not os.path.isfile(compose):
+        return None
+    try:
+        with open(compose, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+    except OSError:
+        return None
+    return text if _GENERATED_COMPOSE_MARKER in text else None
+
+
+def find_stale_stacks(deploy_dir: str, active_names) -> list:
+    """Names of generated stack folders under <deploy_dir>/stacks that are not
+    in active_names, i.e. stacks whose selected services were all removed."""
+    stacks_dir = os.path.join(deploy_dir, "stacks")
+    if not os.path.isdir(stacks_dir):
+        return []
+    active = set(active_names)
+    stale = []
+    for name in sorted(os.listdir(stacks_dir)):
+        full_path = os.path.join(stacks_dir, name)
+        if name.startswith(".") or name in active or not os.path.isdir(full_path):
+            continue
+        if _generated_compose_text(full_path) is not None:
+            stale.append(name)
+    return stale
+
+
+def retire_stale_stacks(deploy_dir: str, active_names, progress_cb=None, now=None):
+    """Stops and retires stacks that no longer have any selected service.
+
+    For each stale stack: `docker compose -p <stack> down --remove-orphans`
+    (no -v: named volumes and appdata stay), then the stack folder (compose
+    file and its .env) moves to <deploy_dir>/stacks/.removed/<stack>-<stamp>/
+    so it is not started again. When `down` fails the folder is left in place
+    (the next deploy retries) and the stack is reported as failed.
+
+    An empty active_names retires nothing (see below).
+
+    Returns (retired: list[str], failed: list[str]).
+    """
+    progress_cb = progress_cb or (lambda msg: None)
+    if not list(active_names):
+        # An empty selection is far more likely a lost or unsaved selection than
+        # a wish to stop everything; removing every app is done with Full Reset.
+        if find_stale_stacks(deploy_dir, []):
+            progress_cb("[WARN] The service selection is empty; not stopping any stack.")
+        return [], []
+    stacks_dir = os.path.join(deploy_dir, "stacks")
+    stamp = time.strftime("%Y%m%d-%H%M%S", now or time.localtime())
+    retired, failed = [], []
+    for name in find_stale_stacks(deploy_dir, active_names):
+        full_path = os.path.join(stacks_dir, name)
+        text = _generated_compose_text(full_path) or ""
+        containers = re.findall(r"^\s*container_name:\s*(\S+)", text, re.MULTILINE)
+        shown = f" ({', '.join(containers)})" if containers else ""
+        progress_cb(f"[INFO] Stack '{name}' has no selected apps any more; stopping it{shown}...")
+        try:
+            result = subprocess.run(
+                ["docker", "compose", "-p", name, "down", "--remove-orphans"],
+                cwd=full_path, env=get_clean_env(), capture_output=True,
+            )
+            if result.returncode != 0:
+                detail = (result.stderr or b"")
+                detail = detail.decode("utf-8", errors="ignore").strip() if isinstance(detail, bytes) else str(detail).strip()
+                progress_cb(f"[WARN] Could not stop stack '{name}'; leaving it in place: {detail}")
+                failed.append(name)
+                continue
+        except Exception as e:
+            progress_cb(f"[WARN] Could not stop stack '{name}'; leaving it in place: {str(e)}")
+            failed.append(name)
+            continue
+
+        removed_dir = os.path.join(stacks_dir, REMOVED_DIR_NAME)
+        target = os.path.join(removed_dir, f"{name}-{stamp}")
+        n = 1
+        while os.path.exists(target):
+            target = os.path.join(removed_dir, f"{name}-{stamp}-{n}")
+            n += 1
+        try:
+            os.makedirs(removed_dir, exist_ok=True)
+            shutil.move(full_path, target)
+        except Exception as e:
+            progress_cb(f"[WARN] Stopped stack '{name}' but could not move its folder to {target}: {str(e)}")
+            failed.append(name)
+            continue
+        retired.append(name)
+        progress_cb(f"[SUCCESS] Stopped and removed stack '{name}'; its data was kept "
+                    f"(appdata and volumes). Old compose file: {target}")
+    return retired, failed

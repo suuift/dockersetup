@@ -55,7 +55,7 @@ from src.modules.deploy_start import deploy_stacks
 from src.modules.auto_configure import auto_stitch_services
 from src.modules.env_wizard import (
     COMMON_ZONES, detect_timezone, new_random_password, read_env_file, existing_secret,
-    secrets_missing_from, quote_env_value,
+    secrets_missing_from, quote_env_value, split_secret_env, session_secrets, remember_session_secrets,
 )
 
 # Import modular frames
@@ -682,9 +682,10 @@ class DockerSetupGUI(ctk.CTk):
             self.selected_services = set(saved_selection)
         else:
             self.selected_services = {key for key, var in self.chk_vars.items() if var.get()}
+        session_env = session_secrets(self, deploy_path)  # this folder's only
         env_dict = {}
         if keep_existing:
-            env_dict = dict(existing_env or saved.get("env_vars", {}))
+            env_dict = dict(existing_env or {**saved.get("env_vars", {}), **session_env})
         elif hasattr(self, "env_frame") and hasattr(self.env_frame, "env_entries"):
             for key, entry in list(self.env_frame.env_entries.items()):
                 try:
@@ -711,9 +712,11 @@ class DockerSetupGUI(ctk.CTk):
         env_dict["DOCKERDIR"] = deploy_path
         env_dict["USERDIR"] = deploy_path
         
+        # Secrets this session already generated or saw (kept in memory, never
+        # in metadata) and, for an old deployment, those still in its metadata.
+        remembered = {**saved.get("env_vars", {}), **session_env}
         for key in ["MYSQL_ROOT_PASSWORD", "MYSQL_USER", "MYSQL_PASSWORD", "DB_PASS", "MONGO_PASS", "KOPIA_PASSWORD", "CROWDSEC_API_KEY"]:
-            metadata = get_metadata()
-            saved_env = metadata.get("env_vars", {})
+            saved_env = remembered
             if key not in env_dict or not env_dict[key]:
                 if existing_secret(existing_env, key):
                     env_dict[key] = existing_secret(existing_env, key)
@@ -737,7 +740,12 @@ class DockerSetupGUI(ctk.CTk):
 
         metadata = get_metadata()
         metadata["selected_services"] = list(self.selected_services)
-        metadata["env_vars"] = env_dict
+        # Metadata keeps the non-secret values only (and drops secrets an older
+        # version saved there). The secrets stay in memory until the deploy step
+        # writes them to .env, the one place they are stored.
+        plain_env, secret_env = split_secret_env(env_dict)
+        remember_session_secrets(self, deploy_path, secret_env)
+        metadata["env_vars"] = plain_env
         metadata["seed_opt_in"] = seed_opt_in
         set_metadata(metadata)
 
@@ -946,7 +954,7 @@ class DockerSetupGUI(ctk.CTk):
             self.log_message("[INFO] Constructing deployment folder structures...")
 
             metadata = get_metadata()
-            env_vars = metadata.get("env_vars", {})
+            env_vars = {**metadata.get("env_vars", {}), **session_secrets(self, deploy_dir)}
             env_path = os.path.normpath(os.path.join(deploy_dir, ".env"))
             write_env_file(env_path, env_vars)  # ValueError -> generic handler marks the deploy failed
 
@@ -987,7 +995,7 @@ class DockerSetupGUI(ctk.CTk):
             if os.path.exists(stacks_dir):
                 for name in os.listdir(stacks_dir):
                     fpath = os.path.join(stacks_dir, name)
-                    if os.path.isdir(fpath):
+                    if os.path.isdir(fpath) and not name.startswith("."):  # not .removed
                         try:
                             shutil.copy(env_path, os.path.join(fpath, ".env"))
                         except Exception:

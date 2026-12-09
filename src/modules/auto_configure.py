@@ -645,6 +645,20 @@ def _wait_before_retry(seconds, sleep=None, should_cancel=None) -> bool:
     return not should_cancel()
 
 
+_PROCESS_START = time.time()
+
+
+def _config_predates_this_run(deploy_dir: str, service: str) -> bool:
+    """True when appdata/<service>/config/config.xml (the *arr apps' config)
+    was written before this process started, i.e. by an earlier run. A
+    container started by this run has a newer file and counts as new."""
+    path = os.path.join(deploy_dir, "appdata", service, "config", "config.xml")
+    try:
+        return os.path.getmtime(path) < _PROCESS_START
+    except OSError:
+        return False
+
+
 def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bool:
     """retry_delay / sleep make the second-pass delay injectable (tests).
     retry_delay=None means STITCH_RETRY_DELAY_SECONDS (0 under TEST_MODE).
@@ -663,6 +677,34 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     if not selected:
         write_log("No selected services found in metadata. Skipping configuration.", level="WARN")
         return True
+
+    # Per-app memory of what earlier runs left alone (see stitch_helpers):
+    # - legacy_apps: apps an earlier run, from before applied_settings existed,
+    #   already stitched. Decided once, from the previous run's report; their
+    #   current settings are recorded as the user's and never changed.
+    # - applied_settings: an app that is no longer selected loses its records
+    #   (and its legacy mark), so adding it again later is set up from scratch.
+    wanted = {str(svc).lower() for svc in selected}
+    updated = dict(metadata)
+    if "legacy_apps" not in updated:
+        report = " ".join(str(line) for key in ("auto_config_results", "auto_config_failures")
+                          for line in (updated.get(key) or [])).lower()
+        if "auto_config_results" in updated:
+            # Also an app whose appdata already holds a config from before this
+            # process started: an earlier run reached it even if its report has
+            # no line for it (it timed out waiting for the service).
+            updated["legacy_apps"] = sorted(
+                svc for svc in wanted if svc in report or _config_predates_this_run(deploy_dir, svc))
+        else:
+            updated["legacy_apps"] = []
+    else:
+        updated["legacy_apps"] = [svc for svc in updated["legacy_apps"] if str(svc).lower() in wanted]
+    applied = updated.get("applied_settings")
+    if isinstance(applied, dict):
+        updated["applied_settings"] = {name: v for name, v in applied.items() if str(name).lower() in wanted}
+    if updated != metadata:
+        metadata = updated
+        set_metadata(metadata)
 
     from src.apps.loader import load_apps
     apps_dict = load_apps()
@@ -854,7 +896,9 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
         for fail in stitch_failures:
             console.print(f" [x] {fail}", style="red")
 
-    # Update metadata
+    # Update metadata. Re-read it: stitching saves records of its own
+    # (applied_settings) that the copy loaded at the start does not have.
+    metadata = dict(get_metadata())
     metadata["auto_config_results"] = config_results
     metadata["auto_config_failures"] = stitch_failures
     set_metadata(metadata)
