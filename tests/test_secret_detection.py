@@ -57,4 +57,4 @@ def test_gui_rewrite_carries_exactly_the_secrets(tmp_path):
     assert env["JELLYSTAT_JWT_SECRET"] == "jwt"
     assert env["NEWT_SECRET"] == "ns"
     assert env["TS_AUTHKEY"] == "tskey-old"
-    assert "OLD_MONKEY_SETTING" not in env
+    assert env["OLD_MONKEY_SETTING"] == "x"  # not a secret, but not a form field either: kept

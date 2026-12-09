@@ -92,7 +92,7 @@ def test_secrets_written_by_stitching_survive_the_replace(tk_root, make_controll
     assert env["NPM_ADMIN_PASSWORD"] == "npm-pw"
     assert env["JELLYFIN_KEY"] == "jf"
     assert env["SONARR_API_KEY"] == "sk"
-    assert "STALE_SETTING" not in env  # replace=True semantics for everything else
+    assert env["STALE_SETTING"] == "old"  # hand-set keys the form does not carry survive too
 
 
 def test_fresh_deploy_still_generates_secrets(tk_root, make_controller, isolated_deploy):

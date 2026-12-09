@@ -106,14 +106,16 @@ def write_env_file(env_path: str, env_vars: dict) -> None:
 
     Every pair is validated/quoted with format_env_line first, so a bad key or
     a newline/CR/NUL value raises ValueError before the file is touched.
-    replace=True keeps the old overwrite semantics (no stale keys survive),
-    except for secrets: a secret-named key already in the file that env_vars
-    does not carry (written by stitching, e.g. NPM_ADMIN_PASSWORD or
-    <SVC>_API_KEY, or added by hand) is carried over so it is not lost.
+    Every key already in the file that env_vars does not carry is kept (secrets
+    written by stitching, e.g. NPM_ADMIN_PASSWORD or <SVC>_API_KEY, and settings
+    added by hand such as WATCHTOWER_MONITOR_ONLY or WATCHTOWER_SCHEDULE); a value
+    in env_vars (the form) always wins, including a blank one.
     """
     env_vars = dict(env_vars)
     existing = read_env_file(env_path)
     env_vars.update(secrets_missing_from(env_vars, existing))
+    for key, value in existing.items():
+        env_vars.setdefault(key, value)
     formatted = {}
     for k, v in env_vars.items():
         line = format_env_line(k, v)

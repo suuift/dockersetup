@@ -125,12 +125,13 @@ def test_item4_env_acl_is_current_user_and_administrators_only(tk_root, make_con
     assert "(I)" not in out, f"inherited ACEs present: {out}"
 
 
-def test_item5_deploy_leaves_no_stale_keys(tk_root, make_controller, isolated_deploy):
+def test_item5_deploy_keeps_hand_set_keys_and_form_values_win(tk_root, make_controller, isolated_deploy):
     (isolated_deploy / ".env").write_text("STALE_SETTING=old\nHTTP_PASSWORD=old\n", encoding="utf-8")
     ctl = make_controller({"HTTP_PASSWORD": Entry("fresh")})
     deploy(tk_root, ctl)
     text = read_env(isolated_deploy)
-    assert "STALE_SETTING" not in text
+    # Keys the form does not set (hand-set settings such as WATCHTOWER_MONITOR_ONLY) survive.
+    assert "STALE_SETTING=old" in text.splitlines()
     assert "HTTP_PASSWORD=fresh" in text.splitlines() and "HTTP_PASSWORD=old" not in text
 
 

@@ -1,0 +1,45 @@
+"""A GUI deploy rewrites the .env from the form. Keys the user set by hand
+(for example WATCHTOWER_MONITOR_ONLY or WATCHTOWER_SCHEDULE) are not form
+fields and must survive it; a value the form does set still wins."""
+
+from src.gui import write_env_file
+from src.modules.env_wizard import read_env_file
+
+
+def _seed(path):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(
+            "TZ=Europe/Berlin\n"
+            "WATCHTOWER_MONITOR_ONLY=true\n"
+            "WATCHTOWER_SCHEDULE=0 30 2 * * *\n"
+            "SONARR_API_KEY=abc123\n"
+        )
+
+
+def test_gui_deploy_keeps_hand_set_env_keys(tmp_path):
+    path = str(tmp_path / ".env")
+    _seed(path)
+    write_env_file(path, {"PUID": "1000", "HTTP_PASSWORD": "h"})
+    env = read_env_file(path)
+    assert env["WATCHTOWER_MONITOR_ONLY"] == "true"
+    assert env["WATCHTOWER_SCHEDULE"] == "0 30 2 * * *"
+    assert env["SONARR_API_KEY"] == "abc123"
+    assert env["TZ"] == "Europe/Berlin"
+    assert env["PUID"] == "1000"
+
+
+def test_form_values_still_win_over_the_existing_file(tmp_path):
+    path = str(tmp_path / ".env")
+    _seed(path)
+    write_env_file(path, {"TZ": "UTC", "WATCHTOWER_MONITOR_ONLY": "false"})
+    env = read_env_file(path)
+    assert env["TZ"] == "UTC"
+    assert env["WATCHTOWER_MONITOR_ONLY"] == "false"
+    assert env["WATCHTOWER_SCHEDULE"] == "0 30 2 * * *"
+
+
+def test_a_secret_the_form_blanked_stays_blank(tmp_path):
+    path = str(tmp_path / ".env")
+    _seed(path)
+    write_env_file(path, {"SONARR_API_KEY": ""})
+    assert read_env_file(path)["SONARR_API_KEY"] == ""
