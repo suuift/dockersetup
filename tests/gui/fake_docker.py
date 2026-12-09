@@ -116,7 +116,7 @@ class FakeDocker:
                 n = int(args[args.index("--tail") + 1])
                 text = "".join(text.splitlines(keepends=True)[-n:])
             return 0, text, ""
-        if args[:2] == ["compose", "down"]:
+        if args[:1] == ["compose"] and "down" in args:  # also `compose -p <name> down`
             stack = os.path.basename(os.path.normpath(cwd)) if cwd else None
             if stack in self.compose_down_fail_stacks:
                 return 1, "", f"fake compose down failure for {stack}\n"

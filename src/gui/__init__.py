@@ -948,7 +948,7 @@ class DockerSetupGUI(ctk.CTk):
             if os.path.exists(stacks_dir):
                 for name in os.listdir(stacks_dir):
                     fpath = os.path.join(stacks_dir, name)
-                    if os.path.isdir(fpath):
+                    if os.path.isdir(fpath) and not name.startswith("."):  # not .removed
                         try:
                             shutil.copy(env_path, os.path.join(fpath, ".env"))
                         except Exception:
