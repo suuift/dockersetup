@@ -146,3 +146,101 @@ def test_full_stitch_run_keeps_the_records_and_the_users_choice(deploy, monkeypa
 
     assert server.host["authenticationMethod"] == "forms"
     assert server.naming["renameEpisodes"] is False
+
+
+# ---- Radarr uses renameMovies (Radarr NamingConfigResource: RenameMovies) ----
+
+class RadarrFake(FakeArrConfig):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.naming = {"renameMovies": False, "other": 1}
+
+    def __call__(self, url, method="GET", json_payload=None, headers=None, **kw):
+        if url.endswith("/config/host") or url.endswith("/config/naming"):
+            return super().__call__(url, method, json_payload, headers)
+        return [] if method == "GET" else {}
+
+
+def test_radarr_enables_renameMovies(deploy, monkeypatch):
+    from src.apps.radarr import RadarrApp
+    monkeypatch.setattr(stitch_helpers, "_seed_opt_in_cache", False)
+    server = RadarrFake()
+    RadarrApp().run_stitching({"radarr": "k"}, str(deploy), server)
+    assert server.naming["renameMovies"] is True
+    assert "renameEpisodes" not in server.naming
+
+
+def test_install_recorded_under_the_wrong_radarr_field_is_handled_once_correctly(deploy, monkeypatch):
+    from src.apps.radarr import RadarrApp
+    monkeypatch.setattr(stitch_helpers, "_seed_opt_in_cache", False)
+    # what the old code recorded: only the wrong field
+    set_metadata({"selected_services": ["radarr"],
+                  "applied_settings": {"Radarr": {"authenticationMethod": "external", "renameEpisodes": True}}})
+    server = RadarrFake()
+    RadarrApp().run_stitching({"radarr": "k"}, str(deploy), server)
+    assert server.naming["renameMovies"] is True
+    server.naming["renameMovies"] = False  # the user turns it off afterwards
+    RadarrApp().run_stitching({"radarr": "k"}, str(deploy), server)
+    assert server.naming["renameMovies"] is False
+
+
+# ---- an install that predates the records is recorded, not changed ----
+
+def test_existing_install_records_state_without_changing_it(deploy):
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": ["old run"]})
+    server = FakeArrConfig(auth="forms", renaming=False)  # the user's choices
+    run(server)
+    assert server.puts == []
+    assert server.host["authenticationMethod"] == "forms"
+    assert server.naming["renameEpisodes"] is False
+    assert get_metadata()["applied_settings"]["Sonarr"] == {"authenticationMethod": "forms",
+                                                            "renameEpisodes": False}
+    server.host["authenticationMethod"] = "none"
+    run(server)
+    assert server.puts == []  # recorded: still never touched
+
+
+def test_install_after_a_failed_first_run_is_still_new(deploy):
+    """auto_config_results exists after a first run that failed to set things up;
+    that run marked the install as tracked, so the next run sets it up."""
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": [], "applied_settings_tracked": True})
+    server = FakeArrConfig()
+    run(server)
+    assert server.host["authenticationMethod"] == "external"
+    assert server.naming["renameEpisodes"] is True
+
+
+def test_full_run_marks_the_install_as_tracked(deploy, monkeypatch):
+    from src.modules import auto_configure
+    app = SonarrLikeApp(FakeArrConfig())
+    monkeypatch.setattr("src.apps.loader.load_apps", lambda: {app.key: app})
+    monkeypatch.setattr(stitch_helpers, "_seed_opt_in_cache", False)
+    auto_configure.auto_stitch_services(retry_delay=0)
+    assert get_metadata()["applied_settings_tracked"] is True
+    assert app.server.host["authenticationMethod"] == "external"
+
+
+# ---- removing an app forgets its records ----
+
+def test_removed_app_loses_its_records_so_a_readded_one_is_set_up_fresh(deploy, monkeypatch):
+    from src.modules import auto_configure
+    sonarr = SonarrLikeApp(FakeArrConfig())
+    other = SonarrLikeApp(FakeArrConfig())
+    other.key = other.name = "jellyfin"
+    other.run_stitching = lambda keys, d, r: []
+    apps = {"sonarr": sonarr, "jellyfin": other}
+    monkeypatch.setattr("src.apps.loader.load_apps", lambda: apps)
+    monkeypatch.setattr(stitch_helpers, "_seed_opt_in_cache", False)
+    auto_configure.auto_stitch_services(retry_delay=0)
+    assert "Sonarr" in get_metadata()["applied_settings"]
+
+    set_metadata({**get_metadata(), "selected_services": ["jellyfin"]})  # sonarr removed
+    auto_configure.auto_stitch_services(retry_delay=0)
+    assert "Sonarr" not in get_metadata()["applied_settings"]
+
+    sonarr.server.host["authenticationMethod"] = "none"  # fresh app after re-adding
+    sonarr.server.naming["renameEpisodes"] = False
+    set_metadata({**get_metadata(), "selected_services": ["sonarr", "jellyfin"]})
+    auto_configure.auto_stitch_services(retry_delay=0)
+    assert sonarr.server.host["authenticationMethod"] == "external"
+    assert sonarr.server.naming["renameEpisodes"] is True

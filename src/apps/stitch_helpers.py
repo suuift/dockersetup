@@ -298,6 +298,16 @@ def _mark_setting_handled(app_name: str, field: str, value):
     set_metadata(metadata)
 
 
+def _predates_records() -> bool:
+    """True for a deployment set up before applied_settings existed: an earlier
+    run finished (auto_config_results) but no run has marked the install as
+    tracked yet. Its current settings are the user's, so they are recorded
+    as found and never changed."""
+    from src.utils.state import get_metadata
+    metadata = get_metadata()
+    return "auto_config_results" in metadata and not metadata.get("applied_settings_tracked")
+
+
 # authenticationMethod values meaning "login not set up yet" (the app default);
 # the API sends the enum name, older builds the number.
 _AUTH_DEFAULT = (None, "", "none", 0)
@@ -309,7 +319,8 @@ def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, r
     Shared X-Api-Key + authenticationMethod:external + optional renaming-rule
     pattern duplicated across sonarr/radarr/lidarr/mylar.
 
-    First setup only: the login mode is set to external while it is still at
+    First setup only (a deployment from before these records existed is only
+    recorded, never changed): the login mode is set to external while it is still at
     the app default, and renaming is enabled once. A user's own choice
     (Forms/Basic login, renaming switched off) is never overwritten on a
     re-run; metadata applied_settings records what setup already handled.
@@ -325,7 +336,10 @@ def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, r
                 method = current_config.get("authenticationMethod")
                 if isinstance(method, str):
                     method = method.strip().lower()
-                if method in _AUTH_DEFAULT:
+                if _predates_records() and method not in _AUTH_EXTERNAL:
+                    write_log(f"{app_name} was set up by an earlier version; recording its login mode ({method}) and leaving it.", level="INFO")
+                    _mark_setting_handled(app_name, "authenticationMethod", "none" if method in _AUTH_DEFAULT else str(method))
+                elif method in _AUTH_DEFAULT:
                     current_config["authenticationMethod"] = "external"
                     rest_invoker(f"{base_url}/config/host", method="PUT", json_payload=current_config, headers=headers)
                     results.append(f"Configured {app_name} with external authentication")
@@ -345,11 +359,11 @@ def stitch_arr_auth(app_name: str, base_url: str, headers: dict, rest_invoker, r
             else:
                 naming_config = rest_invoker(f"{base_url}/config/naming", method="GET", headers=headers)
                 if naming_config:
-                    if not naming_config.get(rename_field):
+                    if not naming_config.get(rename_field) and not _predates_records():
                         naming_config[rename_field] = True
                         rest_invoker(f"{base_url}/config/naming", method="PUT", json_payload=naming_config, headers=headers)
                         results.append(f"Enabled renaming rules for {app_name}")
-                    _mark_setting_handled(app_name, rename_field, True)
+                    _mark_setting_handled(app_name, rename_field, bool(naming_config.get(rename_field)))
         except Exception as e:
             write_log(f"Failed to enable renaming for {app_name}: {str(e)}", level="WARN")
 
