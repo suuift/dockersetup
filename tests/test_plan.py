@@ -231,3 +231,34 @@ def test_removing_the_last_app_of_a_stack_does_not_claim_the_container_stops(dep
     assert "does not stop the container" in change.detail
     assert "docker compose -p downloaders down" in change.detail
     assert "data folder is kept" in change.detail
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]"])
+def test_plan_exit_1_when_the_metadata_cannot_be_read(deploy, monkeypatch, docker, capsys, content):
+    (deploy / ".metadata.json").write_text(content, encoding="utf-8")
+    before = _tree(deploy)
+    assert _run(monkeypatch, "--plan") == 1
+    out = capsys.readouterr().out
+    assert ".metadata.json could not be read" in out and "add sonarr" not in out
+    assert _tree(deploy) == before
+
+
+def test_account_names_are_private_in_the_plan(deploy):
+    cfg = _answer(deploy, OPENVPN_USER="vpn-account-name", VPN_USER="other-account")
+    plan = make_plan(cfg, snapshot(str(deploy)))
+    shown = "\n".join(format_plan(plan))
+    assert sorted(c.target for c in plan.changes) == ["OPENVPN_USER", "VPN_USER"]
+    assert "vpn-account-name" not in shown and "other-account" not in shown and "secret" in shown
+
+
+def test_plan_wins_over_generate_config_and_writes_nothing(deploy, tmp_path, monkeypatch, docker):
+    target = tmp_path / "sample.yml"
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli", "--generate-config", str(target), "--plan"])
+    monkeypatch.setattr(dockersetup, "run_generate_config",
+                        lambda root: pytest.fail("--generate-config must not run together with --plan"))
+    monkeypatch.setenv("TEST_MODE", "true")
+    before = _tree(deploy)
+    with pytest.raises(SystemExit) as exc:
+        dockersetup.main()
+    assert exc.value.code == 0
+    assert not target.exists() and _tree(deploy) == before

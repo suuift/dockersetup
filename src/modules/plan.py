@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from src.modules.answer_file import AnswerFile, is_generate_sentinel
-from src.modules.current_state import CurrentState
+from src.modules.current_state import CurrentState, is_private_key
 from src.utils.paths import resolve_path_slash
 
 ADD_SERVICE = "add_service"
@@ -80,13 +80,11 @@ def _norm_path(value: str) -> str:
 
 
 def _setting_changes(desired: AnswerFile, current: CurrentState) -> List[Change]:
-    from src.modules.env_wizard import is_secret_name
-
     changes = []
     for key, value in sorted(_desired_env(desired).items()):
         if is_generate_sentinel(value):
             continue  # keep the value in .env, or create one: not a change
-        if is_secret_name(key):
+        if is_private_key(key):
             if current.secret_matches(key, value):
                 continue
             verb = "change" if key in current.secrets_set else "set"

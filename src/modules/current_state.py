@@ -22,6 +22,17 @@ from typing import Dict, List, Optional
 from src.utils.paths import resolve_path_slash
 
 
+def is_private_key(name: str) -> bool:
+    """True for .env keys whose value is kept out of the setup file and the plan:
+    secret-named keys (env_wizard.is_secret_name) and account names such as
+    OPENVPN_USER or VPN_USER (a name token USER or USERNAME). HTTP_USERNAME is the
+    one account name the setup file carries on purpose."""
+    from src.modules.env_wizard import is_secret_name
+    if name == "HTTP_USERNAME":
+        return False
+    return is_secret_name(name) or bool({"USER", "USERNAME"} & set(name.upper().split("_")))
+
+
 @dataclass
 class StackOnDisk:
     """One stacks/<name>/ folder that has a docker-compose.yml."""
@@ -49,6 +60,9 @@ class CurrentState:
     templates_fingerprint: Optional[str] = None
     # Things that could not be read (corrupt metadata, unreadable compose file).
     problems: List[str] = field(default_factory=list)
+    # Set when .metadata.json exists but cannot be read: the state is then unknown,
+    # not "empty", so a plan from it would be wrong.
+    metadata_error: Optional[str] = None
     _secret_digests: Dict[str, str] = field(default_factory=dict, repr=False)
 
     @property
@@ -65,8 +79,9 @@ def _digest(value: str) -> str:
     return hashlib.sha256(str(value).encode("utf-8")).hexdigest()
 
 
-def _read_metadata(deploy_dir: str, problems: List[str]) -> Optional[dict]:
-    """The parsed .metadata.json, or None when absent or unreadable."""
+def _read_metadata(deploy_dir: str, problems: List[str], errors: List[str]) -> Optional[dict]:
+    """The parsed .metadata.json, or None when absent or unreadable (then also
+    recorded in `errors`)."""
     path = resolve_path_slash(os.path.join(deploy_dir, ".metadata.json"))
     if not os.path.isfile(path):
         return None
@@ -77,7 +92,9 @@ def _read_metadata(deploy_dir: str, problems: List[str]) -> Optional[dict]:
             raise ValueError("the root is not a JSON object")
         return data
     except (OSError, ValueError) as e:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
-        problems.append(f".metadata.json could not be read ({e}); treating the deployment as empty.")
+        message = f".metadata.json could not be read ({e})"
+        problems.append(message + "; treating the deployment as empty.")
+        errors.append(message)
         return None
 
 
@@ -106,12 +123,14 @@ def _read_stacks(deploy_dir: str, problems: List[str]) -> List[StackOnDisk]:
 
 def snapshot(deploy_dir: str) -> CurrentState:
     """What `deploy_dir` holds now, from its files. Read-only."""
-    from src.modules.env_wizard import is_secret_name, read_env_file
+    from src.modules.env_wizard import read_env_file
 
     deploy_dir = resolve_path_slash(deploy_dir)
     problems: List[str] = []
-    metadata = _read_metadata(deploy_dir, problems)
-    state = CurrentState(deploy_dir=deploy_dir, has_metadata=metadata is not None, problems=problems)
+    errors: List[str] = []
+    metadata = _read_metadata(deploy_dir, problems, errors)
+    state = CurrentState(deploy_dir=deploy_dir, has_metadata=metadata is not None, problems=problems,
+                         metadata_error=errors[0] if errors else None)
 
     if metadata is not None:
         services = metadata.get("selected_services")
@@ -124,7 +143,7 @@ def snapshot(deploy_dir: str) -> CurrentState:
         state.tier = metadata.get("tier")
 
     for key, value in read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env"))).items():
-        if is_secret_name(key):
+        if is_private_key(key):
             if value:
                 state.secrets_set.append(key)
                 state._secret_digests[key] = _digest(value)
@@ -133,9 +152,30 @@ def snapshot(deploy_dir: str) -> CurrentState:
     state.secrets_set.sort()
 
     state.stacks = _read_stacks(deploy_dir, problems)
+    if state.metadata_error:
+        return state  # state is unknown; nothing below may touch the unreadable file
+    state.templates_fingerprint = _templates_fingerprint(deploy_dir, problems)
+    return state
+
+
+def _templates_fingerprint(deploy_dir: str, problems: List[str]) -> Optional[str]:
+    """The template fingerprint as a run in `deploy_dir` would compute it. Some app
+    templates read that deployment's .metadata.json through state.get_metadata()
+    (GPU settings, network address), so DEPLOY_DIR points at it while this runs.
+    That reader only reads a readable file; a corrupt one is handled before this call."""
+    from src.utils.state import clear_metadata_cache
+    saved = os.environ.get("DEPLOY_DIR")
+    os.environ["DEPLOY_DIR"] = deploy_dir
+    clear_metadata_cache()
     try:
         from src.apps.loader import get_templates_fingerprint
-        state.templates_fingerprint = get_templates_fingerprint()
+        return get_templates_fingerprint()
     except Exception as e:
         problems.append(f"The template fingerprint could not be computed ({e}).")
-    return state
+        return None
+    finally:
+        if saved is None:
+            os.environ.pop("DEPLOY_DIR", None)
+        else:
+            os.environ["DEPLOY_DIR"] = saved
+        clear_metadata_cache()

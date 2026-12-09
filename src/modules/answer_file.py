@@ -504,12 +504,13 @@ def _setup_file_env(selected_services: List[str], env_values: Dict[str, str]) ->
     settings of the selected apps. Anything secret-named is left out (it stays
     in the .env); only the management password is written, as "generate"."""
     from src.apps.loader import load_apps
-    from src.modules.env_wizard import ANSWER_ENV_DENYLIST, ANSWER_ENV_BUILTINS, is_secret_name
+    from src.modules.current_state import is_private_key
+    from src.modules.env_wizard import ANSWER_ENV_DENYLIST, ANSWER_ENV_BUILTINS
 
     def usable(key: str) -> bool:
         value = env_values.get(key)
         return (bool(value) and ENV_KEY_PATTERN.match(key) is not None and key not in ANSWER_ENV_DENYLIST
-                and key not in ANSWER_ENV_BUILTINS and not is_secret_name(key)
+                and key not in ANSWER_ENV_BUILTINS and not is_private_key(key)
                 and not any(c in value for c in ("\n", "\r", "\x00")))
 
     entries: Dict[str, str] = {}

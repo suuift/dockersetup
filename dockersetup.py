@@ -421,7 +421,13 @@ def run_plan(project_root: str) -> int:
                 return 1
             answer = load_answer_file(setup_path)
         validate_selected_services(answer)
-        plan = make_plan(answer, snapshot(deploy_dir))
+        state = snapshot(deploy_dir)
+        if state.metadata_error:
+            # The deployment's state is unknown, not empty: a plan from it would list everything as new.
+            console.print(f"[!] {state.metadata_error}. Fix or restore {deploy_dir}/.metadata.json "
+                          "(see --restore-config), then run --plan again.", style="bold red")
+            return 1
+        plan = make_plan(answer, state)
     except Exception as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
@@ -441,13 +447,14 @@ def main():
 
         project_root = get_project_root()
 
-        if any(a == "--generate-config" or a.startswith("--generate-config=") for a in sys.argv):
-            os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
-            sys.exit(run_generate_config(project_root))
-
+        # --plan only reads: it wins over every flag that would write (--generate-config, --backup-config, ...).
         if "--plan" in sys.argv:
             os.environ["DS_HEADLESS"] = "true"  # read-only and non-interactive
             sys.exit(run_plan(project_root))
+
+        if any(a == "--generate-config" or a.startswith("--generate-config=") for a in sys.argv):
+            os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
+            sys.exit(run_generate_config(project_root))
 
         if "--backup-config" in sys.argv or any(a == "--restore-config" or a.startswith("--restore-config=") for a in sys.argv):
             from src.modules.config_backup import run_config_cli

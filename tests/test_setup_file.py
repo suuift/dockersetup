@@ -175,9 +175,24 @@ def test_version_field_is_checked():
 def test_per_service_secret_fields_stay_out_and_other_fields_are_carried():
     from src.modules.answer_file import build_setup_file_text
     env = {"WIREGUARD_PRIVATE_KEY": "wg-plaintext", "OPENVPN_PASSWORD": "ovpn-plaintext",
+           "OPENVPN_USER": "ovpn-user-plaintext", "VPN_USER": "vpn-user-plaintext",
            "VPN_SERVICE_PROVIDER": "mullvad", "SERVER_COUNTRIES": "Sweden", "TZ": "UTC",
            "HTTP_PASSWORD": "pw-plaintext", "MYSQL_ROOT_PASSWORD": "db-plaintext", "DOCKERDIR": SANDBOX}
     text = build_setup_file_text(SANDBOX, {"selected_services": ["gluetun"]}, env)
     assert "plaintext" not in text
     assert "VPN_SERVICE_PROVIDER: mullvad" in text and "SERVER_COUNTRIES: Sweden" in text
     assert "DOCKERDIR" not in text and "http_password: generate" in text
+
+
+def test_the_setup_file_is_restricted_to_the_owner(monkeypatch):
+    """The file is rewritten through restrict_file_permissions (chmod 600 / icacls), like .env."""
+    from src.modules import answer_file
+    from src.utils import state
+    state.set_metadata({"selected_services": ["sonarr"]})
+    restricted = []
+    real = state.restrict_file_permissions
+    monkeypatch.setattr(state, "restrict_file_permissions", lambda path: restricted.append(path) or real(path))
+    assert answer_file.write_setup_file(SANDBOX) == answer_file.setup_file_path(SANDBOX)
+    assert restricted == [answer_file.setup_file_path(SANDBOX)]
+    if sys.platform != "win32":
+        assert os.stat(SETUP).st_mode & 0o077 == 0

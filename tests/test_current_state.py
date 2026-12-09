@@ -23,6 +23,7 @@ def deploy(tmp_path):
     (d / "stacks" / "media").mkdir(parents=True)
     (d / "stacks" / "maintenance").mkdir(parents=True)
     (d / "stacks" / ".removed" / "old-20261208").mkdir(parents=True)
+    (d / "stacks" / ".hidden").mkdir(parents=True)
     (d / "stacks" / "empty-folder").mkdir(parents=True)
     (d / "appdata" / "sonarr").mkdir(parents=True)
     (d / ".metadata.json").write_text(json.dumps({
@@ -37,6 +38,9 @@ def deploy(tmp_path):
         "services:\n  watchtower:\n    image: z\n", encoding="utf-8")
     (d / "stacks" / ".removed" / "old-20261208" / "docker-compose.yml").write_text(
         "services:\n  gone:\n    image: q\n", encoding="utf-8")
+    # a dot-folder is an archive, never a stack, even with a compose file straight inside it
+    (d / "stacks" / ".hidden" / "docker-compose.yml").write_text(
+        "services:\n  hidden:\n    image: q\n", encoding="utf-8")
     return d
 
 
@@ -117,3 +121,26 @@ def test_a_non_object_metadata_root_is_a_problem(deploy):
     (deploy / ".metadata.json").write_text("[1, 2]", encoding="utf-8")
     state = snapshot(str(deploy))
     assert not state.deployed and state.problems
+
+
+def test_account_names_count_as_private(tmp_path):
+    (tmp_path / ".env").write_text("OPENVPN_USER=acct\nVPN_USER=acct2\nHTTP_USERNAME=admin\nTZ=UTC\n", encoding="utf-8")
+    state = snapshot(str(tmp_path))
+    assert state.secrets_set == ["OPENVPN_USER", "VPN_USER"]
+    assert state.env == {"HTTP_USERNAME": "admin", "TZ": "UTC"}
+
+
+def test_a_metadata_that_cannot_be_read_sets_metadata_error(deploy):
+    assert snapshot(str(deploy)).metadata_error is None
+    (deploy / ".metadata.json").write_text("{nope", encoding="utf-8")
+    assert snapshot(str(deploy)).metadata_error.startswith(".metadata.json could not be read")
+
+
+def test_the_fingerprint_is_computed_for_the_given_folder_and_the_environment_is_restored(deploy, monkeypatch):
+    seen = []
+    monkeypatch.setattr("src.apps.loader.get_templates_fingerprint",
+                        lambda: seen.append(os.environ["DEPLOY_DIR"]) or "FP")
+    before = os.environ["DEPLOY_DIR"]
+    assert snapshot(str(deploy)).templates_fingerprint == "FP"
+    assert seen == [str(deploy).replace("\\", "/")]
+    assert os.environ["DEPLOY_DIR"] == before
