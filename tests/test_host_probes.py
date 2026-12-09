@@ -163,6 +163,7 @@ class NetDocker:
         self.subnets = subnets or {}          # network name -> subnet in use
         self.fail_create_on = set(fail_create_on)
         self.created = []
+        self.create_attempts = []                 # every `network create`, failed ones too
 
     def run(self, argv, *a, **k):
         if argv[0] != "docker":                   # host probes: unlisted commands fail like a missing tool
@@ -181,6 +182,7 @@ class NetDocker:
             out = " ".join(self.subnets[n] for n in args[2:] if n in self.subnets) + "\n"
         elif args[:2] == ["network", "create"]:
             subnet = args[3].split("=")[1]
+            self.create_attempts.append((args[2], subnet))
             if subnet in self.fail_create_on:
                 rc, err = 1, "Error response from daemon: Pool overlaps with other one on this address space"
             else:
@@ -305,6 +307,30 @@ def test_nothing_free_and_docker_refuses_reports_the_docker_error(netdocker):
     with pytest.raises(RuntimeError, match="npm_proxy"):
         network.setup_networks()
     assert d.created == []
+
+
+def test_a_failed_network_create_reports_dockers_stderr_in_the_error_and_the_log(netdocker, monkeypatch):
+    logged = []
+    monkeypatch.setattr(network, "write_log", lambda msg, level="INFO": logged.append((level, msg)))
+    d, store = netdocker(subnets={"big": "192.168.0.0/16"}, fail_create_on={"192.168.89.0/24"})
+    with pytest.raises(RuntimeError) as exc:
+        network.setup_networks()
+    assert "Pool overlaps with other one on this address space" in str(exc.value)
+    assert any(level == "ERROR" and "Pool overlaps" in msg and "npm_proxy" in msg for level, msg in logged)
+
+
+def test_a_non_clash_create_failure_is_not_retried(netdocker, monkeypatch):
+    d, store = netdocker()
+    orig = d.run
+    def run(argv, *a, **k):
+        if argv[1:3] == ["network", "create"]:
+            d.create_attempts.append((argv[3], argv[4]))
+            raise subprocess.CalledProcessError(1, argv, "", "Cannot connect to the Docker daemon")
+        return orig(argv, *a, **k)
+    monkeypatch.setattr(network.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="Cannot connect to the Docker daemon"):
+        network.setup_networks()
+    assert len(d.create_attempts) == 1
 
 
 def test_windows_get_netroute_prefixes_are_avoided(netdocker, monkeypatch):

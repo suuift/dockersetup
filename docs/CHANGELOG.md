@@ -66,6 +66,7 @@ All notable changes to this project will be documented in this file.
 - **[Setup]** Every PUID/PGID source now has to be plain ASCII digits (`str.isdigit()` alone also accepts other scripts' digits and superscripts): `.env` values, the root-without-sudo fallback (which passed `.env` values through unchecked, so `PUID=$(id)` reached the new `.env`), `SUDO_UID`/`SUDO_GID` and the interactive prompt. A bad value is skipped in favour of the next source (deploy folder owner, then 1000) with a WARN that names the key but does not echo the value.
 - **[GPU]** A compose file whose `services:` is a list or a scalar no longer raises out of the NVIDIA check (`had_nvidia_transcoding`); that file is skipped and the others are still read.
 - **[Network]** On Windows the host's own connected subnets now count at any size, like on Linux: the interface addresses (`Get-NetIPAddress` prefixes) and on-link routes (next hop `0.0.0.0` / `On-link` in `route print`) are avoided even when wider than a /24 (a /22 LAN covering 192.168.88-91 no longer gets `npm_proxy` or `media-internal` created inside it). Routes reached through a gateway keep the /24 cut-off, so a VPN's `0.0.0.0/1` + `128.0.0.0/1` or a remote `/16` still does not block every subnet.
+- **[Network]** When `docker network create` fails, docker's own stderr (for example `Pool overlaps with other one on this address space` or the daemon-unreachable text) is now part of the error and is written to the log; before, the error only said the command exited with status 1.
 
 ## [1.5.59] - 2026-06-17
 ### Added

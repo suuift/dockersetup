@@ -231,7 +231,11 @@ def setup_networks() -> bool:
                 if real:
                     existing_subnets[net_name] = real
         except subprocess.CalledProcessError as e:
-            raise RuntimeError(f"Failed to check or create Docker network: {net_name}. Ensure Docker is running. Error: {str(e)}")
+            stderr = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+            stderr = stderr.strip()
+            detail = f"{str(e)} Docker said: {stderr}" if stderr else str(e)
+            write_log(f"Docker network {net_name} could not be checked or created: {detail}", level="ERROR")
+            raise RuntimeError(f"Failed to check or create Docker network: {net_name}. Ensure Docker is running. Error: {detail}")
 
     recorded = {**existing_subnets, **created}
     if recorded:
