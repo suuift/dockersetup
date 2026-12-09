@@ -15,6 +15,9 @@ class PostgresqlCloudbeaverApp(BaseApp):
         return """  postgresql:
     image: postgres:16
     container_name: postgres
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-core
     networks:
       - media-internal

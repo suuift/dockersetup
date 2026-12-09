@@ -17,6 +17,9 @@ class NextcloudApp(BaseApp):
         return f"""  nextcloud:
     image: nextcloud:latest
     container_name: nextcloud
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-apps
     environment:
       - POSTGRES_HOST=postgresql

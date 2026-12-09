@@ -15,6 +15,9 @@ class MongodbMongoExpressApp(BaseApp):
         return """  mongodb:
     image: mongo:latest
     container_name: mongodb
+    labels:
+      # Watchtower must not update this one blindly (manual major upgrades).
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-core
     networks:
       - media-internal
