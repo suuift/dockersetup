@@ -144,3 +144,11 @@ def test_main_sets_relink_for_the_flag(monkeypatch):
         dockersetup.main()
     import os
     assert os.environ.get("DS_RELINK") == "true"
+
+
+def test_an_unreadable_prowlarr_application_list_is_not_a_deleted_link(stitch_env):
+    server = UnreadableArr(test_ok=True)
+    stitch_env(ProwlarrLinkApp(server), extra_selected=("sonarr",))
+    set_metadata({**get_metadata(), "links_created": ["Prowlarr->sonarr"]})
+    _run()
+    assert server.posts == 1  # same as before this feature: try to create it
