@@ -15,6 +15,9 @@ class DockerPruneApp(BaseApp):
         return """  docker-prune:
     image: softonic/docker-system-prune:latest
     container_name: docker-prune
+    labels:
+      # Watchtower must never recreate this one while it is pruning.
+      - com.centurylinklabs.watchtower.enable=false
     <<: *common-keys-core
     entrypoint: ["/bin/sh", "-c", "while true; do /run.sh --volumes --all; sleep 86400; done"]
     volumes:

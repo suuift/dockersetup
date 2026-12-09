@@ -17,6 +17,8 @@ Opted out:
   kasm (linuxserver README: recreating the container does not upgrade Kasm, the
   installer must be run with KASM_SETUP=true), adguardhome and seafile (owner
   decision; no upstream document checked).
+- docker-prune: a Watchtower recreate mid-prune would interrupt it, and its
+  `latest` image has nothing to gain from an unattended update.
 
 Image tags (linuxserver/docker-lidarr README tag table: `latest` is the stable
 release, `nightly` the nightly one; gluetun wiki "Docker image tags": `:latest`
@@ -44,6 +46,7 @@ NEEDS_MANUAL_UPGRADE = {
     "paperless": "ghcr.io/paperless-ngx/paperless-ngx:latest",
     "kasm": "lscr.io/linuxserver/kasm:latest",
 }
+NEVER_RECREATED = {"docker-prune": "softonic/docker-system-prune:latest"}
 PINNED_IMAGES = {
     "lidarr": "lscr.io/linuxserver/lidarr:latest",
     "gluetun": "qmcgaw/gluetun:v3",
@@ -87,6 +90,13 @@ def test_every_database_service_opts_out_of_watchtower():
 def test_moving_major_tag_apps_opt_out_of_watchtower():
     by_image = {str(s.get("image")): s for _, _, s in _services()}
     for app_key, image in NEEDS_MANUAL_UPGRADE.items():
+        assert image in by_image, f"{app_key}: image changed, update this test"
+        assert OPT_OUT in _labels(by_image[image]), f"{app_key} ({image}) lacks the opt-out label"
+
+
+def test_docker_prune_is_never_recreated_by_watchtower():
+    by_image = {str(s.get("image")): s for _, _, s in _services()}
+    for app_key, image in NEVER_RECREATED.items():
         assert image in by_image, f"{app_key}: image changed, update this test"
         assert OPT_OUT in _labels(by_image[image]), f"{app_key} ({image}) lacks the opt-out label"
 
