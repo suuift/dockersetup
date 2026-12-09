@@ -254,6 +254,59 @@ def _get_cli_arg(flag: str):
     return None
 
 
+def removals_allowed(answer, assume_yes: bool, out=None) -> bool:
+    """--config over an existing deployment: apps in .metadata.json that the file no
+    longer lists are removed (container stopped, data folder kept). That is not done
+    unattended unless --yes is given; additions and changes never need it. False
+    (and a message) when removals are pending without --yes. A first deployment, an
+    unreadable .metadata.json or a failure to build the plan changes nothing here."""
+    out = out or (lambda line: console.print(line, markup=False, style="bold red"))
+    try:
+        from src.modules.current_state import snapshot
+        from src.modules.plan import REMOVE_SERVICE, make_plan
+        state = snapshot(resolve_path_slash(answer.deploy_dir))
+        if state.metadata_error or not state.deployed:
+            return True
+        removals = make_plan(answer, state).of_kind(REMOVE_SERVICE)
+    except Exception as e:
+        write_log(f"Could not check the config for removals: {str(e)}", level="WARN")
+        return True
+    if not removals or assume_yes:
+        return True
+    out("[!] This config removes apps from the existing deployment: "
+        + ", ".join(c.target for c in removals) + ".")
+    out("    A removal stops the app's container and keeps its data folder. Run with --plan to "
+        "review the changes, then add --yes to apply them.")
+    return False
+
+
+def confirm_removed_services(previous, confirm=None, out=None) -> bool:
+    """Menu [1] over an existing deployment: after the service selection, lists the apps
+    that were selected before and no longer are, and asks before anything is applied.
+    Declining puts the previous selection back and returns False. Nothing is asked
+    when no app was dropped."""
+    from src.utils.state import get_metadata, set_metadata
+    out = out or (lambda line: console.print(line, markup=False))
+    confirm = confirm or (lambda message: safe_confirm(message, default=False))
+    previous = [str(s) for s in (previous or [])]
+    now = list(get_metadata().get("selected_services") or [])
+    try:  # a database an app needs is added later by the run itself, so it is not a removal
+        from src.apps.loader import load_apps
+        from src.utils.dependency_resolver import resolve_database_dependencies
+        now, _ = resolve_database_dependencies(now, load_apps())
+    except Exception as e:
+        write_log(f"Could not resolve database dependencies for the removal check: {str(e)}", level="WARN")
+    dropped = [s for s in previous if s not in now]
+    if not dropped:
+        return True
+    out("These apps are no longer selected and will be removed: " + ", ".join(dropped)
+        + ". Their containers are stopped; their data folders are kept.")
+    if confirm("Remove them and apply the changes?"):
+        return True
+    set_metadata({**get_metadata(), "selected_services": previous})
+    return False
+
+
 def run_unattended(config_path: str, project_root: str) -> int:
     """Answer-file (--config) unattended install path: validates the config,
     feeds it into metadata/env, then runs the standard pipeline with zero
@@ -266,6 +319,8 @@ def run_unattended(config_path: str, project_root: str) -> int:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
 
+    if not removals_allowed(answer, assume_yes="--yes" in sys.argv):
+        return 1
     return _run_answer(answer)
 
 
@@ -690,6 +745,10 @@ def main():
 
                     run_system_preflight()
                     select_services()
+                    if os.getenv("DS_HEADLESS") != "true" and not confirm_removed_services(
+                            metadata.get("selected_services")):
+                        console.print("[i] Cancelled. Nothing was changed.", style="yellow")
+                        continue
                     if not run_deploy_preflight():
                         # If user declined due to port conflicts
                         continue
