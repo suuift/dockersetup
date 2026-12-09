@@ -88,3 +88,15 @@ def test_headless_numeric_puid_pgid_in_env_are_kept_without_a_warning(tmp_path, 
     values = _run(tmp_path, monkeypatch, ["PUID=1234", "PGID=4321"], ["sonarr"])
     assert (values["PUID"], values["PGID"]) == ("1234", "4321")
     assert not [m for level, m in warnings if level == "WARN" and ("PUID" in m or "PGID" in m)]
+
+
+def test_root_headless_non_numeric_puid_pgid_in_env_never_reach_the_env_file(tmp_path, monkeypatch):
+    """QC r3: as root without sudo the .env values used to pass through unchecked."""
+    monkeypatch.setattr(os, "getuid", lambda: 0, raising=False)
+    warnings = []
+    monkeypatch.setattr(env_wizard, "write_log", lambda msg, level="INFO": warnings.append((level, msg)))
+    values = _run(tmp_path, monkeypatch, ["PUID=abc", "PGID=$(id)"], ["sonarr"])
+    assert values["PUID"].isascii() and values["PUID"].isdigit()
+    assert values["PGID"].isascii() and values["PGID"].isdigit()
+    assert any(level == "WARN" and "PUID" in msg for level, msg in warnings)
+    assert any(level == "WARN" and "PGID" in msg for level, msg in warnings)

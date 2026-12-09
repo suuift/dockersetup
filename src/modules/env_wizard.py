@@ -399,30 +399,44 @@ def _primary_gid(uid: int):
     except (ImportError, KeyError, OSError):
         return None
 
+def _is_id(value) -> bool:
+    """True for a uid/gid string: ASCII digits only (str.isdigit() alone also accepts
+    other scripts' digits and superscripts, which are not ids and break int())."""
+    return isinstance(value, str) and value.isascii() and value.isdigit()
+
 def _numeric_env(name: str):
     value = os.environ.get(name, "")
-    return value if value.isdigit() else None
+    return value if _is_id(value) else None
 
 def _root_fallback_ids(deploy_dir, existing_env) -> tuple:
-    """(PUID, PGID) for root with no sudo invoker to learn from: what the .env
-    already has, else the owner of the deploy dir when that is not root, else
-    1000:1000 (with a warning, since root-owned files would be wrong for the
-    containers' user)."""
+    """(PUID, PGID) for root with no sudo invoker to learn from. Per key: what the
+    .env already has (when it is an id), else the owner of the deploy dir when
+    that is not root, else 1000 (with a warning, since root-owned files would be
+    wrong for the containers' user). A bad .env value is named in a warning, not echoed."""
     existing_env = existing_env or {}
-    if existing_env.get("PUID") and existing_env.get("PGID"):
-        return existing_env["PUID"], existing_env["PGID"]
+    ids = {}
+    for key in ("PUID", "PGID"):
+        value = existing_env.get(key)
+        if _is_id(value):
+            ids[key] = value
+        elif value:
+            write_log(f"{key} in .env is not a plain number; ignoring it.", level="WARN")
+    if len(ids) == 2:
+        return ids["PUID"], ids["PGID"]
     if deploy_dir:
         try:
             st = os.stat(deploy_dir)
             if st.st_uid != 0:
                 write_log(f"Running as root without sudo: PUID/PGID default to the owner of "
                           f"{deploy_dir} ({st.st_uid}:{st.st_gid}).", level="WARN")
-                return str(st.st_uid), str(st.st_gid)
+                ids.setdefault("PUID", str(st.st_uid))
+                ids.setdefault("PGID", str(st.st_gid))
+                return ids["PUID"], ids["PGID"]
         except OSError:
             pass
     write_log("Running as root without sudo and no existing PUID/PGID: defaulting to 1000:1000. "
               "Set PUID/PGID to the user that should own the media files.", level="WARN")
-    return "1000", "1000"
+    return ids.get("PUID", "1000"), ids.get("PGID", "1000")
 
 def detect_puid_pgid(deploy_dir: str = None, existing_env: dict = None) -> tuple:
     """(PUID, PGID) defaults for the containers. Under sudo: the invoking user
@@ -609,15 +623,15 @@ def configure_environment() -> bool:
         prompt validates its input, headless returns the default unchecked); otherwise
         the detected id is used and a warning says so."""
         value = headless_default(key, detected)
-        if headless and not re.fullmatch(r"[0-9]+", str(value).strip()):
-            write_log(f"{key} in .env is not numeric ({value!r}); using the detected {detected}.", level="WARN")
+        if headless and not _is_id(value):
+            write_log(f"{key} in .env is not a plain number; using {detected} instead.", level="WARN")
             return detected
         return value
 
     default_puid = headless_id("PUID", default_puid)
     default_pgid = headless_id("PGID", default_pgid)
-    puid = get_validated_input("PUID (User ID)", default_puid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
-    pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^\d+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
+    puid = get_validated_input("PUID (User ID)", default_puid, r"^[0-9]+$", "Must be numeric", env_override_key="ANSWER_ENV_PUID")
+    pgid = get_validated_input("PGID (Group ID)", default_pgid, r"^[0-9]+$", "Must be numeric", env_override_key="ANSWER_ENV_PGID")
 
     # Management Credentials
     http_user = get_validated_input("Management Username", headless_default("HTTP_USERNAME", "admin"), env_override_key="ANSWER_ENV_HTTP_USERNAME")

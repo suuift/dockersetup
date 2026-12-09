@@ -121,3 +121,28 @@ def test_numeric_sudo_uid_is_honoured_on_windows_without_a_passwd_lookup(box, mo
     monkeypatch.setenv("SUDO_UID", "1001")
     monkeypatch.setenv("SUDO_GID", "1002")
     assert env_wizard.detect_puid_pgid() == ("1001", "1002")
+
+
+def test_root_fallback_ignores_non_numeric_env_values_and_names_the_key(box, monkeypatch):
+    _root(monkeypatch, owner=(1500, 1600))
+    assert env_wizard.detect_puid_pgid("/opt/docker", {"PUID": "abc", "PGID": "$(id)"}) == ("1500", "1600")
+    warned = [msg for level, msg in box if level == "WARN"]
+    assert any("PUID" in m for m in warned) and any("PGID" in m for m in warned)
+    assert not any("abc" in m or "$(id)" in m for m in warned)  # the bad value is not echoed
+
+
+def test_root_fallback_ends_at_1000_when_env_is_bad_and_the_dir_is_root_owned(box, monkeypatch):
+    _root(monkeypatch, owner=(0, 0))
+    assert env_wizard.detect_puid_pgid("/opt/docker", {"PUID": "abc", "PGID": "77"}) == ("1000", "77")
+    assert any("PUID" in msg for level, msg in box if level == "WARN")
+
+
+@pytest.mark.parametrize("bad", ["\u0663\u0664", "\u00b2", "12.5", "-1", " 12", "12\n"])
+def test_non_ascii_digit_ids_are_not_ids(box, monkeypatch, bad):
+    """str.isdigit() accepts Arabic-Indic digits and superscripts; int() of those is
+    wrong or raises, and they are not uids."""
+    _root(monkeypatch, owner=(1500, 1600))
+    assert env_wizard.detect_puid_pgid("/opt/docker", {"PUID": bad, "PGID": bad}) == ("1500", "1600")
+    monkeypatch.setenv("SUDO_UID", bad)
+    monkeypatch.setenv("SUDO_GID", bad)
+    assert env_wizard.detect_puid_pgid("/opt/docker") == ("1500", "1600")
