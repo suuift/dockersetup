@@ -7,7 +7,9 @@ items. It only reads: nothing here writes a file or runs a process.
 
 Kinds in this version: add_service, remove_service, change_setting,
 update_templates, start_container (a stack on disk whose container docker does
-not report as running; only when the snapshot asked docker). A removal stops the app's container and keeps its data
+not report as running; only when the snapshot asked docker), broken_link and
+missing_link (from the link probe, only when the snapshot asked for it; report only, a
+run changes nothing for them, so they do not make the plan "pending"). A removal stops the app's container and keeps its data
 (`destructive=True` marks it for the confirmation that a later step adds).
 Hand edits to a non-secret .env value that differ from the setup file are
 shown as "change ... back": the setup file wins, nothing is silent.
@@ -17,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from src.modules.answer_file import AnswerFile, is_generate_sentinel
-from src.modules.current_state import CurrentState, is_private_key
+from src.modules.current_state import LINK_BROKEN, LINK_MISSING, LINK_UNREACHABLE, CurrentState, is_private_key
 from src.utils.paths import resolve_path_slash
 
 ADD_SERVICE = "add_service"
@@ -25,6 +27,10 @@ REMOVE_SERVICE = "remove_service"
 CHANGE_SETTING = "change_setting"
 UPDATE_TEMPLATES = "update_templates"
 START_CONTAINER = "start_container"
+BROKEN_LINK = "broken_link"
+MISSING_LINK = "missing_link"
+# Reported, never applied: they do not count as changes pending.
+REPORT_ONLY = (BROKEN_LINK, MISSING_LINK)
 
 # Answer-file env names that map to a differently named .env key.
 _BUILTIN_ENV_KEYS = {"tz": "TZ", "puid": "PUID", "pgid": "PGID", "datadrive": "DATADRIVE",
@@ -47,7 +53,7 @@ class Plan:
 
     @property
     def has_changes(self) -> bool:
-        return bool(self.changes)
+        return any(c.kind not in REPORT_ONLY for c in self.changes)
 
     def of_kind(self, kind: str) -> List[Change]:
         return [c for c in self.changes if c.kind == kind]
@@ -144,6 +150,23 @@ def _container_changes(current: CurrentState, removing: List[str]) -> List[Chang
     return changes
 
 
+def _link_changes(current: CurrentState, plan: "Plan") -> List[Change]:
+    """Broken and missing links from the probe; an app that did not answer is a problem line,
+    not a verdict on its links."""
+    changes = []
+    for status in current.links or []:
+        if status.status == LINK_BROKEN:
+            changes.append(Change(BROKEN_LINK, status.link,
+                                  f"{status.link} is set up but {status.detail}; check it in the app"))
+        elif status.status == LINK_MISSING:
+            changes.append(Change(MISSING_LINK, status.link,
+                                  f"{status.link} was removed in the app; it is left as is "
+                                  "(run with --relink to create it again)"))
+        elif status.status == LINK_UNREACHABLE:
+            plan.problems.append(f"Could not check the link {status.link}: {status.detail}.")
+    return changes
+
+
 def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] = None) -> Plan:
     """The changes that bring `current` to `desired`. An empty plan means nothing to do."""
     from src.apps.loader import load_apps
@@ -165,6 +188,7 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
             plan.changes.append(Change(REMOVE_SERVICE, key, _removal_detail(key, wanted, apps), destructive=True))
     plan.changes.extend(_setting_changes(desired, current))
     plan.changes.extend(_container_changes(current, [k for k in current.selected_services if k not in wanted]))
+    plan.changes.extend(_link_changes(current, plan))
     if current.templates_fingerprint and current.template_hash != current.templates_fingerprint:
         plan.changes.append(Change(UPDATE_TEMPLATES, "templates",
                                    "regenerate the stacks from the current templates"))
@@ -172,12 +196,13 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
 
 
 _GROUPS = (("Will add", (ADD_SERVICE,)), ("Will remove", (REMOVE_SERVICE,)),
-           ("Will change", (CHANGE_SETTING, UPDATE_TEMPLATES)), ("Will start", (START_CONTAINER,)))
+           ("Will change", (CHANGE_SETTING, UPDATE_TEMPLATES)), ("Will start", (START_CONTAINER,)),
+           ("Links to look at", (BROKEN_LINK, MISSING_LINK)))
 
 
 def format_plan(plan: Plan) -> List[str]:
     """The plan as printable lines, grouped add / remove / change / problems."""
-    if not plan.has_changes and not plan.problems:
+    if not plan.changes and not plan.problems:
         return ["Nothing to change."]
     lines = []
     for title, kinds in _GROUPS:
