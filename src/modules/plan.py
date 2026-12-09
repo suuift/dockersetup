@@ -66,6 +66,19 @@ def _desired_env(desired: AnswerFile) -> Dict[str, str]:
     return wanted
 
 
+def _same(key: str, a: str, b: str) -> bool:
+    """Equal .env values; paths compare by their normalised form (D:/Media is D:\\Media/)."""
+    if key == "DATADRIVE":
+        return _norm_path(a) == _norm_path(b)
+    return a == b
+
+
+def _norm_path(value: str) -> str:
+    """Forward slashes, no trailing slash (a drive root such as D:/ keeps it)."""
+    norm = resolve_path_slash(value)
+    return norm if len(norm) <= 3 else norm.rstrip("/")
+
+
 def _setting_changes(desired: AnswerFile, current: CurrentState) -> List[Change]:
     from src.modules.env_wizard import is_secret_name
 
@@ -83,9 +96,29 @@ def _setting_changes(desired: AnswerFile, current: CurrentState) -> List[Change]
         have = current.env.get(key)
         if have is None or have == "":
             changes.append(Change(CHANGE_SETTING, key, f"set {key} to {wanted}"))
-        elif have != wanted:
+        elif not _same(key, have, wanted):
             changes.append(Change(CHANGE_SETTING, key, f"change {key} from {have} to {wanted}"))
     return changes
+
+
+def _stack_of(key: str, apps: dict) -> str:
+    """The stack folder an app is generated into (compose_build: its stack_group, else "utilities")."""
+    app = apps.get(key)
+    return (getattr(app, "stack_group", "") or "utilities") if app else ""
+
+
+def _removal_detail(key: str, wanted: List[str], apps: dict) -> str:
+    """What a run does today when `key` is no longer selected. The app is left out of
+    its stack's compose file and the stack is started again with --remove-orphans, which
+    removes its container. When that was the last app of its stack, the stack is skipped
+    and nothing stops the container (the emptied-stack step of the design is not built
+    yet). The data folder is never touched."""
+    stack = _stack_of(key, apps)
+    if stack and any(_stack_of(k, apps) == stack for k in wanted):
+        return f"remove {key} (its container is removed when stack '{stack}' is started again; its data folder is kept)"
+    return (f"remove {key} (leaves it out of the generated files; stack '{stack}' is then empty and a run "
+            f"does not stop the container, stop it with 'docker compose -p {stack} down' in stacks/{stack}; "
+            "its data folder is kept)")
 
 
 def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] = None) -> Plan:
@@ -106,9 +139,7 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
 
     for key in current.selected_services:
         if key not in wanted:
-            plan.changes.append(Change(REMOVE_SERVICE, key,
-                                       f"remove {key} (stops its container; its data folder is kept)",
-                                       destructive=True))
+            plan.changes.append(Change(REMOVE_SERVICE, key, _removal_detail(key, wanted, apps), destructive=True))
     plan.changes.extend(_setting_changes(desired, current))
     if current.templates_fingerprint and current.template_hash != current.templates_fingerprint:
         plan.changes.append(Change(UPDATE_TEMPLATES, "templates",

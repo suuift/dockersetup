@@ -191,3 +191,43 @@ def test_main_routes_the_plan_flag_before_anything_else(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         dockersetup.main()
     assert exc.value.code == 2 and len(calls) == 1
+
+
+# --- QC fixes: path values, removal wording, corrupt state, flag precedence --------------------
+
+@pytest.mark.parametrize("env_value,file_value,changes", [
+    ("D:/Media", "D:\\Media", 0),       # the GUI keeps backslashes as typed
+    ("D:\\Media", "D:/Media", 0),       # a hand-edited .env
+    ("D:/Media/", "D:/Media", 0),
+    ("D:/Media", "D:/Media/", 0),
+    ("D:/Media", "E:/Media", 1),
+])
+def test_datadrive_paths_compare_in_normalised_form(deploy, monkeypatch, docker, capsys, env_value, file_value, changes):
+    env = (deploy / ".env").read_text(encoding="utf-8").replace("DATADRIVE=D:/Media", f"DATADRIVE={env_value}")
+    (deploy / ".env").write_text(env, encoding="utf-8")
+    cfg = deploy / "wanted.yml"
+    cfg.write_text(f"deploy_dir: {deploy.as_posix()}\nselected_services: [sonarr, radarr]\n"
+                   f"env:\n  datadrive: {json.dumps(file_value)}\n", encoding="utf-8")
+    assert _run(monkeypatch, "--plan", "--config", str(cfg)) == (2 if changes else 0)
+
+
+def test_removal_in_a_stack_that_stays_says_the_container_is_removed_on_restart(deploy):
+    plan = make_plan(_answer(deploy, ("sonarr",)), snapshot(str(deploy)))
+    (change,) = plan.of_kind(REMOVE_SERVICE)
+    assert change.target == "radarr"
+    assert "removed when stack 'media-pvr' is started again" in change.detail
+    assert "data folder is kept" in change.detail
+    assert "stops its container" not in change.detail
+
+
+def test_removing_the_last_app_of_a_stack_does_not_claim_the_container_stops(deploy):
+    md = json.loads((deploy / ".metadata.json").read_text(encoding="utf-8"))
+    md["selected_services"] = ["sonarr", "radarr", "qbittorrent"]
+    (deploy / ".metadata.json").write_text(json.dumps(md), encoding="utf-8")
+    plan = make_plan(_answer(deploy, ("sonarr", "radarr")), snapshot(str(deploy)))
+    (change,) = plan.of_kind(REMOVE_SERVICE)
+    assert change.target == "qbittorrent"
+    assert "stack 'downloaders' is then empty" in change.detail
+    assert "does not stop the container" in change.detail
+    assert "docker compose -p downloaders down" in change.detail
+    assert "data folder is kept" in change.detail
