@@ -314,12 +314,17 @@ def deploy_dir(monkeypatch, tmp_path):
     return tmp_path
 
 
-def _existing_nvidia(deploy_dir, where=".env"):
-    if where == ".env":
+def _existing_nvidia(deploy_dir, where="compose"):
+    """where: "compose" = plex with `runtime: nvidia` (what this tool writes for NVIDIA);
+    "legacy" = a pre-GPU-detection deployment: NVIDIA_VISIBLE_DEVICES=all everywhere, no runtime."""
+    stack = deploy_dir / "stacks" / "media"
+    stack.mkdir(parents=True)
+    if where == "legacy":
         (deploy_dir / ".env").write_text("TZ=UTC\nNVIDIA_VISIBLE_DEVICES=all\n", encoding="utf-8")
+        (stack / "docker-compose.yml").write_text(
+            "services:\n  plex:\n    image: x\n    environment:\n      - NVIDIA_VISIBLE_DEVICES=all\n"
+            "  other:\n    runtime: nvidia\n", encoding="utf-8")
     else:
-        stack = deploy_dir / "stacks" / "media"
-        stack.mkdir(parents=True)
         (stack / "docker-compose.yml").write_text(
             "services:\n  plex:\n    runtime: nvidia\n    environment:\n      - NVIDIA_VISIBLE_DEVICES=all\n",
             encoding="utf-8")
@@ -336,12 +341,27 @@ def test_interactive_false_never_prompts_even_when_ds_headless_is_unset(monkeypa
     assert gpu.configure_hw_transcoding(["plex"], interactive=False) == ""
 
 
-@pytest.mark.parametrize("where", [".env", "compose"])
-def test_existing_nvidia_plex_deployment_keeps_nvidia_headless(monkeypatch, md, deploy_dir, where):
-    _existing_nvidia(deploy_dir, where)
+def test_existing_nvidia_plex_deployment_keeps_nvidia_headless(monkeypatch, md, deploy_dir):
+    _existing_nvidia(deploy_dir)
     _gpu(monkeypatch, nvidia=True)
     monkeypatch.setenv("DS_HEADLESS", "true")
     assert gpu.configure_hw_transcoding(["plex"]) == "nvidia"
+
+
+def test_nvidia_visible_devices_alone_is_not_proof_of_nvidia(monkeypatch, md, deploy_dir):
+    """Old deployments always had NVIDIA_VISIBLE_DEVICES=all; only `runtime: nvidia` on plex/jellyfin counts
+    (a runtime on some other service does not)."""
+    _existing_nvidia(deploy_dir, "legacy")
+    _gpu(monkeypatch, nvidia=True)
+    monkeypatch.setenv("DS_HEADLESS", "true")
+    assert gpu.had_nvidia_transcoding(str(deploy_dir)) is False
+    assert gpu.configure_hw_transcoding(["plex"]) == ""
+
+
+def test_metadata_hw_transcode_nvidia_counts_as_existing_nvidia(monkeypatch, md, deploy_dir):
+    _gpu(monkeypatch, nvidia=True)
+    md["hw_transcode"] = "nvidia"
+    assert gpu.had_nvidia_transcoding(str(deploy_dir)) is True
 
 
 def test_existing_nvidia_is_not_kept_without_nvidia_smi_or_a_fresh_folder(monkeypatch, md, deploy_dir):

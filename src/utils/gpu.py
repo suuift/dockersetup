@@ -11,6 +11,8 @@ import glob
 import os
 import shutil
 
+from ruamel.yaml import YAML
+
 from src.utils.logger import write_log, console, safe_confirm
 from src.utils.paths import get_deploy_dir
 from src.utils.state import get_metadata, set_metadata
@@ -27,22 +29,25 @@ def detect_gpu() -> dict:
 
 
 def had_nvidia_transcoding(deploy_dir: str = None) -> bool:
-    """True when the deployment on disk already runs Plex/Jellyfin with NVIDIA
-    (`NVIDIA_VISIBLE_DEVICES` in its .env or in a compose file that defines
-    plex or jellyfin): earlier versions always wrote it. Heuristic text match."""
+    """True when an earlier run of this tool set Plex/Jellyfin up with NVIDIA:
+    the metadata says `hw_transcode` is "nvidia", or a compose file in the
+    deployment gives the plex/jellyfin service `runtime: nvidia`.
+    `NVIDIA_VISIBLE_DEVICES` is NOT proof: older versions wrote it into every
+    Plex/Jellyfin deployment, with or without a GPU."""
+    if get_metadata().get("hw_transcode") == "nvidia":
+        return True
     deploy_dir = deploy_dir or get_deploy_dir()
-    paths = [os.path.join(deploy_dir, ".env")]
-    paths += glob.glob(os.path.join(deploy_dir, "stacks", "*", "docker-compose.y*ml"))
-    for path in paths:
+    for path in glob.glob(os.path.join(deploy_dir, "stacks", "*", "docker-compose.y*ml")):
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                text = f.read()
-        except OSError:
+                doc = YAML(typ="safe").load(f)
+        except Exception:
             continue
-        if "NVIDIA_VISIBLE_DEVICES" not in text:
-            continue
-        if path.endswith(".env") or any(name in text.lower() for name in HW_TRANSCODE_APPS):
-            return True
+        services = doc.get("services") if isinstance(doc, dict) else None
+        for name, service in (services or {}).items():
+            if (str(name).lower() in HW_TRANSCODE_APPS and isinstance(service, dict)
+                    and str(service.get("runtime", "")).lower() == "nvidia"):
+                return True
     return False
 
 
@@ -55,8 +60,8 @@ def configure_hw_transcoding(selected_services, interactive: bool = None) -> str
     an Intel/AMD `/dev/dri` device is enabled, since mapping a device that
     exists is harmless; NVIDIA is left off because the container fails to start
     if the NVIDIA Container Toolkit is missing, except for an existing
-    deployment whose compose/.env already has NVIDIA_VISIBLE_DEVICES while
-    nvidia-smi is present (it already ran with NVIDIA; dropping it would be a
+    deployment whose compose file already has `runtime: nvidia` for plex/jellyfin
+    (or whose metadata says nvidia) while nvidia-smi is present (it already ran with NVIDIA; dropping it would be a
     regression). `interactive` defaults to "not DS_HEADLESS and not DS_GUI_MODE".
     Returns "dri", "nvidia" or "" and stores it in the metadata as `hw_transcode`."""
     metadata = get_metadata()
