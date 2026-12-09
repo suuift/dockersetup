@@ -189,7 +189,7 @@ Bazarr is set up with an English subtitle profile as the default for series and 
 
 Bazarr is linked to Sonarr and Radarr automatically, unless you already set one up in Bazarr yourself (switched on and pointing at another host): that one is left untouched.
 
-Watchtower runs in monitor-only mode: it reports new images but never updates a container on its own. To let it auto-update, set `WATCHTOWER_MONITOR_ONLY=false` in your `.env` and re-run the setup so the stack files are regenerated.
+Watchtower updates your containers automatically once a day at 04:17 (your timezone) and removes the old images. To change the time, set `WATCHTOWER_SCHEDULE` in your `.env` (a cron expression, default `0 17 4 * * *`); to make it only report new images, set `WATCHTOWER_MONITOR_ONLY=true`. Re-run the setup after changing either so the stack files are regenerated.
 
 ### Advanced Add-ons
 *   **Security:** CrowdSec (LAPI + NPM Integration), Vaultwarden (Bitwarden), Authelia, Authentik, Pocket ID.

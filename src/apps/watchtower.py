@@ -4,7 +4,7 @@ class WatchtowerApp(BaseApp):
     name = "Watchtower"
     port = 0
     category = "none"
-    description = "Watches your running containers for new Docker image versions and reports them in its log. Runs in monitor-only mode by default: it never restarts or updates a container unless you set WATCHTOWER_MONITOR_ONLY=false."
+    description = "Checks your running containers for new Docker image versions once a day (04:17 in your timezone), updates them automatically and removes the old images. Databases and other containers that need a manual upgrade are left alone. Set WATCHTOWER_MONITOR_ONLY=true in the .env to only report new versions."
     stack_group = "maintenance"
     recommendations = []
     is_configurable = False
@@ -20,8 +20,14 @@ class WatchtowerApp(BaseApp):
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       DOCKER_API_VERSION: 1.44
-      # Monitor-only: Watchtower reports new images but never restarts a
-      # container. Set WATCHTOWER_MONITOR_ONLY=false in the .env to auto-update.
-      WATCHTOWER_MONITOR_ONLY: ${WATCHTOWER_MONITOR_ONLY:-true}
+      # Auto-update: once a day at 04:17 (TZ), update the containers and remove
+      # the old images. Databases and other containers that need a manual
+      # upgrade carry the com.centurylinklabs.watchtower.enable=false label.
+      # Set WATCHTOWER_MONITOR_ONLY=true in the .env to only report new images.
+      # WATCHTOWER_SCHEDULE is a 6-field cron (seconds first), evaluated in TZ;
+      # minute 17 avoids the empty registry buckets at the top of the hour.
+      WATCHTOWER_MONITOR_ONLY: ${WATCHTOWER_MONITOR_ONLY:-false}
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_SCHEDULE: "${WATCHTOWER_SCHEDULE:-0 17 4 * * *}"
       <<: *default-tz-puid-pgid
 """
