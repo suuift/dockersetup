@@ -645,6 +645,20 @@ def _wait_before_retry(seconds, sleep=None, should_cancel=None) -> bool:
     return not should_cancel()
 
 
+_PROCESS_START = time.time()
+
+
+def _config_predates_this_run(deploy_dir: str, service: str) -> bool:
+    """True when appdata/<service>/config/config.xml (the *arr apps' config)
+    was written before this process started, i.e. by an earlier run. A
+    container started by this run has a newer file and counts as new."""
+    path = os.path.join(deploy_dir, "appdata", service, "config", "config.xml")
+    try:
+        return os.path.getmtime(path) < _PROCESS_START
+    except OSError:
+        return False
+
+
 def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bool:
     """retry_delay / sleep make the second-pass delay injectable (tests).
     retry_delay=None means STITCH_RETRY_DELAY_SECONDS (0 under TEST_MODE).
@@ -675,7 +689,14 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     if "legacy_apps" not in updated:
         report = " ".join(str(line) for key in ("auto_config_results", "auto_config_failures")
                           for line in (updated.get(key) or [])).lower()
-        updated["legacy_apps"] = sorted(svc for svc in wanted if svc in report) if "auto_config_results" in updated else []
+        if "auto_config_results" in updated:
+            # Also an app whose appdata already holds a config from before this
+            # process started: an earlier run reached it even if its report has
+            # no line for it (it timed out waiting for the service).
+            updated["legacy_apps"] = sorted(
+                svc for svc in wanted if svc in report or _config_predates_this_run(deploy_dir, svc))
+        else:
+            updated["legacy_apps"] = []
     else:
         updated["legacy_apps"] = [svc for svc in updated["legacy_apps"] if str(svc).lower() in wanted]
     applied = updated.get("applied_settings")

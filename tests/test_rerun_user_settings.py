@@ -264,6 +264,45 @@ def test_legacy_apps_are_decided_once_and_forgotten_when_removed(deploy, monkeyp
     _full_run(monkeypatch, sonarr, _jellyfin_stub())
     assert get_metadata()["legacy_apps"] == []
 
+    sonarr.server.host["authenticationMethod"] = "none"  # re-added: a fresh Sonarr
+    sonarr.server.naming["renameEpisodes"] = False
+    sonarr.server.puts.clear()
+    set_metadata({**get_metadata(), "selected_services": ["sonarr", "jellyfin"]})
+    _full_run(monkeypatch, sonarr, _jellyfin_stub())
+    assert sonarr.server.host["authenticationMethod"] == "external"  # first setup, not just recorded
+    assert sonarr.server.naming["renameEpisodes"] is True
+
+
+def _seed_config_xml(deploy, app, age_seconds):
+    import os
+    import time
+    path = deploy / "appdata" / app / "config" / "config.xml"
+    path.parent.mkdir(parents=True)
+    path.write_text("<Config/>", encoding="utf-8")
+    stamp = time.time() - age_seconds
+    os.utime(path, (stamp, stamp))
+
+
+def test_app_with_an_earlier_config_is_old_even_if_the_old_report_never_named_it(deploy, monkeypatch):
+    """The earlier run timed out waiting for Sonarr, so its report has no line for it,
+    but Sonarr's appdata already holds a config from before this run."""
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": ["Something else ran"]})
+    _seed_config_xml(deploy, "sonarr", age_seconds=86400)
+    app = SonarrLikeApp(FakeArrConfig(auth="none", renaming=False))
+    _full_run(monkeypatch, app)
+    assert app.server.puts == []
+    assert get_metadata()["legacy_apps"] == ["sonarr"]
+
+
+def test_app_whose_config_appeared_during_this_run_is_new(deploy, monkeypatch):
+    """Its container started in this very run, so config.xml is fresh: first setup."""
+    set_metadata({"selected_services": ["sonarr"], "auto_config_results": ["Something else ran"]})
+    _seed_config_xml(deploy, "sonarr", age_seconds=0)
+    app = SonarrLikeApp(FakeArrConfig(auth="none", renaming=False))
+    _full_run(monkeypatch, app)
+    assert app.server.host["authenticationMethod"] == "external"
+    assert get_metadata()["legacy_apps"] == []
+
 
 def test_install_after_a_failed_first_run_is_still_new(deploy):
     """A first run of this version that failed to set things up recorded no
