@@ -423,3 +423,16 @@ def test_existing_nvidia_becomes_the_interactive_default(monkeypatch, md, deploy
     monkeypatch.setattr(gpu, "safe_confirm", lambda msg, default=True: asked.append(default) or True)
     assert gpu.configure_hw_transcoding(["plex"]) == "nvidia"
     assert asked == [True]
+
+
+@pytest.mark.parametrize("text", ["services:\n  - plex\n", "services: plex\n", "services: 42\n", "services:\n"])
+def test_malformed_compose_services_do_not_raise_and_later_files_still_count(monkeypatch, md, deploy_dir, text):
+    """QC r3: `services:` as a list or a scalar raised AttributeError out of the preflight."""
+    bad = deploy_dir / "stacks" / "a"
+    bad.mkdir(parents=True)
+    (bad / "docker-compose.yml").write_text(text, encoding="utf-8")
+    assert gpu.had_nvidia_transcoding(str(deploy_dir)) is False
+    good = deploy_dir / "stacks" / "b"
+    good.mkdir(parents=True)
+    (good / "docker-compose.yml").write_text("services:\n  plex:\n    runtime: nvidia\n", encoding="utf-8")
+    assert gpu.had_nvidia_transcoding(str(deploy_dir)) is True

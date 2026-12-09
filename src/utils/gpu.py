@@ -44,7 +44,9 @@ def had_nvidia_transcoding(deploy_dir: str = None) -> bool:
         except Exception:
             continue
         services = doc.get("services") if isinstance(doc, dict) else None
-        for name, service in (services or {}).items():
+        if not isinstance(services, dict):
+            continue  # malformed compose (services a list or a string): nothing to read here
+        for name, service in services.items():
             if (str(name).lower() in HW_TRANSCODE_APPS and isinstance(service, dict)
                     and str(service.get("runtime", "")).lower() == "nvidia"):
                 return True

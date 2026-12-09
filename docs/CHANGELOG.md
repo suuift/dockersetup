@@ -64,6 +64,7 @@ All notable changes to this project will be documented in this file.
 - **[Lint]** Removed the unused `default_path` in the summary export and the unused test imports; `tests/test_lint_clean.py` guards these files.
 - **[GUI]** A Full Reset that raised now shows the "Reset Failed" box with the error and closes the progress dialog (the callback used the deleted `except` variable and died with NameError).
 - **[Setup]** Every PUID/PGID source now has to be plain ASCII digits (`str.isdigit()` alone also accepts other scripts' digits and superscripts): `.env` values, the root-without-sudo fallback (which passed `.env` values through unchecked, so `PUID=$(id)` reached the new `.env`), `SUDO_UID`/`SUDO_GID` and the interactive prompt. A bad value is skipped in favour of the next source (deploy folder owner, then 1000) with a WARN that names the key but does not echo the value.
+- **[GPU]** A compose file whose `services:` is a list or a scalar no longer raises out of the NVIDIA check (`had_nvidia_transcoding`); that file is skipped and the others are still read.
 
 ## [1.5.59] - 2026-06-17
 ### Added
