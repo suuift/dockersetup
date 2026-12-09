@@ -720,6 +720,7 @@ def main():
                                             pass
                                 from src.utils.state import clear_metadata_cache
                                 clear_metadata_cache()
+                                metadata = {}  # nothing is left to be "removed" by the fresh selection
                                 console.print("Settings and configurations wiped. Starting fresh install...", style="green")
                             else:
                                 console.print("[i] Reset cancelled. No containers or configurations were modified.", style="yellow")
@@ -748,9 +749,10 @@ def main():
                     from src.modules.answer_file import write_setup_file
 
                     run_system_preflight()
+                    # A copy: select_services() rewrites the cached metadata (and this list) in place.
+                    previous_selection = list(metadata.get("selected_services") or [])
                     select_services()
-                    if os.getenv("DS_HEADLESS") != "true" and not confirm_removed_services(
-                            metadata.get("selected_services")):
+                    if os.getenv("DS_HEADLESS") != "true" and not confirm_removed_services(previous_selection):
                         console.print("[i] Cancelled. Nothing was changed.", style="yellow")
                         continue
                     if not run_deploy_preflight():
