@@ -89,3 +89,17 @@ def test_description_says_it_updates_automatically_and_how_to_stop_that():
     assert "automatically" in description
     assert "WATCHTOWER_MONITOR_ONLY=true" in description
     assert "never" not in description.lower()
+
+
+def test_changelog_describes_the_old_polling_correctly():
+    """Before this change no schedule or interval was set, so the fork's default
+    applied: WATCHTOWER_POLL_INTERVAL 86400 s (24 hours), counted from container
+    start. The entry must not call that a short interval."""
+    import os
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "CHANGELOG.md")
+    with open(path, encoding="utf-8") as handle:
+        entries = [line for line in handle.read().splitlines() if line.startswith("- **[Watchtower]** Watchtower now updates")]
+    assert len(entries) == 1
+    assert "short interval" not in entries[0]
+    assert "every 24 hours counted from when the container started" in entries[0]
