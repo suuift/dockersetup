@@ -266,6 +266,47 @@ def test_linux_host_routes_and_interface_subnets_are_avoided(netdocker, monkeypa
     assert dict(d.created) == {"npm_proxy": "192.168.92.0/24", "media-internal": "192.168.93.0/24"}
 
 
+def test_broad_host_routes_do_not_block_every_subnet(netdocker, monkeypatch):
+    """A VPN's split default (0.0.0.0/1 + 128.0.0.0/1) or a 192.168.0.0/16 route steers traffic but
+    leaves the preferred /24s usable; only the connected interface subnet counts."""
+    _linux(monkeypatch)
+    routes = json.dumps([{"dst": "default", "gateway": "192.168.1.1"}, {"dst": "0.0.0.0/1", "dev": "tun0"},
+                         {"dst": "128.0.0.0/1", "dev": "tun0"}, {"dst": "192.168.0.0/16", "dev": "tun0"},
+                         {"dst": "192.168.1.0/24", "dev": "eth0"}])
+    addrs = json.dumps([{"ifname": "eth0", "addr_info": [{"family": "inet", "local": "192.168.1.5", "prefixlen": 24}]}])
+    d, store = netdocker(host={"ip route": routes, "ip addr": addrs})
+    assert network.setup_networks() is True
+    assert dict(d.created) == {"npm_proxy": "192.168.89.0/24", "media-internal": "192.168.90.0/24"}
+
+
+def test_a_connected_interface_subnet_counts_even_when_wider_than_a_24(netdocker, monkeypatch):
+    _linux(monkeypatch)
+    addrs = json.dumps([{"ifname": "eth0", "addr_info": [{"family": "inet", "local": "192.168.89.5", "prefixlen": 22}]}])
+    d, store = netdocker(host={"ip route": "[]", "ip addr": addrs})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.92.0/24", "media-internal": "192.168.93.0/24"}   # 192.168.88.0/22 skipped
+
+
+def test_windows_broad_route_prefixes_are_ignored(netdocker, monkeypatch):
+    monkeypatch.setattr(network.platform, "system", lambda: "Windows")
+    d, store = netdocker(host={"powershell": json.dumps(["0.0.0.0/1", "128.0.0.0/1", "192.168.0.0/16"])})
+    network.setup_networks()
+    assert dict(d.created) == {"npm_proxy": "192.168.89.0/24", "media-internal": "192.168.90.0/24"}
+
+
+def test_nothing_free_falls_back_to_the_configured_subnet_and_docker_decides(netdocker):
+    d, store = netdocker(subnets={"big": "192.168.0.0/16"})   # every /24 near the preferred one looks taken
+    assert network.setup_networks() is True
+    assert dict(d.created) == {"npm_proxy": "192.168.89.0/24", "media-internal": "192.168.90.0/24"}
+
+
+def test_nothing_free_and_docker_refuses_reports_the_docker_error(netdocker):
+    d, store = netdocker(subnets={"big": "192.168.0.0/16"}, fail_create_on={"192.168.89.0/24"})
+    with pytest.raises(RuntimeError, match="npm_proxy"):
+        network.setup_networks()
+    assert d.created == []
+
+
 def test_windows_get_netroute_prefixes_are_avoided(netdocker, monkeypatch):
     monkeypatch.setattr(network.platform, "system", lambda: "Windows")
     d, store = netdocker(host={"powershell": json.dumps(["0.0.0.0/0", "192.168.89.0/24", "127.0.0.0/8"])})

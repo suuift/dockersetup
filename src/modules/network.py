@@ -11,6 +11,10 @@ from src.utils.state import get_metadata, set_metadata
 # plus container) are derived from what was actually created (see network_ip).
 DEFAULT_SUBNETS = {"npm_proxy": "192.168.89.0/24", "media-internal": "192.168.90.0/24"}
 MAX_SUBNET_TRIES = 20
+# Host routes broader than this (a VPN's 0.0.0.0/1 + 128.0.0.0/1 split default,
+# a 192.168.0.0/16 VPN route) steer traffic but do not make every /24 unusable
+# for a docker bridge, so only routes at least this specific count as taken.
+MIN_ROUTE_PREFIX = 24
 
 
 def network_ip(name: str, host: int) -> str:
@@ -21,14 +25,16 @@ def network_ip(name: str, host: int) -> str:
     return str(ipaddress.ip_network(subnet).network_address + host)
 
 
-def _parse_networks(tokens) -> list:
+def _parse_networks(tokens, min_prefix: int = 1) -> list:
+    """IPv4 networks from `tokens`; those less specific than /min_prefix are dropped
+    (the default route /0 always is: it overlaps everything)."""
     nets = []
     for token in tokens:
         try:
             net = ipaddress.ip_network(str(token).strip(), strict=False)
         except ValueError:
             continue
-        if net.version == 4 and net.prefixlen > 0:  # the default route overlaps everything
+        if net.version == 4 and net.prefixlen >= max(min_prefix, 1):
             nets.append(net)
     return nets
 
@@ -50,46 +56,48 @@ def _docker_subnets() -> list:
 
 
 def _host_subnets() -> list:
-    """IPv4 subnets the host itself uses: its routes and interface addresses
-    (the LAN, VPNs, other bridges). Linux reads `ip -j route` / `ip -j addr`;
+    """IPv4 subnets the host itself uses: its routes of /24 or more specific
+    (MIN_ROUTE_PREFIX; broader ones such as a VPN's 0.0.0.0/1 + 128.0.0.0/1 are
+    ignored) and the subnets of its interface addresses (the LAN, VPNs, other
+    bridges), whatever their size. Linux reads `ip -j route` / `ip -j addr`;
     Windows `Get-NetRoute`, falling back to `route print`. [] when none can be read."""
     def run(cmd):
         return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=20,
                               env=get_clean_env()).stdout
-    tokens = []
+    routes, connected = [], []
     try:
         if platform.system() == "Windows":
             try:
                 out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                            "Get-NetRoute -AddressFamily IPv4 | Select-Object -ExpandProperty DestinationPrefix | ConvertTo-Json -Compress"])
                 data = json.loads(out) if out.strip() else []
-                tokens = [data] if isinstance(data, str) else list(data)
+                routes = [data] if isinstance(data, str) else list(data)
             except Exception:
                 for line in run(["route", "print", "-4"]).splitlines():
                     parts = line.split()
                     if len(parts) >= 2:
                         try:
-                            tokens.append(f"{ipaddress.ip_address(parts[0])}/{ipaddress.ip_address(parts[1])}")
+                            routes.append(f"{ipaddress.ip_address(parts[0])}/{ipaddress.ip_address(parts[1])}")
                         except ValueError:
                             pass
         else:
             for route in json.loads(run(["ip", "-j", "route"]) or "[]"):
                 dst = route.get("dst")
                 if dst and dst != "default":
-                    tokens.append(dst)
+                    routes.append(dst)
             for iface in json.loads(run(["ip", "-j", "addr"]) or "[]"):
                 for addr in iface.get("addr_info", []):
                     if addr.get("family") == "inet" and addr.get("local") and addr.get("prefixlen") is not None:
-                        tokens.append(f"{addr['local']}/{addr['prefixlen']}")
+                        connected.append(f"{addr['local']}/{addr['prefixlen']}")
     except Exception as e:
         write_log(f"Could not read the host's routes: {str(e)}", level="DEBUG")
-    return _parse_networks(tokens)
+    return _parse_networks(routes, MIN_ROUTE_PREFIX) + _parse_networks(connected)
 
 
 def _used_subnets() -> list:
     """Subnets a new docker network must avoid: every existing docker network
-    plus the host's own routes and interface subnets (so a LAN or VPN on the
-    preferred /24 is not shadowed). Each source is [] when it cannot be read."""
+    plus the host's own specific routes and interface subnets (so a LAN or VPN
+    on the preferred /24 is not shadowed). Each source is [] when it cannot be read."""
     return _docker_subnets() + _host_subnets()
 
 
@@ -155,10 +163,16 @@ def setup_networks() -> bool:
                     if taken is None:
                         taken = _used_subnets()
                     attempts = 0
+                    no_free = False
                     while True:
                         chosen = next_free_subnet(subnet, taken)
                         if chosen is None:
-                            raise RuntimeError(f"No free /24 subnet found near {subnet} for Docker network {net_name}.")
+                            # Nothing looks free: try the configured subnet anyway and
+                            # let docker's own overlap check decide (the behaviour
+                            # before free-subnet selection existed).
+                            write_log(f"No free /24 found near {subnet} for {net_name}; trying {subnet} and "
+                                      "leaving the overlap check to docker.", level="WARN")
+                            chosen, no_free = subnet, True
                         if chosen != net["subnet"]:
                             write_log(f"Subnet {net['subnet']} for {net_name} is taken; using {chosen}.", level="WARN")
                         write_log(f"Creating external network: {net_name} ({chosen})", level="INFO")
@@ -168,7 +182,7 @@ def setup_networks() -> bool:
                             break
                         attempts += 1
                         clash = any(w in (res.stderr or "").lower() for w in ("overlap", "pool"))
-                        if not clash or attempts >= MAX_SUBNET_TRIES:
+                        if no_free or not clash or attempts >= MAX_SUBNET_TRIES:
                             raise subprocess.CalledProcessError(res.returncode, res.args, res.stdout, res.stderr)
                         taken = list(taken) + [ipaddress.ip_network(chosen)]
                     taken = list(taken) + [ipaddress.ip_network(chosen)]
