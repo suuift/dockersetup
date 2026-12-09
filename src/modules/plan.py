@@ -80,6 +80,8 @@ def _norm_path(value: str) -> str:
 
 
 def _setting_changes(desired: AnswerFile, current: CurrentState) -> List[Change]:
+    from src.modules.env_wizard import is_secret_name
+
     changes = []
     for key, value in sorted(_desired_env(desired).items()):
         if is_generate_sentinel(value):
@@ -88,7 +90,9 @@ def _setting_changes(desired: AnswerFile, current: CurrentState) -> List[Change]
             if current.secret_matches(key, value):
                 continue
             verb = "change" if key in current.secrets_set else "set"
-            changes.append(Change(CHANGE_SETTING, key, f"{verb} {key} (secret; the value is not shown)"))
+            # Secret-named keys are "secret"; the others kept private (account names) are "private".
+            label = "secret" if is_secret_name(key) else "private"
+            changes.append(Change(CHANGE_SETTING, key, f"{verb} {key} ({label}; the value is not shown)"))
             continue
         wanted = resolve_path_slash(value) if key == "DATADRIVE" else value
         have = current.env.get(key)

@@ -248,7 +248,14 @@ def test_account_names_are_private_in_the_plan(deploy):
     plan = make_plan(cfg, snapshot(str(deploy)))
     shown = "\n".join(format_plan(plan))
     assert sorted(c.target for c in plan.changes) == ["OPENVPN_USER", "VPN_USER"]
-    assert "vpn-account-name" not in shown and "other-account" not in shown and "secret" in shown
+    assert "vpn-account-name" not in shown and "other-account" not in shown
+    assert all("(private; the value is not shown)" in c.detail for c in plan.changes)
+    assert "secret" not in shown
+
+
+def test_secret_names_are_labelled_secret_in_the_plan(deploy):
+    plan = make_plan(_answer(deploy, http_password="brand-new-secret"), snapshot(str(deploy)))
+    assert [c.detail for c in plan.changes] == ["change HTTP_PASSWORD (secret; the value is not shown)"]
 
 
 def test_plan_wins_over_generate_config_and_writes_nothing(deploy, tmp_path, monkeypatch, docker):
