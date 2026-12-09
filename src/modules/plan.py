@@ -6,7 +6,8 @@ what `current_state.snapshot()` found and lists the differences as `Change`
 items. It only reads: nothing here writes a file or runs a process.
 
 Kinds in this version: add_service, remove_service, change_setting,
-update_templates. A removal stops the app's container and keeps its data
+update_templates, start_container (a stack on disk whose container docker does
+not report as running; only when the snapshot asked docker). A removal stops the app's container and keeps its data
 (`destructive=True` marks it for the confirmation that a later step adds).
 Hand edits to a non-secret .env value that differ from the setup file are
 shown as "change ... back": the setup file wins, nothing is silent.
@@ -23,6 +24,7 @@ ADD_SERVICE = "add_service"
 REMOVE_SERVICE = "remove_service"
 CHANGE_SETTING = "change_setting"
 UPDATE_TEMPLATES = "update_templates"
+START_CONTAINER = "start_container"
 
 # Answer-file env names that map to a differently named .env key.
 _BUILTIN_ENV_KEYS = {"tz": "TZ", "puid": "PUID", "pgid": "PGID", "datadrive": "DATADRIVE",
@@ -123,6 +125,25 @@ def _removal_detail(key: str, wanted: List[str], apps: dict) -> str:
             "stacks/.removed; its data folder is kept)")
 
 
+def _container_changes(current: CurrentState, removing: List[str]) -> List[Change]:
+    """A service in a stack on disk with no running container. Services the plan
+    removes are skipped; nothing is said when docker was not asked or not reachable."""
+    if current.containers is None:
+        return []
+    up = {(c.project, c.service) for c in current.containers if c.is_up}
+    existing = {(c.project, c.service): c for c in current.containers}
+    changes = []
+    for stack in current.stacks:
+        for service in stack.services:
+            if service in removing or (stack.name, service) in up:
+                continue
+            seen = existing.get((stack.name, service))
+            why = f"its container is {seen.state}" if seen else "it has no container"
+            changes.append(Change(START_CONTAINER, service,
+                                  f"start {service} (stack '{stack.name}' is on disk but {why})"))
+    return changes
+
+
 def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] = None) -> Plan:
     """The changes that bring `current` to `desired`. An empty plan means nothing to do."""
     from src.apps.loader import load_apps
@@ -143,6 +164,7 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
         if key not in wanted:
             plan.changes.append(Change(REMOVE_SERVICE, key, _removal_detail(key, wanted, apps), destructive=True))
     plan.changes.extend(_setting_changes(desired, current))
+    plan.changes.extend(_container_changes(current, [k for k in current.selected_services if k not in wanted]))
     if current.templates_fingerprint and current.template_hash != current.templates_fingerprint:
         plan.changes.append(Change(UPDATE_TEMPLATES, "templates",
                                    "regenerate the stacks from the current templates"))
@@ -150,7 +172,7 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
 
 
 _GROUPS = (("Will add", (ADD_SERVICE,)), ("Will remove", (REMOVE_SERVICE,)),
-           ("Will change", (CHANGE_SETTING, UPDATE_TEMPLATES)))
+           ("Will change", (CHANGE_SETTING, UPDATE_TEMPLATES)), ("Will start", (START_CONTAINER,)))
 
 
 def format_plan(plan: Plan) -> List[str]:

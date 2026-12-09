@@ -60,6 +60,9 @@ class FakeDocker:
     # container name -> list of State.Running answers for `docker inspect`, one
     # per call; the last answer repeats. Unscripted containers answer "".
     inspect_states: dict = field(default_factory=dict)
+    # (compose project, service, state, container name) rows answered by
+    # `docker ps -a --filter label=com.docker.compose.project --format ...`
+    containers: list = field(default_factory=list)
     calls: List[DockerCall] = field(default_factory=list)
     unexpected: List[list] = field(default_factory=list)
 
@@ -124,6 +127,8 @@ class FakeDocker:
             stack = os.path.basename(os.path.normpath(cwd)) if cwd else None
             if stack in self.compose_up_fail_stacks:
                 return 1, "", f"fake compose up failure for {stack}\n"
+        if args[:1] == ["ps"] and "--format" in args and "label=com.docker.compose.project" in args:
+            return 0, "".join("\t".join(row) + "\n" for row in self.containers), ""
         if args[:1] == ["compose"] and "ps" in args and "-q" in args:
             return 0, "fakecontainer0\n", ""  # `compose ps -a -q`: the stack has a container
         return 0, "", ""

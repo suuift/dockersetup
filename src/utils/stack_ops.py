@@ -146,6 +146,34 @@ def is_docker_online() -> bool:
         return False
 
 
+# Output of list_compose_containers(): project, service, state and name, tab separated.
+_CONTAINER_FORMAT = ('{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}'
+                     '\t{{.State}}\t{{.Names}}')
+
+
+def list_compose_containers(timeout: float = 15):
+    """Read-only `docker ps -a` of every compose-managed container, as a list of
+    (project, service, state, name) tuples (state: running, exited, created, ...).
+    None when docker cannot be asked (not installed, daemon down, timeout): the
+    containers are then unknown, not absent."""
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-a", "--filter", "label=com.docker.compose.project",
+             "--format", _CONTAINER_FORMAT],
+            capture_output=True, text=True, env=get_clean_env(), timeout=timeout,
+        )
+    except Exception:
+        return None
+    if result.returncode != 0:
+        return None
+    found = []
+    for line in str(result.stdout or "").splitlines():
+        parts = line.rstrip("\r").split("\t")
+        if len(parts) == 4 and parts[0]:
+            found.append(tuple(parts))
+    return found
+
+
 def delete_stack_directories(deploy_dir: str, extra_dirs=None, progress_cb=None):
     """Force-deletes <deploy_dir>/stacks (and any extra_dirs, e.g. appdata)
     using the shared force-delete rmtree fallback. Missing directories are

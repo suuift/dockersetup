@@ -400,7 +400,8 @@ def run_generate_config(project_root: str) -> int:
 def run_plan(project_root: str) -> int:
     """--plan: shows what a run would change and changes nothing. The wanted
     state is `--config <file>`, else <deploy dir>/dockersetup.yml; the deploy
-    dir is --deploy-dir, else DEPLOY_DIR, else the default folder.
+    dir is --deploy-dir, else DEPLOY_DIR, else the default folder. Besides files it
+    asks docker (read-only `docker ps -a`) which containers run; --fast skips that.
     Exit code: 0 = nothing to change, 2 = changes pending, 1 = error."""
     from src.modules.answer_file import load_answer_file, setup_file_path, validate_selected_services
     from src.modules.current_state import snapshot
@@ -421,7 +422,8 @@ def run_plan(project_root: str) -> int:
                 return 1
             answer = load_answer_file(setup_path)
         validate_selected_services(answer)
-        state = snapshot(deploy_dir)
+        # --fast leaves docker alone; otherwise one read-only `docker ps -a` finds stopped containers.
+        state = snapshot(deploy_dir, containers="--fast" not in sys.argv)
         if state.metadata_error:
             # The deployment's state is unknown, not empty: a plan from it would list everything as new.
             console.print(f"[!] {state.metadata_error}. Fix or restore {deploy_dir}/.metadata.json "

@@ -1,9 +1,10 @@
 """Read-only snapshot of what a deployment folder holds right now.
 
-Build-order step 3 of the apply design (docs: README, "Plan"). `snapshot()`
-looks at the files only: .metadata.json, .env, the stack folders and the
-current template fingerprint. It never writes, never moves a file and never
-starts a process: a corrupt .metadata.json is reported in `problems`, not
+Build-order steps 3 and 5 of the apply design (docs: README, "Plan"). `snapshot()`
+looks at the files: .metadata.json, .env, the stack folders and the current
+template fingerprint. With `containers=True` it also asks docker which compose
+containers exist (one read-only `docker ps -a`, nothing else). It never writes,
+never moves a file and never starts, stops or changes a container: a corrupt .metadata.json is reported in `problems`, not
 backed up aside like `state.get_metadata()` does, and the process-wide
 metadata cache is not used, so any folder can be snapshotted at any time.
 
@@ -41,6 +42,19 @@ class StackOnDisk:
     error: Optional[str] = None  # set when the compose file could not be read
 
 
+@dataclass(frozen=True)
+class ContainerOnHost:
+    """One compose-managed container as `docker ps -a` reports it."""
+    project: str  # the compose project, which is the stack folder name
+    service: str
+    state: str    # running, exited, created, restarting, paused, dead
+    name: str
+
+    @property
+    def is_up(self) -> bool:
+        return self.state in ("running", "restarting")
+
+
 @dataclass
 class CurrentState:
     deploy_dir: str
@@ -58,6 +72,9 @@ class CurrentState:
     stacks: List[StackOnDisk] = field(default_factory=list)
     # Fingerprint of the templates this DockerSetup would generate from.
     templates_fingerprint: Optional[str] = None
+    # Compose containers docker reported; None when not asked (snapshot(containers=False))
+    # or docker could not be reached: then they are unknown, never "absent".
+    containers: Optional[List[ContainerOnHost]] = None
     # Things that could not be read (corrupt metadata, unreadable compose file).
     problems: List[str] = field(default_factory=list)
     # Set when .metadata.json exists but cannot be read: the state is then unknown,
@@ -121,8 +138,10 @@ def _read_stacks(deploy_dir: str, problems: List[str]) -> List[StackOnDisk]:
     return found
 
 
-def snapshot(deploy_dir: str) -> CurrentState:
-    """What `deploy_dir` holds now, from its files. Read-only."""
+def snapshot(deploy_dir: str, containers: bool = False) -> CurrentState:
+    """What `deploy_dir` holds now, from its files; with `containers=True` also the
+    compose containers docker knows (`state.containers` stays None when docker
+    cannot be reached). Read-only."""
     from src.modules.env_wizard import read_env_file
 
     deploy_dir = resolve_path_slash(deploy_dir)
@@ -152,6 +171,10 @@ def snapshot(deploy_dir: str) -> CurrentState:
     state.secrets_set.sort()
 
     state.stacks = _read_stacks(deploy_dir, problems)
+    if containers:
+        from src.utils.stack_ops import list_compose_containers
+        rows = list_compose_containers()
+        state.containers = None if rows is None else [ContainerOnHost(*row) for row in rows]
     if state.metadata_error:
         return state  # state is unknown; nothing below may touch the unreadable file
     state.templates_fingerprint = _templates_fingerprint(deploy_dir, problems)

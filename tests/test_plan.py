@@ -1,7 +1,7 @@
 """Build-order step 4 of the apply design: make_plan() and `--plan` (exit 0 = nothing
 to change, 2 = changes pending, 1 = error). Table-driven on a tmp deploy folder.
 `--plan` is read-only: the folder is byte-identical afterwards and the scripted
-docker records no call at all.
+docker records only the read-only `docker ps` (none with --fast).
 """
 import json
 import os
@@ -135,6 +135,11 @@ def _tree(root):
     return out
 
 
+def _only_reads(docker):
+    """True when the only docker calls were the read-only container listing."""
+    return all(c.argv[1:3] == ["ps", "-a"] and "--filter" in c.argv for c in docker.calls)
+
+
 def _run(monkeypatch, *args):
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", *args])
     return dockersetup.run_plan(".")
@@ -144,7 +149,7 @@ def test_plan_exit_0_when_nothing_changes(deploy, monkeypatch, docker, capsys):
     before = _tree(deploy)
     assert _run(monkeypatch, "--plan") == 0
     assert "Nothing to change." in capsys.readouterr().out
-    assert _tree(deploy) == before and docker.calls == []
+    assert _tree(deploy) == before and _only_reads(docker)
 
 
 def test_plan_exit_2_when_changes_are_pending_and_nothing_is_written(deploy, monkeypatch, docker, capsys):
@@ -154,7 +159,7 @@ def test_plan_exit_2_when_changes_are_pending_and_nothing_is_written(deploy, mon
     assert _run(monkeypatch, "--plan") == 2
     out = capsys.readouterr().out
     assert "add bazarr" in out and "remove radarr" in out
-    assert _tree(deploy) == before and docker.calls == []
+    assert _tree(deploy) == before and _only_reads(docker)
 
 
 def test_plan_with_config_file_and_deploy_dir(deploy, tmp_path, monkeypatch, docker, capsys):
@@ -177,7 +182,7 @@ def test_plan_exit_1_on_errors(deploy, monkeypatch, docker, capsys, bad):
         target.write_text(bad, encoding="utf-8")
     assert _run(monkeypatch, "--plan") == 1
     assert "[!]" in capsys.readouterr().out
-    assert docker.calls == []
+    assert _only_reads(docker)
 
 
 def test_main_routes_the_plan_flag_before_anything_else(monkeypatch):
