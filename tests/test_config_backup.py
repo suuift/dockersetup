@@ -346,3 +346,24 @@ def test_restored_compose_files_keep_normal_permissions_and_only_secrets_are_pri
     assert final["stacks/media/.env"] == 0o600
     assert final["stacks/media/docker-compose.yml"] == expected_existing
     assert final["stacks/maintenance/docker-compose.yml"] == 0o644
+
+
+def test_the_setup_file_is_backed_up_and_restored(deploy, tmp_path):
+    """Build-order step 2 of the apply design: dockersetup.yml travels with the backup."""
+    setup = deploy / "dockersetup.yml"
+    setup.write_text("version: 1\ndeploy_dir: x\nselected_services: [sonarr]\n", encoding="utf-8")
+    path = cb.backup_config(str(deploy))
+    assert "dockersetup.yml" in _names(path)
+
+    setup.write_text("edited after the backup\n", encoding="utf-8")
+    restored = cb.restore_config(path, str(deploy))
+    assert "dockersetup.yml" in restored
+    assert setup.read_text(encoding="utf-8").startswith("version: 1")
+
+    fresh = tmp_path / "fresh"
+    cb.restore_config(path, str(fresh))
+    assert (fresh / "dockersetup.yml").read_text(encoding="utf-8").startswith("version: 1")
+
+
+def test_a_backup_without_a_setup_file_still_works(deploy):
+    assert "dockersetup.yml" not in _names(cb.backup_config(str(deploy)))
