@@ -110,17 +110,17 @@ def _stack_of(key: str, apps: dict) -> str:
 
 
 def _removal_detail(key: str, wanted: List[str], apps: dict) -> str:
-    """What a run does today when `key` is no longer selected. The app is left out of
-    its stack's compose file and the stack is started again with --remove-orphans, which
-    removes its container. When that was the last app of its stack, the stack is skipped
-    and nothing stops the container (the emptied-stack step of the design is not built
-    yet). The data folder is never touched."""
+    """What a run does when `key` is no longer selected. The app is left out of its
+    stack's compose file and the stack is started again with --remove-orphans, which
+    removes its container. When that was the last app of its stack, deploy_stacks
+    retires the stack instead (stack_ops.retire_stale_stacks: `docker compose -p <stack>
+    down --remove-orphans`, no -v, and the stack folder moves to stacks/.removed).
+    The data folder is never touched."""
     stack = _stack_of(key, apps)
     if stack and any(_stack_of(k, apps) == stack for k in wanted):
         return f"remove {key} (its container is removed when stack '{stack}' is started again; its data folder is kept)"
-    return (f"remove {key} (leaves it out of the generated files; stack '{stack}' is then empty and a run "
-            f"does not stop the container, stop it with 'docker compose -p {stack} down' in stacks/{stack}; "
-            "its data folder is kept)")
+    return (f"remove {key} (stack '{stack}' is then empty: the run stops it and moves stacks/{stack} to "
+            "stacks/.removed; its data folder is kept)")
 
 
 def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] = None) -> Plan:

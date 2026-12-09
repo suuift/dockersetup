@@ -220,16 +220,16 @@ def test_removal_in_a_stack_that_stays_says_the_container_is_removed_on_restart(
     assert "stops its container" not in change.detail
 
 
-def test_removing_the_last_app_of_a_stack_does_not_claim_the_container_stops(deploy):
+def test_removing_the_last_app_of_a_stack_says_the_run_retires_the_stack(deploy):
     md = json.loads((deploy / ".metadata.json").read_text(encoding="utf-8"))
     md["selected_services"] = ["sonarr", "radarr", "qbittorrent"]
     (deploy / ".metadata.json").write_text(json.dumps(md), encoding="utf-8")
     plan = make_plan(_answer(deploy, ("sonarr", "radarr")), snapshot(str(deploy)))
     (change,) = plan.of_kind(REMOVE_SERVICE)
     assert change.target == "qbittorrent"
-    assert "stack 'downloaders' is then empty" in change.detail
-    assert "does not stop the container" in change.detail
-    assert "docker compose -p downloaders down" in change.detail
+    assert "stack 'downloaders' is then empty: the run stops it" in change.detail
+    assert "stacks/.removed" in change.detail
+    assert "does not stop the container" not in change.detail
     assert "data folder is kept" in change.detail
 
 
