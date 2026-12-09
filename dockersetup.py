@@ -264,10 +264,6 @@ def _stacks_a_run_would_retire(answer) -> list:
     from src.utils.stack_ops import find_stale_stacks
     apps = load_apps()
     wanted, _ = resolve_database_dependencies(list(dict.fromkeys(answer.selected_services)), apps)
-    for db, addon in (("mariadb (+adminer)", "adminer"), ("postgresql (+cloudbeaver)", "cloudbeaver"),
-                      ("mongodb (+mongo-express)", "mongo-express")):
-        if db in wanted and addon not in wanted:
-            wanted.append(addon)  # compose_build adds these too
     active = {(apps[k].stack_group or "utilities") for k in wanted if k in apps}
     if not active:
         return []  # an empty build retires nothing (stack_ops.retire_stale_stacks)

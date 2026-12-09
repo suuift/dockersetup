@@ -20,6 +20,10 @@ def _fresh_metadata_cache():
     clear_metadata_cache()
 
 
+def _text(lines):
+    return chr(10).join(lines)
+
+
 def _lines():
     out = []
     return out, out.append
@@ -101,17 +105,36 @@ def test_a_stack_that_keeps_an_app_is_not_retired(deploy):
     assert dockersetup.removals_allowed(_answer(deploy, ("sonarr", "radarr")), assume_yes=False) is True
 
 
-def test_the_gate_fails_closed_when_it_cannot_check(deploy, monkeypatch):
+def test_the_gate_fails_closed_when_the_plan_cannot_be_made(deploy, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("plan broke")
     monkeypatch.setattr("src.modules.plan.make_plan", boom)
     out, sink = _lines()
-    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=False, out=sink) is False
-    assert "plan broke" in "\n".join(out)
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr", "radarr")), assume_yes=False, out=sink) is False
+    assert "plan broke" in _text(out) and "apps that would be removed" in _text(out)
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=True) is True
+
+
+def test_the_gate_fails_closed_when_the_stack_check_fails(deploy, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("stack check broke")
     monkeypatch.setattr(dockersetup, "_stacks_a_run_would_retire", boom)
     out, sink = _lines()
+    # nothing would be removed, so only the failed check can refuse this run
     assert dockersetup.removals_allowed(_answer(deploy, ("sonarr", "radarr")), assume_yes=False, out=sink) is False
-    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=True) is True
+    assert "stack check broke" in _text(out) and "stacks that would be stopped" in _text(out)
+
+
+def test_a_database_an_app_needs_keeps_its_stack_from_being_retired(deploy):
+    """nextcloud lives in 'maintenance' and needs PostgreSQL ('core'); the answer does not list
+    the database, but the run adds it, so the generated 'core' stack on disk is not retired."""
+    from src.utils.dependency_resolver import POSTGRES_KEY
+    md = json.loads((deploy / ".metadata.json").read_text(encoding="utf-8"))
+    md["selected_services"] = ["nextcloud", POSTGRES_KEY]
+    (deploy / ".metadata.json").write_text(json.dumps(md), encoding="utf-8")
+    _stack(deploy, "maintenance")
+    _stack(deploy, "core")
+    assert dockersetup.removals_allowed(_answer(deploy, ("nextcloud",)), assume_yes=False) is True
 
 
 def test_defaults_without_saved_services_refuses_to_retire_stacks_without_yes(deploy, monkeypatch, applied):
