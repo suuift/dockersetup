@@ -397,6 +397,40 @@ def run_generate_config(project_root: str) -> int:
     return 0
 
 
+def run_plan(project_root: str) -> int:
+    """--plan: shows what a run would change and changes nothing. The wanted
+    state is `--config <file>`, else <deploy dir>/dockersetup.yml; the deploy
+    dir is --deploy-dir, else DEPLOY_DIR, else the default folder.
+    Exit code: 0 = nothing to change, 2 = changes pending, 1 = error."""
+    from src.modules.answer_file import load_answer_file, setup_file_path, validate_selected_services
+    from src.modules.current_state import snapshot
+    from src.modules.plan import make_plan, format_plan
+
+    try:
+        config_path = _get_cli_arg("--config")
+        if config_path:
+            answer = load_answer_file(config_path)
+            deploy_dir = resolve_path_slash(answer.deploy_dir)
+        else:
+            deploy_dir = resolve_path_slash(_get_cli_arg("--deploy-dir") or os.environ.get("DEPLOY_DIR")
+                                            or get_default_deployment_dir())
+            setup_path = setup_file_path(deploy_dir)
+            if not os.path.isfile(setup_path):
+                console.print(f"[!] No setup file at {setup_path}. Run DockerSetup once, or pass --config <file>.",
+                              style="bold red")
+                return 1
+            answer = load_answer_file(setup_path)
+        validate_selected_services(answer)
+        plan = make_plan(answer, snapshot(deploy_dir))
+    except Exception as e:
+        console.print(f"[!] {str(e)}", style="bold red")
+        return 1
+
+    for line in format_plan(plan):
+        console.print(line, markup=False)
+    return 2 if plan.has_changes else 0
+
+
 def main():
     try:
         # UTF-8 Console encoding
@@ -410,6 +444,10 @@ def main():
         if any(a == "--generate-config" or a.startswith("--generate-config=") for a in sys.argv):
             os.environ["DS_HEADLESS"] = "true"  # non-interactive: skip the "Press Enter" prompt on exit
             sys.exit(run_generate_config(project_root))
+
+        if "--plan" in sys.argv:
+            os.environ["DS_HEADLESS"] = "true"  # read-only and non-interactive
+            sys.exit(run_plan(project_root))
 
         if "--backup-config" in sys.argv or any(a == "--restore-config" or a.startswith("--restore-config=") for a in sys.argv):
             from src.modules.config_backup import run_config_cli

@@ -139,6 +139,8 @@ dockersetup.exe --config my-answers.yml
 
 **The setup file.** Every run (GUI, wizard, `--config`, `--defaults`) ends by saving `<deploy dir>/dockersetup.yml`: your apps and your non-secret choices (time zone, PUID/PGID, media folder, management user name, host-port overrides, per-service settings that are not secrets, seeding on or off), in the same format as the answer file below plus a `version: 1` line. Passwords and keys are not in it: `http_password` is written as `generate` (keep the value in `.env`, or create one) and every other secret stays in `.env`. It is rewritten after the compose step of each run, so it is there even when a later step fails. Reuse it with `dockersetup.exe --config <deploy dir>/dockersetup.yml`; `--backup-config` includes it.
 
+**Show what a run would change, changing nothing:** `dockersetup.exe --plan [--deploy-dir C:/docker]` compares `<deploy dir>/dockersetup.yml` (or the file given with `--config`) with the deployment's files (`.metadata.json`, `.env`, the stack folders, the current templates) and prints what would be added, removed or changed: apps to add or remove, settings that differ from the `.env` (a value you edited by hand in a non-secret `.env` entry shows as "change ... back": the setup file wins), and a template update. Removing an app stops its container and keeps its data folder. Secret values are never shown. It writes nothing and never calls docker. Exit code: `0` nothing to change, `2` changes pending, `1` error (no setup file, invalid file, unknown service).
+
 **Answer file schema** (YAML):
 
 ```yaml
