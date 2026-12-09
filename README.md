@@ -177,6 +177,14 @@ You can also verify an existing deployment at any time from the main menu (`Veri
 ### Minimal Setup (Core Media)
 Plex, Jellyfin, Tautulli, Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent, SABnzbd, Seerr, Recyclarr, Watchtower, Docker-Prune, Homepage.
 
+Jellyfin libraries are created for you (Movies, TV, Music, plus Anime with Sonarr and Audiobooks with Audiobookshelf) once the Jellyfin API key exists; existing libraries are never duplicated.
+
+Bazarr is set up with an English subtitle profile as the default for series and movies. It does not add subtitle providers (they need accounts): pick yours under Bazarr Settings > Providers.
+
+Bazarr is linked to Sonarr and Radarr automatically, unless you already set one up in Bazarr yourself (switched on and pointing at another host): that one is left untouched.
+
+Watchtower runs in monitor-only mode: it reports new images but never updates a container on its own. To let it auto-update, set `WATCHTOWER_MONITOR_ONLY=false` in your `.env` and re-run the setup so the stack files are regenerated.
+
 ### Advanced Add-ons
 *   **Security:** CrowdSec (LAPI + NPM Integration), Vaultwarden (Bitwarden), Authelia, Authentik, Pocket ID.
 *   **Networking:** Nginx Proxy Manager Plus (NPMplus), Caddy, Tailscale VPN, Cloudflare DDNS, Cloudflare Tunnel, Home Assistant, Dashy, Glance, Homarr.
@@ -185,6 +193,22 @@ Plex, Jellyfin, Tautulli, Sonarr, Radarr, Lidarr, Bazarr, Prowlarr, FlareSolverr
 *   **Downloads:** Unpackerr, Cleanuparr, Autobrr, Cross-Seed.
 *   **Productivity:** Immich (Photos), Paperless-ngx, Syncthing, CloudCmd, FileBrowser, Stirling PDF, Mealie, IT-Tools, Code-Server, Dokploy, Docmost, SFTPGo, Firefly III, Changedetection.io, TriliumNext Notes, SearXNG, Karakeep.
 *   **Games:** Valheim, Satisfactory, Enshrouded, Modded Terraria, Hkserver (Hollow Knight Multiplayer).
+
+---
+
+## Backup and Restore of the Configuration
+
+```bash
+# Back up .env, .metadata.json and the stack compose files (not appdata)
+dockersetup.exe --backup-config [--deploy-dir C:/docker]
+
+# Restore them from a backup (asks first; add --yes when there is no terminal)
+dockersetup.exe --restore-config C:/docker/backups/dockersetup-config-20261208-130405.zip [--yes]
+```
+
+*   The zip goes to `<deploy dir>/backups/` and **contains secrets** (the `.env` passwords and API keys): keep it private and do not commit it. The zip and the `backups/` folder are restricted to the owner.
+*   A restore first saves the current files as `dockersetup-pre-restore-*.zip` in the same folder, then overwrites `.env`, `.metadata.json` and the stack files (`.env` and `.metadata.json` are written owner-only, the compose files keep the permissions of the file they replace, or 0644 for a new one; and none is replaced unless every file could be written first). If a file cannot be replaced (for example it is locked by another program), the files already replaced are put back from that pre-restore zip, leftover temporary files and folders the restore created are removed, and the command exits with a message naming the zip. Re-run the setup afterwards to apply them.
+*   Your apps' own data (`appdata`) is not part of this backup; Kopia (if selected) covers that.
 
 ---
 

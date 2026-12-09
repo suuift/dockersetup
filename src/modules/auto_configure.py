@@ -256,7 +256,9 @@ def _get_api_key_once(app: str, deploy_dir: str) -> str:
         return None
     return None
 
-def invoke_robust_rest_method(url: str, method: str = "GET", json_payload: dict = None, headers: dict = None, max_retries: int = 3) -> dict:
+def invoke_robust_rest_method(url: str, method: str = "GET", json_payload: dict = None, headers: dict = None, max_retries: int = 3, form_payload=None) -> dict:
+    """form_payload: sent form-encoded (a dict, or a list of (key, value) pairs
+    to repeat a key). For APIs that read request.form, e.g. Bazarr's settings."""
     session = requests.Session()
     
     # Smart Verify logic
@@ -277,6 +279,7 @@ def invoke_robust_rest_method(url: str, method: str = "GET", json_payload: dict 
                 method=method,
                 url=url,
                 json=json_payload,
+                data=form_payload,
                 headers=headers,
                 timeout=10,
                 verify=verify
