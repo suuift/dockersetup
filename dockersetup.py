@@ -254,28 +254,62 @@ def _get_cli_arg(flag: str):
     return None
 
 
+def _stacks_a_run_would_retire(answer) -> list:
+    """Stack folders on disk that a run for `answer` would stop and retire: generated
+    stacks (stack_ops.find_stale_stacks) whose stack group no selected app belongs to.
+    Read from the folders, not from .metadata.json, so a missing, corrupt or empty
+    metadata file does not hide them."""
+    from src.apps.loader import load_apps
+    from src.utils.dependency_resolver import resolve_database_dependencies
+    from src.utils.stack_ops import find_stale_stacks
+    apps = load_apps()
+    wanted, _ = resolve_database_dependencies(list(dict.fromkeys(answer.selected_services)), apps)
+    for db, addon in (("mariadb (+adminer)", "adminer"), ("postgresql (+cloudbeaver)", "cloudbeaver"),
+                      ("mongodb (+mongo-express)", "mongo-express")):
+        if db in wanted and addon not in wanted:
+            wanted.append(addon)  # compose_build adds these too
+    active = {(apps[k].stack_group or "utilities") for k in wanted if k in apps}
+    if not active:
+        return []  # an empty build retires nothing (stack_ops.retire_stale_stacks)
+    return find_stale_stacks(resolve_path_slash(answer.deploy_dir), active)
+
+
 def removals_allowed(answer, assume_yes: bool, out=None) -> bool:
-    """--config over an existing deployment: apps in .metadata.json that the file no
-    longer lists are removed (container stopped, data folder kept). That is not done
-    unattended unless --yes is given; additions and changes never need it. False
-    (and a message) when removals are pending without --yes. A first deployment, an
-    unreadable .metadata.json or a failure to build the plan changes nothing here."""
+    """--config and --defaults over an existing deployment: what the run would remove.
+    Apps that .metadata.json lists and the answer no longer does lose their container, and
+    stacks on disk that no selected app belongs to are stopped and retired (data folders
+    are always kept). Unattended that needs --yes; additions and changes never do.
+    False, with a message naming them, when something would be removed without --yes.
+    Fails closed: when the check itself cannot be made the run is refused too."""
     out = out or (lambda line: console.print(line, markup=False, style="bold red"))
+    if assume_yes:
+        return True
+    problems = []
+    removed_apps, retired_stacks = [], []
     try:
         from src.modules.current_state import snapshot
         from src.modules.plan import REMOVE_SERVICE, make_plan
         state = snapshot(resolve_path_slash(answer.deploy_dir))
-        if state.metadata_error or not state.deployed:
-            return True
-        removals = make_plan(answer, state).of_kind(REMOVE_SERVICE)
+        if state.deployed and not state.metadata_error:
+            removed_apps = [c.target for c in make_plan(answer, state).of_kind(REMOVE_SERVICE)]
     except Exception as e:
-        write_log(f"Could not check the config for removals: {str(e)}", level="WARN")
+        write_log(f"Could not check the config for removed apps: {str(e)}", level="WARN")
+        problems.append(f"the apps that would be removed could not be determined ({str(e)})")
+    try:
+        retired_stacks = _stacks_a_run_would_retire(answer)
+    except Exception as e:
+        write_log(f"Could not check the config for retired stacks: {str(e)}", level="WARN")
+        problems.append(f"the stacks that would be stopped could not be determined ({str(e)})")
+    if not (removed_apps or retired_stacks or problems):
         return True
-    if not removals or assume_yes:
-        return True
-    out("[!] This config removes apps from the existing deployment: "
-        + ", ".join(c.target for c in removals) + ".")
-    out("    A removal stops the app's container and keeps its data folder. Run with --plan to "
+    if removed_apps:
+        out("[!] This config removes apps from the existing deployment: " + ", ".join(removed_apps) + ".")
+    if retired_stacks:
+        out("[!] This config leaves these stacks without any app, so they would be stopped: "
+            + ", ".join(retired_stacks) + ".")
+    for problem in problems:
+        out(f"[!] Not applied: {problem}.")
+    out("    A removal stops the containers and keeps the data folders. Run with --plan to "
         "review the changes, then add --yes to apply them.")
     return False
 
@@ -409,6 +443,10 @@ def run_defaults(project_root: str) -> int:
         answer = build_defaults_answer(d_dir, existing_services=existing)
     except ValueError as e:
         console.print(f"[!] {str(e)}", style="bold red")
+        return 1
+    # Without readable saved services (a lost or corrupt .metadata.json) the preset would
+    # stop the stacks already on disk: that needs --yes like a --config removal.
+    if not removals_allowed(answer, assume_yes="--yes" in sys.argv):
         return 1
     # Over an existing deployment the saved tier and seed choice are kept.
     return _run_answer(answer, keep_saved_choices=bool(existing))

@@ -58,12 +58,80 @@ def test_additions_and_changes_need_no_yes(deploy):
     assert out == []
 
 
-def test_a_first_deployment_and_an_unreadable_state_need_no_yes(deploy, tmp_path):
+GENERATED = "x-common-keys-apps: &common-keys-apps\n  restart: unless-stopped\nservices:\n  plex:\n    image: x\n"
+
+
+def _stack(deploy, name):
+    folder = deploy / "stacks" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "docker-compose.yml").write_text(GENERATED, encoding="utf-8")
+
+
+def test_a_first_deployment_needs_no_yes(deploy, tmp_path):
     empty = tmp_path / "fresh"
     empty.mkdir()
     assert dockersetup.removals_allowed(_answer(empty, ("sonarr",)), assume_yes=False) is True
+
+
+@pytest.mark.parametrize("damage", ["corrupt", "missing", "empty_selection"])
+def test_stacks_on_disk_that_would_be_retired_need_yes_even_without_readable_metadata(deploy, damage):
+    """The gate reads the stack folders, not .metadata.json: a lost or corrupt file hides nothing."""
+    _stack(deploy, "media-server")  # an earlier run deployed it; a sonarr-only run retires it
+    md = deploy / ".metadata.json"
+    if damage == "corrupt":
+        md.write_text("{not json", encoding="utf-8")
+    elif damage == "missing":
+        md.unlink()
+    else:
+        md.write_text(json.dumps({"selected_services": []}), encoding="utf-8")
+    out, sink = _lines()
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=False, out=sink) is False
+    shown = "\n".join(out)
+    assert "media-server" in shown and "--yes" in shown
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=True) is True
+
+
+def test_an_unreadable_state_without_stacks_on_disk_needs_no_yes(deploy):
     (deploy / ".metadata.json").write_text("{not json", encoding="utf-8")
     assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=False) is True
+
+
+def test_a_stack_that_keeps_an_app_is_not_retired(deploy):
+    _stack(deploy, "media-pvr")
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr", "radarr")), assume_yes=False) is True
+
+
+def test_the_gate_fails_closed_when_it_cannot_check(deploy, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("plan broke")
+    monkeypatch.setattr("src.modules.plan.make_plan", boom)
+    out, sink = _lines()
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=False, out=sink) is False
+    assert "plan broke" in "\n".join(out)
+    monkeypatch.setattr(dockersetup, "_stacks_a_run_would_retire", boom)
+    out, sink = _lines()
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr", "radarr")), assume_yes=False, out=sink) is False
+    assert dockersetup.removals_allowed(_answer(deploy, ("sonarr",)), assume_yes=True) is True
+
+
+def test_defaults_without_saved_services_refuses_to_retire_stacks_without_yes(deploy, monkeypatch, applied):
+    _stack(deploy, "games")  # not part of the recommended preset
+    (deploy / ".metadata.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(dockersetup, "get_deployment_dir_interactive", lambda *a, **k: str(deploy))
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--defaults"])
+    assert dockersetup.run_defaults(".") == 1
+    assert applied == []
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--defaults", "--yes"])
+    assert dockersetup.run_defaults(".") == 0
+    assert len(applied) == 1
+
+
+def test_defaults_over_a_healthy_deployment_needs_no_yes(deploy, monkeypatch, applied):
+    _stack(deploy, "media-pvr")
+    monkeypatch.setattr(dockersetup, "get_deployment_dir_interactive", lambda *a, **k: str(deploy))
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--defaults"])
+    assert dockersetup.run_defaults(".") == 0
+    assert len(applied) == 1
 
 
 def test_a_required_database_is_not_a_removal(deploy):
