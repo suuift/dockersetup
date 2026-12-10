@@ -236,6 +236,24 @@ def _written_this_run(path: str) -> bool:
         return False
 
 
+def entries_run_would_drop(deploy_dir: str, rel_path: str, apps, keys: dict) -> list:
+    """Of `apps` (app keys), those that are selected and have no key in `keys` this run but that the
+    generated file `rel_path` already lists with a real key (an entry for the app, not the PENDING_
+    placeholder written before start). Rewriting the file from `keys` would drop those entries, so
+    a generator that sees any keeps the file as it is until the key is back (a restart, a Prowlarr
+    that does not answer yet: the next run has it)."""
+    from src.utils.state import get_metadata
+    try:
+        with open(os.path.join(deploy_dir, *rel_path.split("/")), "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return []
+    selected = get_metadata().get("selected_services", [])
+    return [app for app in apps
+            if app in selected and not keys.get(app)
+            and f"http://{app}:" in text and placeholder_key(app) not in text]
+
+
 def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str, results: list,
                          label: str, links=(), create_only: bool = False) -> str:
     """Writes a config file setup generates for `app` without ever overwriting a user's edit.

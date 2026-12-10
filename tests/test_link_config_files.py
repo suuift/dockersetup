@@ -425,3 +425,62 @@ def test_cross_seed_picks_up_indexers_added_later_but_not_over_an_edit(deploy, r
     restarts.clear()
     assert _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS[:1])) == []
     assert path.read_bytes() == edited and restarts == []
+
+
+# --- a key that is missing this run does not drop the entry an earlier run wrote ---
+
+def test_recyclarr_keeps_the_radarr_entry_when_radarr_has_no_key_this_run(deploy):
+    _stitch(RecyclarrApp(), {"sonarr": SKEY, "radarr": RKEY}, deploy)
+    before = _recyclarr(deploy).read_bytes()
+    assert _stitch(RecyclarrApp(), {"sonarr": SKEY}, deploy) == []  # Radarr is selected but did not give its key
+    assert _recyclarr(deploy).read_bytes() == before
+    assert f"api_key: {RKEY}" in _recyclarr(deploy).read_text(encoding="utf-8")
+
+
+def test_unpackerr_keeps_the_radarr_entry_and_does_not_restart_when_radarr_has_no_key(deploy, restarts):
+    from src.apps.unpackerr import UnpackerrApp
+    _stitch(UnpackerrApp(), {"sonarr": SKEY, "radarr": RKEY}, deploy)
+    before = _unpackerr(deploy).read_bytes()
+    restarts.clear()
+    assert _stitch(UnpackerrApp(), {"sonarr": SKEY}, deploy) == []
+    assert _unpackerr(deploy).read_bytes() == before and restarts == []
+
+
+def test_notifiarr_keeps_the_radarr_entry_and_does_not_restart_when_radarr_has_no_key(deploy, restarts, no_account_key):
+    from src.apps.notifiarr import NotifiarrApp
+    _stitch(NotifiarrApp(), {"sonarr": SKEY, "radarr": RKEY}, deploy)
+    before = _notifiarr(deploy).read_bytes()
+    restarts.clear()
+    _stitch(NotifiarrApp(), {"sonarr": SKEY}, deploy)
+    assert _notifiarr(deploy).read_bytes() == before and restarts == []
+
+
+def test_cross_seed_keeps_its_indexers_when_prowlarr_does_not_answer(deploy, restarts):
+    keys = {"prowlarr": "p" * 32}
+    _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS))
+    before = _cross_seed(deploy).read_bytes()
+    restarts.clear()
+    assert _run_cross_seed(deploy, keys, FakeProwlarr(None)) == []  # Prowlarr is down this run
+    assert _cross_seed(deploy).read_bytes() == before and restarts == []
+    assert "/4/api" in _cross_seed(deploy).read_text(encoding="utf-8")
+    assert "cross-seed->prowlarr" in get_metadata()["links_created"]
+
+
+def test_cross_seed_keeps_its_entries_when_a_key_is_missing_this_run(deploy, restarts):
+    keys = {"sonarr": SKEY, "radarr": RKEY, "prowlarr": "p" * 32}
+    _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS))
+    before = _cross_seed(deploy).read_bytes()
+    restarts.clear()
+    set_metadata({**get_metadata(), "selected_services": ["cross-seed", "qbittorrent", "sonarr", "radarr", "prowlarr"]})
+    from src.apps.cross_seed import CrossSeedApp
+    for missing in ("sonarr", "radarr", "prowlarr"):
+        partial = {k: v for k, v in keys.items() if k != missing}
+        CrossSeedApp().run_stitching(partial, str(deploy), FakeProwlarr(INDEXERS))
+        assert _cross_seed(deploy).read_bytes() == before and restarts == [], missing
+
+
+def test_cross_seed_still_refreshes_when_every_selected_key_is_there(deploy, restarts):
+    keys = {"sonarr": SKEY, "prowlarr": "p" * 32}
+    _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS[:1]))
+    results = _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS))
+    assert results and results[0].startswith("Updated") and "/9/api" in _cross_seed(deploy).read_text(encoding="utf-8")

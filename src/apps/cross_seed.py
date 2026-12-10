@@ -27,9 +27,11 @@ class CrossSeedApp(BaseApp):
 """
 
     @staticmethod
-    def _torznab_urls(keys: dict, rest_invoker) -> list:
+    def _torznab_urls(keys: dict, rest_invoker):
         """One Torznab URL per enabled torrent indexer in Prowlarr: cross-seed needs each
-        indexer's own id in the URL, there is no single Prowlarr-wide feed."""
+        indexer's own id in the URL, there is no single Prowlarr-wide feed. [] when there is
+        no Prowlarr key; None when Prowlarr did not give a listing (an empty list means it
+        has no torrent indexer)."""
         from src.apps.internal_ports import internal_port
         from src.apps.stitch_helpers import resolve_port
         from src.utils.logger import write_log
@@ -43,9 +45,9 @@ class CrossSeedApp(BaseApp):
                 f"http://localhost:{resolve_port('prowlarr', 9696)}/api/v1/indexer?apikey={prowlarr_key}", method="GET")
         except Exception as e:
             write_log(f"Cross-Seed: could not list Prowlarr indexers: {redact_secrets(str(e))}", level="DEBUG")
-            return []
+            return None
         if not isinstance(listing, list):
-            return []
+            return None
         port = internal_port("prowlarr", 9696)
         return [f"http://prowlarr:{port}/{item['id']}/api?apikey={prowlarr_key}"
                 for item in listing
@@ -114,7 +116,7 @@ class CrossSeedApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log
         from src.utils.state import get_metadata
-        from src.apps.stitch_helpers import restart_container, write_tracked_config
+        from src.apps.stitch_helpers import entries_run_would_drop, restart_container, write_tracked_config
 
         results = []
         selected = get_metadata().get("selected_services", [])
@@ -123,8 +125,20 @@ class CrossSeedApp(BaseApp):
             write_log("Cross-Seed: no qBittorrent selected; skipping config generation.", level="DEBUG")
             return results
 
-        text, links = self._render(client, keys, self._torznab_urls(keys, rest_invoker))
-        outcome = write_tracked_config("cross-seed", deploy_dir, "appdata/cross-seed/config.js",
+        torznab = self._torznab_urls(keys, rest_invoker)
+        present = dict(keys)
+        if torznab is None:  # Prowlarr did not answer: not the same as "no indexers"
+            torznab = []
+            present.pop("prowlarr", None)
+        rel_path = "appdata/cross-seed/config.js"
+        dropped = entries_run_would_drop(deploy_dir, rel_path, ("sonarr", "radarr", "prowlarr"), present)
+        if dropped:
+            write_log(f"Cross-Seed: no {', '.join(dropped)} key or indexer list this run; keeping config.js as it is.",
+                      level="INFO")
+            return results
+
+        text, links = self._render(client, keys, torznab)
+        outcome = write_tracked_config("cross-seed", deploy_dir, rel_path,
                                        text, results, "cross-seed config.js", links)
         if outcome in ("created", "updated"):
             restart_container("cross-seed")  # it reads config.js at start-up
