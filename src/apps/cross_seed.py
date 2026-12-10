@@ -52,30 +52,24 @@ class CrossSeedApp(BaseApp):
                 if isinstance(item, dict) and item.get("id") is not None and item.get("enable", True)
                 and str(item.get("protocol", "torrent")).lower() == "torrent"]
 
-    def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
+    @staticmethod
+    def _client(selected: list):
+        """(container name, app key) of the torrent client that is deployed, or None."""
+        return next((c for c in (("qbit", "qbittorrent"), ("qbit-vpn", "qbittorrent-vpn")) if c[1] in selected), None)
+
+    @staticmethod
+    def _render(client: tuple, keys: dict, torznab: list):
+        """config.js text (cross-seed v6 option names) and the links it holds."""
         import json
         import os
         from urllib.parse import quote
-        from src.utils.logger import write_log
-        from src.utils.state import get_metadata
         from src.apps.internal_ports import internal_port
-        from src.apps.stitch_helpers import restart_container, write_tracked_config
 
-        results = []
-        selected = get_metadata().get("selected_services", [])
-        # Container name and key of the torrent client that is deployed.
-        client = next((c for c in (("qbit", "qbittorrent"), ("qbit-vpn", "qbittorrent-vpn")) if c[1] in selected), None)
-        if client is None:
-            write_log("Cross-Seed: no qBittorrent selected; skipping config generation.", level="DEBUG")
-            return results
         host, client_key = client
-
         http_pass = os.getenv("HTTP_PASSWORD", "")
         http_user = os.getenv("HTTP_USERNAME", "admin")
         qbit_port = internal_port("qbittorrent", 8081)  # both qBittorrent templates serve the web UI on 8081
         links = [f"cross-seed->{client_key}"]
-
-        torznab = self._torznab_urls(keys, rest_invoker)
         if torznab:
             links.append("cross-seed->prowlarr")
 
@@ -99,9 +93,39 @@ class CrossSeedApp(BaseApp):
             "  action: \"inject\",\n",
             "};\n",
         ]
+        return "".join(lines), links
 
+    def prestart_config(self, deploy_dir: str, selected: list) -> list:
+        """Called before the containers start. The image writes its own default config.js when
+        the file is missing (https://www.cross-seed.org/docs/basics/getting-started), so ours
+        goes there first, with placeholder keys; the stitching after start rewrites it."""
+        from src.apps.stitch_helpers import placeholder_key, write_tracked_config
+
+        results = []
+        client = self._client(selected)
+        if client is None:
+            return results
+        keys = {app: placeholder_key(app) for app in ("sonarr", "radarr") if app in selected}
+        text, _ = self._render(client, keys, [])
+        write_tracked_config("cross-seed", deploy_dir, "appdata/cross-seed/config.js",
+                             text, results, "cross-seed config.js", create_only=True)
+        return results
+
+    def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
+        from src.utils.logger import write_log
+        from src.utils.state import get_metadata
+        from src.apps.stitch_helpers import restart_container, write_tracked_config
+
+        results = []
+        selected = get_metadata().get("selected_services", [])
+        client = self._client(selected)
+        if client is None:
+            write_log("Cross-Seed: no qBittorrent selected; skipping config generation.", level="DEBUG")
+            return results
+
+        text, links = self._render(client, keys, self._torznab_urls(keys, rest_invoker))
         outcome = write_tracked_config("cross-seed", deploy_dir, "appdata/cross-seed/config.js",
-                                       "".join(lines), results, "cross-seed config.js", links)
+                                       text, results, "cross-seed config.js", links)
         if outcome in ("created", "updated"):
             restart_container("cross-seed")  # it reads config.js at start-up
         return results

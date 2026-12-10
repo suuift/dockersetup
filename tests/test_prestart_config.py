@@ -1,0 +1,163 @@
+"""Config files an image would generate itself (cross-seed config.js; Unpackerr and Notifiarr
+likely too) are written by setup first, before deploy_stacks starts a container, so they stay
+tracked and linkable. A file nobody tracked that appeared during this run counts as
+image-generated; an older one stays the user's. No docker, scratch deploy dirs.
+"""
+import hashlib
+import os
+import time
+
+import pytest
+
+from src.apps import stitch_helpers
+from src.apps.cross_seed import CrossSeedApp
+from src.apps.unpackerr import UnpackerrApp
+from src.modules import auto_configure, deploy_start
+from src.utils.state import get_metadata, set_metadata
+
+SKEY = "s" * 32
+CS_REL = "appdata/cross-seed/config.js"
+UN_REL = "appdata/unpackerr/unpackerr.conf"
+
+
+@pytest.fixture
+def deploy(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))
+    monkeypatch.setenv("SETUP_LOG_DIR", str(tmp_path / "_logs"))
+    monkeypatch.setenv("TEST_MODE", "true")
+    monkeypatch.setenv("DS_HEADLESS", "true")
+    monkeypatch.setenv("HTTP_PASSWORD", "pw")
+    monkeypatch.delenv("DS_RELINK", raising=False)
+    monkeypatch.setattr(stitch_helpers, "_docker_lifecycle", lambda action, name: True)
+    set_metadata({"selected_services": ["qbittorrent", "sonarr", "cross-seed", "unpackerr"]})
+    return tmp_path
+
+
+def _digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _cs(deploy):
+    return deploy / "appdata" / "cross-seed" / "config.js"
+
+
+def _un(deploy):
+    return deploy / "appdata" / "unpackerr" / "unpackerr.conf"
+
+
+def _age(path, seconds):
+    t = time.time() - seconds
+    os.utime(path, (t, t))
+
+
+def test_prestart_writes_missing_files_with_placeholder_keys_and_tracks_them(deploy):
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    cs, un = _cs(deploy).read_text(encoding="utf-8"), _un(deploy).read_text(encoding="utf-8")
+    assert f"apikey={stitch_helpers.placeholder_key('sonarr')}" in cs
+    assert f'api_key = "{stitch_helpers.placeholder_key("sonarr")}"' in un
+    assert "radarr" not in cs and "radarr" not in un  # not selected
+    generated = get_metadata()["generated_configs"]
+    assert generated["cross-seed"][CS_REL] == _digest(_cs(deploy))
+    assert generated["unpackerr"][UN_REL] == _digest(_un(deploy))
+    assert "links_created" not in get_metadata()  # placeholders are no links yet
+
+
+def test_prestart_skips_apps_that_are_not_selected(deploy):
+    set_metadata({"selected_services": ["sonarr", "unpackerr"]})
+    stitch_helpers.write_prestart_configs(str(deploy), ["sonarr", "unpackerr"])
+    assert _un(deploy).exists() and not _cs(deploy).exists()
+
+
+def test_prestart_never_touches_an_existing_file(deploy):
+    path = _cs(deploy)
+    path.parent.mkdir(parents=True)
+    path.write_text("module.exports = { mine: true };\n", encoding="utf-8")
+    before = path.read_bytes()
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    assert path.read_bytes() == before
+    assert "cross-seed" not in (get_metadata().get("generated_configs") or {})
+
+
+def test_prestart_file_is_rewritten_with_the_real_key_after_start(deploy):
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    results = UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {})
+    text = _un(deploy).read_text(encoding="utf-8")
+    assert f'api_key = "{SKEY}"' in text and "PENDING_" not in text
+    assert results and results[0].startswith("Updated")
+    assert get_metadata()["links_created"] == ["unpackerr->sonarr"]
+
+
+def test_prestart_file_the_user_deleted_stays_deleted(deploy):
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    _un(deploy).unlink()
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    assert not _un(deploy).exists()
+
+
+def test_deploy_stacks_writes_the_files_before_the_first_container_starts(deploy, monkeypatch):
+    (deploy / "stacks" / "downloaders").mkdir(parents=True)
+    set_metadata({"selected_services": ["qbittorrent", "cross-seed"],
+                  "generated_stacks": [{"Name": "downloaders"}]})
+    seen = []
+    monkeypatch.setattr(deploy_start, "invoke_external_command",
+                        lambda cmd, **kw: seen.append((cmd, _cs(deploy).exists())))
+    monkeypatch.setattr(deploy_start, "pull_stack_images", lambda n, p: {"name": n, "success": True, "error": None})
+    monkeypatch.setattr(deploy_start, "test_container_conflict", lambda p, n: None)
+    monkeypatch.setattr(deploy_start, "_retire_removed_stacks", lambda d, s: None)
+    monkeypatch.setattr(deploy_start.time, "sleep", lambda s: None)
+
+    class _Proc:
+        stdout = "abc123\n"
+
+    monkeypatch.setattr(deploy_start.subprocess, "run", lambda *a, **k: _Proc())
+    deploy_start.deploy_stacks()
+    assert seen and seen[0][1] is True, seen
+
+
+# --- an untracked file that appeared during this run was generated by the image ---
+
+def test_untracked_file_from_this_run_is_replaced(deploy):
+    path = _un(deploy)
+    path.parent.mkdir(parents=True)
+    path.write_text("# image default\n", encoding="utf-8")  # mtime: now, after process start
+    results = UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {})
+    assert f'api_key = "{SKEY}"' in path.read_text(encoding="utf-8")
+    assert results and results[0].startswith("Updated")
+    assert get_metadata()["generated_configs"]["unpackerr"][UN_REL] == _digest(path)
+
+
+def test_untracked_file_older_than_this_run_stays_the_users(deploy):
+    path = _un(deploy)
+    path.parent.mkdir(parents=True)
+    path.write_text("# mine\n", encoding="utf-8")
+    _age(path, 3600)
+    assert UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {}) == []
+    assert path.read_text(encoding="utf-8") == "# mine\n"
+
+
+def test_process_start_decides_what_counts_as_this_run(deploy, monkeypatch):
+    path = _un(deploy)
+    path.parent.mkdir(parents=True)
+    path.write_text("# something\n", encoding="utf-8")
+    monkeypatch.setattr(auto_configure, "_PROCESS_START", time.time() + 60)  # the file predates this run
+    assert UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {}) == []
+    assert path.read_text(encoding="utf-8") == "# something\n"
+
+
+def test_tracked_file_with_a_different_digest_is_never_overwritten_even_if_new(deploy):
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    path = _un(deploy)
+    path.write_text(path.read_text(encoding="utf-8") + "[webserver]\n", encoding="utf-8")  # edited just now
+    edited = path.read_bytes()
+    assert UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {}) == []
+    assert path.read_bytes() == edited
+
+
+def test_cross_seed_image_default_config_is_replaced_after_start(deploy):
+    path = _cs(deploy)
+    path.parent.mkdir(parents=True)
+    path.write_text("module.exports = { /* the image's template */ };\n", encoding="utf-8")
+    set_metadata({**get_metadata(), "selected_services": ["cross-seed", "qbittorrent", "sonarr"]})
+    CrossSeedApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: [])
+    assert f"apikey={SKEY}" in path.read_text(encoding="utf-8")
+    assert "cross-seed->sonarr" in get_metadata()["links_created"]

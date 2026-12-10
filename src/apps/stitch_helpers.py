@@ -217,14 +217,37 @@ def _record_generated(app: str, rel_path: str, digest: str):
     set_metadata(metadata)
 
 
+def placeholder_key(app: str) -> str:
+    """Stand-in for an API key that does not exist yet (the app has not started): config
+    files written before the containers start carry it until the stitching after start
+    rewrites the file with the real key."""
+    return f"PENDING_{app.upper()}_API_KEY"
+
+
+def _written_this_run(path: str) -> bool:
+    """True when `path` was written at or after this process started: no earlier run and no
+    user edit from before this run can have made it, so it is something an image generated
+    when its container started (or a file nothing else owns yet)."""
+    from src.modules.auto_configure import _PROCESS_START  # looked up per call (tests move it)
+    try:
+        return os.path.getmtime(path) >= _PROCESS_START
+    except OSError:
+        return False
+
+
 def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str, results: list,
-                         label: str, links=()) -> str:
+                         label: str, links=(), create_only: bool = False) -> str:
     """Writes a config file setup generates for `app` without ever overwriting a user's edit.
     The SHA-256 of what was written is kept in metadata generated_configs[app][rel_path].
       - absent: created (unless we wrote it before and the user deleted it; --relink creates it)
       - identical to `content`: left, the digest is recorded
       - differs, but still exactly what we wrote last time: rewritten (the user did not touch it)
-      - differs otherwise (edited, or from before digests were kept): left alone
+      - differs otherwise (edited, or from before digests were kept): left alone, except an
+        untracked file (no digest recorded) written at or after this process started: an image
+        generated it when its container started, so it is replaced. A file whose digest differs
+        from the recorded one is never replaced.
+    `create_only` (config files written before the containers start): an existing file is
+    left as it is, whatever it holds.
     `links` ("recyclarr->sonarr") are recorded in links_created whenever the file holds them.
     Returns "created", "updated", "unchanged" or "left". The content is never logged: it holds keys."""
     path = os.path.join(deploy_dir, *rel_path.split("/"))
@@ -235,6 +258,8 @@ def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str,
 
     outcome = "created"
     if os.path.exists(path):
+        if create_only:
+            return "left"
         try:
             with open(path, "rb") as f:
                 current = f.read()
@@ -245,6 +270,9 @@ def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str,
         if current_digest == new_digest:
             outcome = "unchanged"
         elif recorded == current_digest:
+            outcome = "updated"
+        elif metadata is not None and recorded is None and _written_this_run(path):
+            write_log(f"{rel_path} was generated after this run started (by the image); replacing it.", level="DEBUG")
             outcome = "updated"
         else:
             write_log(f"{rel_path} was changed by hand (or is not ours); leaving it untouched.", level="DEBUG")
@@ -269,6 +297,32 @@ def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str,
         for link in links:
             record_link(link)
     return outcome
+
+
+# Apps whose image writes a default config file when its container starts and none exists
+# (cross-seed's config.js; Unpackerr and Notifiarr likely do too - unverified). Setup writes
+# the file first, before deploy_stacks starts anything.
+PRESTART_CONFIG_APPS = ("cross-seed", "unpackerr", "notifiarr")
+
+
+def write_prestart_configs(deploy_dir: str, selected: list) -> list:
+    """Creates the config files of the selected PRESTART_CONFIG_APPS that are still missing,
+    with placeholder keys, before any container is started by this run. Existing files are
+    never touched; the stitching after start fills in the real keys (the digest recorded here
+    lets it rewrite the file). A failure is logged, never raised."""
+    from src.apps.loader import load_apps
+    results = []
+    wanted = {str(svc).lower() for svc in selected or []}
+    apps = load_apps()
+    for key in PRESTART_CONFIG_APPS:
+        app = apps.get(key)
+        if key not in wanted or app is None or not hasattr(app, "prestart_config"):
+            continue
+        try:
+            results.extend(app.prestart_config(deploy_dir, list(selected)))
+        except Exception as e:
+            write_log(f"{key}: could not write its config file before start: {redact_secrets(str(e))}", level="WARN")
+    return results
 
 
 def restart_container(container: str) -> bool:

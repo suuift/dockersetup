@@ -136,6 +136,14 @@ def deploy_stacks() -> bool:
         write_log("No generated stacks found in metadata. Skipping deployment.", level="WARN")
         return True
 
+    # Config files an image would otherwise generate itself (cross-seed config.js, ...): ours
+    # goes there first, while no container of this run has started (stitch_helpers).
+    from src.apps.stitch_helpers import write_prestart_configs
+    try:
+        write_prestart_configs(deploy_dir, metadata.get("selected_services", []))
+    except Exception as e:
+        write_log(f"Could not write config files before start: {str(e)}", level="WARN")
+
     stacks_dir = resolve_path_slash(os.path.join(deploy_dir, "stacks"))
 
     # 1. Start CORE stack first

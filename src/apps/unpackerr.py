@@ -24,12 +24,11 @@ class UnpackerrApp(BaseApp):
       - $DATADRIVE/downloads:/downloads
 """
 
-    def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
+    @staticmethod
+    def _render(keys: dict):
+        """unpackerr.conf text and the links it holds (no links: no app has a key)."""
         from src.apps.internal_ports import internal_port
-        from src.apps.stitch_helpers import restart_container, write_tracked_config
-        from src.utils.logger import write_log
 
-        results = []
         # The apps are listed in /config/unpackerr.conf, not in the compose environment: the
         # keys only exist after the *arr apps started, which is after this container did, and
         # an app that is not selected must not get an entry.
@@ -48,12 +47,33 @@ class UnpackerrApp(BaseApp):
                 '  protocols = "torrent"\n',
             ]
             links.append(f"unpackerr->{app}")
+        return "".join(lines), links
+
+    def prestart_config(self, deploy_dir: str, selected: list) -> list:
+        """Called before the containers start, so the image does not write its own default
+        unpackerr.conf first. Placeholder keys; the stitching after start rewrites the file."""
+        from src.apps.stitch_helpers import placeholder_key, write_tracked_config
+
+        results = []
+        text, links = self._render({app: placeholder_key(app) for app in ("sonarr", "radarr", "lidarr")
+                                    if app in selected})
+        if links:
+            write_tracked_config("unpackerr", deploy_dir, "appdata/unpackerr/unpackerr.conf",
+                                 text, results, "unpackerr.conf", create_only=True)
+        return results
+
+    def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
+        from src.apps.stitch_helpers import restart_container, write_tracked_config
+        from src.utils.logger import write_log
+
+        results = []
+        text, links = self._render(keys)
         if not links:
             write_log("Unpackerr: no Sonarr/Radarr/Lidarr keys available yet; skipping config generation.", level="DEBUG")
             return results
 
         outcome = write_tracked_config("unpackerr", deploy_dir, "appdata/unpackerr/unpackerr.conf",
-                                       "".join(lines), results, "unpackerr.conf from selected *arr services", links)
+                                       text, results, "unpackerr.conf from selected *arr services", links)
         if outcome in ("created", "updated"):
             restart_container("unpackerr")  # it reads the file at start-up
         return results
