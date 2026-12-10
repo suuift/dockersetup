@@ -20,8 +20,27 @@ from src.modules.verify_deploy import _is_action_needed
 _PTS_ARGS = ["docker", "compose", "run", "--rm", "plextraktsync"]
 
 
-def next_steps_checklist(selected) -> list:
-    """(metadata key, text) of the Next Steps checklist for the selected services."""
+_HOMEPAGE_FILES = ("services.yaml", "widgets.yaml", "bookmarks.yaml", "docker.yaml")
+
+
+def homepage_untracked_files(deploy_dir, metadata=None) -> list:
+    """Names of the Homepage dashboard files that exist in appdata/homepage/config with no digest
+    recorded in generated_configs: written by a DockerSetup from before digests were kept (or put
+    there by hand). Setup leaves those as they are. A fresh deployment has none: every file setup
+    writes is tracked."""
+    if not deploy_dir:
+        return []
+    if metadata is None:
+        metadata = get_metadata()
+    tracked = (metadata.get("generated_configs") or {}).get("homepage") or {}
+    return [name for name in _HOMEPAGE_FILES
+            if f"appdata/homepage/config/{name}" not in tracked
+            and os.path.isfile(os.path.join(deploy_dir, "appdata", "homepage", "config", name))]
+
+
+def next_steps_checklist(selected, deploy_dir=None) -> list:
+    """(metadata key, text) of the Next Steps checklist for the selected services. `deploy_dir`
+    lets it look for state that only some deployments have (Homepage files from an older version)."""
     items = [
         ("dockge_verified", "Access Dockge to confirm all compose stacks have successfully initialized and run."),
         ("indexers_configured", "Open Prowlarr and configure your Torrent/Usenet indexers (they will sync to Sonarr/Radarr automatically)."),
@@ -38,11 +57,12 @@ def next_steps_checklist(selected) -> list:
                       "Management > Integrations (Homarr has no setting or API setup can fill in before an account exists). "
                       "Use the container names as hosts, e.g. http://sonarr:8989 with the API keys from the Sonarr/Radarr "
                       "settings (they are also in .env as SONARR_API_KEY etc.)."))
-    if "homepage" in selected:
-        items.append(("homepage_older_files", "Homepage: dashboard files (services.yaml, widgets.yaml, bookmarks.yaml, "
-                      "docker.yaml in appdata/homepage/config) written by an older DockerSetup are kept as they are and do "
-                      "not follow a changed app selection. To rebuild one, delete it and run DockerSetup again; from then "
-                      "on it is updated until you edit it."))
+    older = homepage_untracked_files(deploy_dir) if "homepage" in selected else []
+    if older:
+        items.append(("homepage_older_files", f"Homepage: {', '.join(older)} in appdata/homepage/config "
+                      "was written by an older DockerSetup and is kept as it is, so it does not follow a changed app "
+                      "selection. To rebuild it, delete it and run DockerSetup again; from then on it is updated "
+                      "until you edit it."))
     return items
 
 
@@ -999,7 +1019,7 @@ class SummaryFrame(BaseFrame):
         chk_frame = ctk.CTkFrame(scroll, fg_color=["#F2F2F2", "#2B2B2B"], corner_radius=8)
         chk_frame.pack(fill="x", padx=10, pady=5)
 
-        checklist_items = next_steps_checklist(get_metadata().get("selected_services", []))
+        checklist_items = next_steps_checklist(get_metadata().get("selected_services", []), get_deploy_dir())
 
         metadata = get_metadata()
         checklist_state = metadata.get("next_steps_checklist", {})

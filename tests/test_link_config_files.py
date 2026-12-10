@@ -281,11 +281,22 @@ def test_homarr_selected_adds_the_integrations_step_to_next_steps():
     assert "Integrations" in text and "http://sonarr:8989" in text
 
 
-def test_homepage_selected_adds_the_older_files_step_to_next_steps():
+def test_homepage_older_files_step_is_listed_only_for_untracked_files_from_before_digests(deploy):
     from src.gui.summary_frame import next_steps_checklist
-    assert "homepage_older_files" not in dict(next_steps_checklist(["sonarr"]))
-    text = dict(next_steps_checklist(["homepage"]))["homepage_older_files"]
+    _build(deploy, ["sonarr", "homepage"])  # a fresh deployment: every file setup wrote is tracked
+    assert "homepage_older_files" not in dict(next_steps_checklist(["sonarr", "homepage"], str(deploy)))
+
+    meta = get_metadata()
+    meta["generated_configs"] = {}  # an upgraded deployment: its files were written before digests
+    set_metadata(meta)
+    assert "homepage_older_files" not in dict(next_steps_checklist(["sonarr"], str(deploy)))  # no Homepage selected
+    text = dict(next_steps_checklist(["sonarr", "homepage"], str(deploy)))["homepage_older_files"]
     assert "services.yaml" in text and "delete" in text
+
+    _hp(deploy, "services.yaml").unlink()
+    _build(deploy, ["sonarr", "homepage"])  # rebuilt and tracked again (TEST_MODE keeps the other three as they are)
+    text = dict(next_steps_checklist(["sonarr", "homepage"], str(deploy)))["homepage_older_files"]
+    assert "services.yaml" not in text
 
 
 def test_homepage_file_from_an_older_version_is_kept_and_a_deleted_one_is_written_and_tracked(deploy):
