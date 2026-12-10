@@ -255,3 +255,100 @@ def test_a_fresh_takeover_guard_keeps_a_second_taker_out_of_a_stale_lock(tmp_pat
         run_lock.acquire_run_lock(str(tmp_path))
     assert json.loads(path.read_text(encoding="utf-8"))["pid"] == gone  # the stale lock was not removed
     assert guard.exists()  # the other run's guard was not touched
+
+
+def _deny_open(monkeypatch, suffix, times):
+    """Makes os.open of a path ending in `suffix` raise PermissionError `times` times (None: always),
+    as Windows does for a file another run just unlinked. Returns the list of denied paths."""
+    real_open, denied = os.open, []
+
+    def fake_open(path, *args, **kwargs):
+        if str(path).endswith(suffix) and (times is None or len(denied) < times):
+            denied.append(str(path))
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", fake_open)
+    monkeypatch.setattr(run_lock.time, "sleep", lambda _s: None)
+    return denied
+
+
+def test_a_permission_error_creating_the_lock_is_retried(tmp_path, monkeypatch):
+    denied = _deny_open(monkeypatch, run_lock.LOCK_NAME, 1)
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert len(denied) == 1
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+def test_a_permission_error_creating_the_takeover_guard_is_retried(tmp_path, other_run, monkeypatch):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    denied = _deny_open(monkeypatch, run_lock.LOCK_NAME + ".takeover", 1)
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert len(denied) == 1
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert sorted(p.name for p in tmp_path.iterdir()) == [run_lock.LOCK_NAME]
+
+
+def test_a_live_lock_still_refuses_after_a_permission_error_on_the_guard(tmp_path, other_run, monkeypatch):
+    """The race: the stale lock is taken over by the other run while this one is denied the guard; on
+    the retry the lock is live and the loser gets RunLockedError, not a PermissionError."""
+    live, gone = other_run
+    _write_lock(tmp_path, gone)
+    real_open, denied = os.open, []
+
+    def fake_open(path, *args, **kwargs):
+        if str(path).endswith(".takeover") and not denied:
+            denied.append(str(path))
+            _write_lock(tmp_path, live)  # the winner got in first
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", fake_open)
+    monkeypatch.setattr(run_lock.time, "sleep", lambda _s: None)
+    with pytest.raises(run_lock.RunLockedError):
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == live
+
+
+def test_a_lock_folder_that_stays_unwritable_gives_a_clear_error_within_the_bound(tmp_path, monkeypatch):
+    denied = _deny_open(monkeypatch, run_lock.LOCK_NAME, None)
+    with pytest.raises(run_lock.RunLockUnavailableError, match="access to it was denied") as info:
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert not isinstance(info.value, run_lock.RunLockedError)
+    assert len(denied) == 40
+    assert str(tmp_path) in str(info.value)
+
+
+def test_a_takeover_guard_that_stays_unwritable_gives_a_clear_error_within_the_bound(tmp_path, other_run, monkeypatch):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    denied = _deny_open(monkeypatch, run_lock.LOCK_NAME + ".takeover", None)
+    with pytest.raises(run_lock.RunLockUnavailableError) as info:
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert not isinstance(info.value, run_lock.RunLockedError)
+    assert len(denied) == 40
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == gone
+
+
+def test_a_lock_created_after_the_takeover_saw_it_gone_is_not_removed(tmp_path, other_run, monkeypatch):
+    """Creating a lock does not take the guard. When the taker finds the stale lock already gone, a run
+    may create its fresh lock right then; the taker must not go on to remove "the stale lock" by name."""
+    live, gone = other_run
+    _write_lock(tmp_path, gone)
+    path = tmp_path / run_lock.LOCK_NAME
+    real_lexists, calls = os.path.lexists, []
+
+    def lexists_then_a_run_creates_its_lock(p):
+        if str(p) == str(path) and not calls:
+            calls.append(p)
+            path.unlink()  # another taker removed the stale lock ...
+            result = real_lexists(p)  # ... so the check sees it gone ...
+            _write_lock(tmp_path, live)  # ... and a run creates its lock right after the check
+            return result
+        return real_lexists(p)
+
+    monkeypatch.setattr(run_lock.os.path, "lexists", lexists_then_a_run_creates_its_lock)
+    run_lock._remove_stale(str(path), str(tmp_path))
+    assert json.loads(path.read_text(encoding="utf-8"))["pid"] == live
+    assert sorted(p.name for p in tmp_path.iterdir()) == [run_lock.LOCK_NAME]

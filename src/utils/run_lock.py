@@ -30,6 +30,11 @@ class RunLockedError(RuntimeError):
     """Another DockerSetup run holds the deployment's lock."""
 
 
+class RunLockUnavailableError(RuntimeError):
+    """The lock file cannot be created because access to the deployment folder keeps being
+    denied. Not RunLockedError: no other run is involved."""
+
+
 def lock_path(deploy_dir: str) -> str:
     return os.path.join(deploy_dir, LOCK_NAME)
 
@@ -100,7 +105,9 @@ def _refused(holder: Optional[dict], deploy_dir: str, path: str) -> RunLockedErr
 def _remove_stale(path: str, deploy_dir: str) -> None:
     """Removes the stale lock `path` under the takeover guard, after checking it again. Raises
     RunLockedError when it turned out to be live meanwhile (another run took it over first).
-    Returns without removing when another run holds the guard; the caller tries again."""
+    Returns without removing when another run holds the guard; the caller tries again. Raises
+    PermissionError when the guard cannot be created: on Windows that is also what creating a
+    file another run just unlinked (handle still open) reports, so the caller retries it."""
     guard = path + _GUARD_SUFFIX
     try:
         guard_fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -115,7 +122,11 @@ def _remove_stale(path: str, deploy_dir: str) -> None:
     os.close(guard_fd)
     try:
         holder = _read_lock(path)
-        if os.path.lexists(path) and not _is_stale(path, holder):
+        if not os.path.lexists(path):
+            # Already gone. Creating a lock does not take the guard, so a run may create a fresh one
+            # right now; removing "the stale lock" here would delete that live lock.
+            return
+        if not _is_stale(path, holder):
             raise _refused(holder, deploy_dir, path)
         try:
             os.remove(path)  # stale: its process is gone
@@ -137,18 +148,32 @@ def acquire_run_lock(deploy_dir: str) -> str:
     path = lock_path(deploy_dir)
     payload = json.dumps({"pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds"),
                           "started_epoch": time.time()})
+    denied: Optional[PermissionError] = None
     for _attempt in range(40):
+        denied = None
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             holder = _read_lock(path)
             if not _is_stale(path, holder):
                 raise _refused(holder, deploy_dir, path)
-            _remove_stale(path, deploy_dir)
+            try:
+                _remove_stale(path, deploy_dir)
+            except PermissionError as e:
+                denied = e  # Windows: the guard was unlinked a moment ago; retry like FileExistsError
+                time.sleep(0.05)
+            continue
+        except PermissionError as e:
+            denied = e  # Windows: the lock was unlinked a moment ago and a handle is still open
+            time.sleep(0.05)
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(payload)
         return path
+    if denied is not None:
+        raise RunLockUnavailableError(
+            f"Could not take the lock {path}: access to it was denied on every attempt ({denied}). "
+            f"Check that {deploy_dir} is writable.") from denied
     raise RunLockedError(f"Could not take the lock {path}: it keeps being recreated by another run.")
 
 
