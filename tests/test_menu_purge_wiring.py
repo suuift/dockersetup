@@ -91,3 +91,15 @@ def test_without_the_flag_the_menu_does_not_ask_and_does_not_purge(run, monkeypa
     assert not [m for m in run["asked"] if "Delete the data" in m]
     assert not [o for o in run["order"] if isinstance(o, tuple)]
     assert (run["data"] / "jellyfin.db").exists()
+
+
+def test_the_menu_stamps_the_run_start_before_the_first_step(run, monkeypatch):
+    """Without the stamp, "written during this run" is judged against the process start."""
+    monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli"])
+    monkeypatch.setattr("src.modules.auto_configure.mark_run_start", lambda: run["order"].append("mark_run_start"))
+    monkeypatch.setattr("src.modules.preflight.run_system_preflight", lambda *a, **k: run["order"].append("system_preflight"))
+    run["answers"] = [True]
+    _main()
+    order = run["order"]
+    assert order.count("mark_run_start") == 1
+    assert order.index("mark_run_start") < order.index("system_preflight") < order.index("deploy_stacks")
