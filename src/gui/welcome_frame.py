@@ -179,7 +179,7 @@ class WelcomeFrame(BaseFrame):
             btn_reset = ctk.CTkButton(dialog, text="Full Reset (Wipe All Configs & Volumes)", fg_color="red", hover_color="#8B0000", width=360, command=on_reset)
             btn_reset.pack(pady=5)
             
-            btn_cancel = ctk.CTkButton(dialog, text="Change Directory / Cancel", fg_color="transparent", border_width=1, width=360, command=on_cancel)
+            btn_cancel = ctk.CTkButton(dialog, text="Change Directory / Cancel", fg_color="transparent", border_width=1, text_color=["gray10", "gray90"], width=360, command=on_cancel)
             btn_cancel.pack(pady=(5, 20))
         else:
             self.controller.show_services_frame(from_next=True)

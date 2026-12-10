@@ -383,3 +383,37 @@ def test_existing_deployment_dialog_offers_change_setup_update_and_the_classic_o
         ctl.run_full_reset.assert_called_once_with(str(deployed))
     finally:
         welcome.destroy()
+
+
+# ---------------------------------------------------------------------------
+# Layout: the page fills the content column and is the only page on screen
+# ---------------------------------------------------------------------------
+
+def test_the_plan_page_fills_the_content_column_and_no_other_page_stays_mapped(
+        tk_root, make_controller, deployed):
+    """The real show_plan_frame in a content column of a known size (one grid cell, weight 1, like
+    the app's main_container): the plan page takes the whole cell, the page that was on screen is
+    taken out of the grid, and the long plan text wraps inside the page instead of being clipped."""
+    ctl = make_controller({}, real_navigation=True)
+    ctl.configure(width=900, height=600)
+    ctl.grid_propagate(False)
+    ctl.grid(row=0, column=0, sticky="nsew")
+    ctl.grid_rowconfigure(0, weight=1)
+    ctl.grid_columnconfigure(0, weight=1)
+    write_setup_file_text(deployed, ["sonarr"])  # a removal: the longest plan line plus the confirm box
+    assert ctl.page_shown(ctl.deploy_frame)  # the page that has to go away
+    open_review(tk_root, ctl)
+    tk_root.update()
+    frame = ctl.plan_frame
+
+    assert set(frame.grid_info()["sticky"]) == set("nsew")
+    assert not ctl.page_shown(ctl.deploy_frame) and ctl.deploy_frame.winfo_manager() == ""
+    assert not ctl.deploy_frame.winfo_ismapped()
+    assert (frame.winfo_width(), frame.winfo_height()) == (ctl.winfo_width(), ctl.winfo_height())
+    assert frame.winfo_width() >= 850  # the cell's width, not a content-sized sliver
+    assert frame.plan_text.winfo_width() > 600 and frame.plan_text.winfo_height() > 150
+    assert frame.plan_text.cget("wrap") == "word"  # long lines wrap (and the box scrolls) instead of clipping
+    for widget in (frame.btn_apply, frame.btn_back, frame.chk_confirm_removals):
+        assert widget.winfo_ismapped() or widget.winfo_manager() == "grid"
+        assert widget.winfo_x() + widget.winfo_width() <= frame.winfo_width()
+        assert widget.winfo_y() + widget.winfo_height() <= frame.winfo_height()

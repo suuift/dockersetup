@@ -271,6 +271,9 @@ def main(argv=None):
 
     import customtkinter as ctk
     app = DockerSetupGUI()
+    # The app re-scales itself when its width changes (apply_dynamic_resize_scale), which on a
+    # scaled display grows the window again; keep it at the size set here for stable captures.
+    app.apply_dynamic_resize_scale = lambda: None
     app.geometry("1000x650+0+0")
     app.report_callback_exception = lambda t, v, tb: record_error(
         "tk callback", "".join(traceback.format_exception(t, v, tb)))
@@ -280,6 +283,10 @@ def main(argv=None):
     def page_frame():
         return {1: app.welcome_frame, 2: app.services_frame, 3: app.env_frame,
                 4: app.deploy_frame, 5: app.summary_view_frame}[app.current_page]
+
+    def app_frames():
+        return [app.welcome_frame, app.services_frame, app.env_frame, app.deploy_frame,
+                app.logs_view_frame, app.summary_view_frame, app.plan_frame]
 
     def shot(name, frame=None, window=None):
         """Screenshot the window. `frame` (default: the frame of the current
@@ -293,6 +300,10 @@ def main(argv=None):
             if not frame.winfo_ismapped():
                 raise RuntimeError(f"{type(frame).__name__} for page {app.current_page} is not on screen")
             size = grab_window(window or app, path)  # `window`: a dialog (its own top-level window)
+            notes.append(f"layout {name}: app={app.winfo_width()}x{app.winfo_height()} "
+                         f"container={app.main_container.winfo_width()}x{app.main_container.winfo_height()} "
+                         f"frame={frame.winfo_width()}x{frame.winfo_height()} at x={frame.winfo_x()} "
+                         f"mapped_frames={[type(f).__name__ for f in app_frames() if f.winfo_ismapped()]}")
             shots.append(path)
             shot_names.append(name)
             notes.append(f"screenshot {os.path.basename(path)} {size[0]}x{size[1]} page={app.current_page}")
