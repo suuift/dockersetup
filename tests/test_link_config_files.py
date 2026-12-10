@@ -200,3 +200,71 @@ def test_unpackerr_without_keys_writes_nothing(deploy, restarts):
     from src.apps.unpackerr import UnpackerrApp
     assert _stitch(UnpackerrApp(), {}, deploy) == []
     assert not _unpackerr(deploy).exists() and restarts == []
+
+
+# --- Notifiarr ---
+
+NOTIFIARR_REL = "appdata/notifiarr/notifiarr.conf"
+
+
+@pytest.fixture
+def no_account_key(monkeypatch):
+    monkeypatch.delenv("NOTIFIARR_API_KEY", raising=False)
+
+
+def _notifiarr(deploy):
+    return deploy / "appdata" / "notifiarr" / "notifiarr.conf"
+
+
+def test_notifiarr_conf_links_the_local_arr_apps(deploy, restarts, no_account_key):
+    from src.apps.notifiarr import NotifiarrApp
+    results = _stitch(NotifiarrApp(), {"sonarr": SKEY, "prowlarr": RKEY}, deploy)
+    text = _notifiarr(deploy).read_text(encoding="utf-8")
+    assert f'[[sonarr]]\n  name = "Sonarr"\n  url = "http://sonarr:8989"\n  api_key = "{SKEY}"' in text
+    assert f'[[prowlarr]]\n  name = "Prowlarr"\n  url = "http://prowlarr:9696"\n  api_key = "{RKEY}"' in text
+    assert "[[radarr]]" not in text
+    assert restarts == [("restart", "notifiarr")]
+    assert SKEY not in " ".join(results)
+    meta = get_metadata()
+    assert meta["links_created"] == ["notifiarr->sonarr", "notifiarr->prowlarr"]
+    assert meta["generated_configs"]["notifiarr"][NOTIFIARR_REL] == _digest(_notifiarr(deploy))
+
+
+def test_notifiarr_edited_conf_is_left_alone(deploy, restarts, no_account_key):
+    from src.apps.notifiarr import NotifiarrApp
+    _stitch(NotifiarrApp(), {"sonarr": SKEY}, deploy)
+    path = _notifiarr(deploy)
+    path.write_text('api_key = "my-account-key"\n' + path.read_text(encoding="utf-8"), encoding="utf-8")
+    edited = path.read_bytes()
+    restarts.clear()
+    _stitch(NotifiarrApp(), {"sonarr": SKEY, "radarr": RKEY}, deploy)
+    assert path.read_bytes() == edited and restarts == []
+
+
+def test_missing_account_key_is_an_action_item_not_a_failure(deploy, restarts, no_account_key):
+    from src.apps.notifiarr import NotifiarrApp
+    from src.modules.verify_deploy import _is_action_needed
+    _stitch(NotifiarrApp(), {"sonarr": SKEY}, deploy)
+    failures = stitch_helpers.pop_failures()
+    assert len(failures) == 1 and failures[0].startswith("notifiarr: NOTIFIARR_API_KEY not set")
+    assert "notifiarr.com/panel/account" in failures[0]
+    assert _is_action_needed(failures[0])
+
+
+def test_account_key_in_env_file_or_environment_silences_the_action_item(deploy, restarts, no_account_key, monkeypatch):
+    from src.apps.notifiarr import NotifiarrApp
+    (deploy / ".env").write_text("NOTIFIARR_API_KEY=acct-key-from-env-file\n", encoding="utf-8")
+    _stitch(NotifiarrApp(), {"sonarr": SKEY}, deploy)
+    assert stitch_helpers.pop_failures() == []
+    (deploy / ".env").unlink()
+    monkeypatch.setenv("NOTIFIARR_API_KEY", "acct-key-from-environment")
+    _stitch(NotifiarrApp(), {"sonarr": SKEY}, deploy)
+    assert stitch_helpers.pop_failures() == []
+    assert "acct-key" not in _notifiarr(deploy).read_text(encoding="utf-8")  # never copied into the conf
+
+
+def test_notifiarr_selected_adds_the_account_key_step_to_next_steps():
+    from src.gui.summary_frame import next_steps_checklist
+    assert "notifiarr_account_key" not in dict(next_steps_checklist(["sonarr"]))
+    text = dict(next_steps_checklist(["notifiarr"]))["notifiarr_account_key"]
+    assert "NOTIFIARR_API_KEY" in text and "notifiarr.com" in text
