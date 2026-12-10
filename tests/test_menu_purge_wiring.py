@@ -59,7 +59,7 @@ def test_a_confirmed_purge_runs_after_the_stacks_are_applied_and_deletes_the_dat
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli", "--purge"])
     run["answers"] = [True, True]  # remove the dropped app, then delete its data too
     _main()
-    assert [m for m in run["asked"] if "Remove them" in m] and [m for m in run["asked"] if "Delete the data" in m]
+    assert [m for m in run["asked"] if "Apply this plan" in m] and [m for m in run["asked"] if "Delete the data" in m]
     order = run["order"]
     assert ("purge", ["jellyfin"]) in order
     assert order.index("deploy_stacks") < order.index(("purge", ["jellyfin"])) < order.index("auto_stitch_services")

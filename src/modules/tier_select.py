@@ -38,7 +38,12 @@ def _checklist_for(apps, selected, title):
     return result or []
 
 
-def select_services() -> list:
+def select_services(preselected=None) -> list:
+    """The interactive service selection. `preselected` (Change setup over an existing
+    deployment: the apps its setup file lists) opens the wizard on that selection: the tier
+    question defaults to it, the Advanced checklists start from it and replace the chosen
+    categories, so an app can be taken out as well as added. Without it nothing changes:
+    Minimal or Advanced starts from the minimal set and only adds."""
     write_step("Selecting Stack Services & Tier")
     project_root = get_project_root()
     services_path = get_resource_path("services.yml")
@@ -52,23 +57,34 @@ def select_services() -> list:
         console.print("[✓] Service selections loaded from metadata", style="green")
         return metadata["selected_services"]
 
+    prefill = [str(k) for k in dict.fromkeys(preselected or []) if k]
+    minimal_available = {app.key for app in apps if app.key in MINIMAL_KEYS}
+
     # 1. Tier selection
+    tier_kwargs = {}
+    if prefill:
+        tier_kwargs["default"] = "1" if set(prefill) == minimal_available else "2"
     choice = questionary.select(
         "Choose Stack Tier Selection Mode:",
         choices=[
             questionary.Choice("Minimal (Standard Media Stack)", value="1"),
             questionary.Choice("Advanced (Custom Selection)", value="2")
-        ]
+        ],
+        **tier_kwargs
     ).ask()
 
     selected = []
 
-    # 2. Add minimal services
-    write_log("Configuring MINIMAL services:", level="DEBUG")
-    for app in apps:
-        if app.key in MINIMAL_KEYS:
-            write_log(f" + {app.key}", level="DEBUG")
-            selected.append(app.key)
+    # 2. Add minimal services (Change setup in Advanced mode starts from the saved selection)
+    if prefill and choice == "2":
+        write_log("Configuring services from the saved selection:", level="DEBUG")
+        selected.extend(prefill)
+    else:
+        write_log("Configuring MINIMAL services:", level="DEBUG")
+        for app in apps:
+            if app.key in MINIMAL_KEYS:
+                write_log(f" + {app.key}", level="DEBUG")
+                selected.append(app.key)
 
     # 3. Custom / Advanced selections
     if choice == "2":
@@ -94,6 +110,10 @@ def select_services() -> list:
 
         for cat in chosen_cats:
             cat_selection = _checklist_for(categories[cat], selected, f"Select services in {cat}:")
+            if prefill:
+                # the checklist shows the saved state, so what is unchecked here is taken out
+                in_cat = {app.key for app in categories[cat]}
+                selected = [s for s in selected if s not in in_cat]
             for s in cat_selection:
                 if s not in selected:
                     selected.append(s)
@@ -133,7 +153,8 @@ def select_services() -> list:
     # Only suggest companion recommendations if custom/advanced setup mode (Tier 2) is chosen
     if choice == "2":
         for s in selected:
-            if s in rec_map:
+            # an app that was already selected has had its add-ons offered before
+            if s in rec_map and s not in prefill:
                 for rec in rec_map[s]:
                     if rec not in selected and rec not in suggested and rec.strip():
                         suggested.append(rec)

@@ -1,4 +1,4 @@
-"""The interactive menu (option 1 over an existing deployment) asks before it removes apps.
+"""The interactive menu (option 1 over an existing deployment) shows the plan and asks before it removes apps.
 Drives main() --cli with scripted prompts; select_services() really rewrites the cached
 metadata in place, which is what hid the dropped apps from the first version of the check.
 No docker: the deploy preflight is a recorder that stops the run before anything is written.
@@ -31,7 +31,7 @@ def menu(deploy, monkeypatch):  # noqa: F811
     monkeypatch.setenv("TEST_MODE", "true")
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--cli"])
     import questionary
-    texts = iter(["1", "1", "q"])  # menu: install; existing deployment: re-run the wizard; menu: quit
+    texts = iter(["1", "1", "q"])  # menu: install; existing deployment: Change setup; menu: quit
     monkeypatch.setattr(questionary, "text", lambda *a, **k: _Ans(next(texts)))
     monkeypatch.setattr(questionary, "select", lambda *a, **k: _Ans("1"))  # tier: Minimal
     monkeypatch.setattr(dockersetup, "get_deployment_dir_interactive", lambda *a, **k: str(deploy))
@@ -61,15 +61,15 @@ def _saved(deploy):
     return get_metadata()["selected_services"]
 
 
-def test_menu_asks_before_dropping_an_app_and_declining_changes_nothing(menu, monkeypatch):
+def test_menu_asks_before_dropping_an_app_and_declining_changes_nothing(menu, monkeypatch, docker):
     monkeypatch.delenv("DS_HEADLESS", raising=False)
     _main()
-    assert len(menu["asked"]) == 1 and "Remove them" in menu["asked"][0]
+    assert len(menu["asked"]) == 1 and "Apply this plan" in menu["asked"][0]
     assert menu["preflight"] == 0  # nothing went on after the decline
     assert _saved(menu["deploy"]) == ["sonarr", "radarr", "jellyfin"]
 
 
-def test_menu_goes_on_after_a_yes(menu, monkeypatch):
+def test_menu_goes_on_after_a_yes(menu, monkeypatch, docker):
     monkeypatch.delenv("DS_HEADLESS", raising=False)
     menu["answer"] = True
     _main()
@@ -77,7 +77,7 @@ def test_menu_goes_on_after_a_yes(menu, monkeypatch):
     assert "jellyfin" not in _saved(menu["deploy"])
 
 
-def test_headless_menu_never_prompts(menu, monkeypatch):
+def test_headless_menu_never_prompts(menu, monkeypatch, docker):
     """DS_HEADLESS keeps today's behaviour: no prompt, the run goes on (safe_confirm would answer no)."""
     monkeypatch.setenv("DS_HEADLESS", "true")
     from src.utils.state import get_metadata, set_metadata
@@ -98,5 +98,5 @@ def test_a_full_reset_is_not_a_removal(menu, monkeypatch, docker):  # noqa: F811
     monkeypatch.setattr(questionary, "text", lambda *a, **k: _Ans(next(texts)))
     menu["answer"] = True  # the reset confirmation itself
     _main()
-    # one prompt: the reset confirmation; none about removed apps
-    assert [m for m in menu["asked"] if "Remove them" in m] == []
+    # one prompt: the reset confirmation; none about a plan
+    assert [m for m in menu["asked"] if "Apply this plan" in m] == []

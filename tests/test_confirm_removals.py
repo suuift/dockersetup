@@ -1,7 +1,6 @@
 """Build-order step 7 of the apply design: confirm before applying. `--config` over an
 existing deployment applies additions and changes without a prompt, but refuses to remove
-apps unless `--yes` is given. The interactive menu lists the dropped apps and asks first;
-declining restores the previous selection. No docker, no prompts: `_run_answer` is a recorder.
+apps unless `--yes` is given (the interactive menu shows the plan and asks: tests/test_menu_plan.py). No docker, no prompts: `_run_answer` is a recorder.
 """
 import json
 import sys
@@ -184,55 +183,3 @@ def test_config_without_removals_applies_without_yes(deploy, monkeypatch, applie
     monkeypatch.setattr(sys, "argv", ["dockersetup.py", "--config", "x"])
     assert dockersetup.run_unattended(_config(deploy, ["sonarr", "radarr", "bazarr"]), ".") == 0
     assert len(applied) == 1
-
-
-# --- the interactive menu ----------------------------------------------------------------------
-
-def _select(deploy, services):
-    md = json.loads((deploy / ".metadata.json").read_text(encoding="utf-8"))
-    md["selected_services"] = list(services)
-    (deploy / ".metadata.json").write_text(json.dumps(md), encoding="utf-8")
-    from src.utils.state import clear_metadata_cache
-    clear_metadata_cache()
-
-
-def _asked():
-    asked = []
-    return asked, lambda message: asked.append(message) or True
-
-
-def test_menu_asks_nothing_when_no_app_was_dropped(deploy):
-    _select(deploy, ["sonarr", "radarr", "bazarr"])
-    asked, yes = _asked()
-    assert dockersetup.confirm_removed_services(["sonarr", "radarr"], confirm=yes, out=lambda l: None) is True
-    assert asked == []
-
-
-def test_menu_lists_the_dropped_apps_and_goes_on_when_confirmed(deploy):
-    _select(deploy, ["sonarr"])
-    asked, yes = _asked()
-    out, sink = _lines()
-    assert dockersetup.confirm_removed_services(["sonarr", "radarr"], confirm=yes, out=sink) is True
-    assert len(asked) == 1 and "radarr" in "\n".join(out)
-    from src.utils.state import get_metadata
-    assert get_metadata()["selected_services"] == ["sonarr"]
-
-
-def test_menu_decline_restores_the_previous_selection(deploy):
-    _select(deploy, ["sonarr"])
-    assert dockersetup.confirm_removed_services(["sonarr", "radarr"], confirm=lambda m: False,
-                                                out=lambda l: None) is False
-    from src.utils.state import get_metadata
-    assert get_metadata()["selected_services"] == ["sonarr", "radarr"]
-    on_disk = json.loads((deploy / ".metadata.json").read_text(encoding="utf-8"))
-    assert on_disk["selected_services"] == ["sonarr", "radarr"] and on_disk["managed_by"] == "dockersetup"
-
-
-def test_menu_does_not_count_a_database_an_app_needs(deploy):
-    from src.apps.loader import load_apps
-    from src.utils.dependency_resolver import POSTGRES_KEY
-    needs_db = next(k for k, a in load_apps().items() if a.required_database_type == "postgres")
-    _select(deploy, [needs_db])
-    asked, yes = _asked()
-    assert dockersetup.confirm_removed_services([needs_db, POSTGRES_KEY], confirm=yes, out=lambda l: None) is True
-    assert asked == []

@@ -352,21 +352,6 @@ def purge_allowed(answer, assume_yes: bool, out=None):
     return True, keys
 
 
-def _dropped_services(previous) -> list:
-    """Apps that were selected before (`previous`) and are no longer; a database an app
-    needs is added later by the run itself, so it is not dropped."""
-    from src.utils.state import get_metadata
-    previous = [str(s) for s in (previous or [])]
-    now = list(get_metadata().get("selected_services") or [])
-    try:
-        from src.apps.loader import load_apps
-        from src.utils.dependency_resolver import resolve_database_dependencies
-        now, _ = resolve_database_dependencies(now, load_apps())
-    except Exception as e:
-        write_log(f"Could not resolve database dependencies for the removal check: {str(e)}", level="WARN")
-    return [s for s in previous if s not in now]
-
-
 def confirm_purge(dropped, confirm=None, out=None) -> list:
     """Menu [1] with --purge, after the removal itself was confirmed: asks separately whether
     the data of the removed apps is deleted too (default no). Returns the apps to purge:
@@ -401,24 +386,84 @@ def _purge_removed_data(d_dir: str, keys) -> bool:
     return not failed
 
 
-def confirm_removed_services(previous, confirm=None, out=None) -> bool:
-    """Menu [1] over an existing deployment: after the service selection, lists the apps
-    that were selected before and no longer are, and asks before anything is applied.
-    Declining puts the previous selection back and returns False. Nothing is asked
-    when no app was dropped."""
+def adopt_setup_file(desired, d_dir: str, plan) -> None:
+    """After the plan was confirmed: makes the saved selection and the non-secret settings say
+    what the plan said, before the run reads them. The selection and the seed choice go to
+    .metadata.json; each setting the plan changes is written to .env (the setup file wins,
+    as the plan showed). Secrets are never in the setup file, so they are not touched."""
+    from src.modules.env_wizard import read_env_file
+    from src.modules.plan import CHANGE_SETTING, desired_env_values
+    from src.utils.state import get_metadata, set_env_var, set_metadata
+
+    metadata = get_metadata()
+    metadata["selected_services"] = list(dict.fromkeys(desired.selected_services))
+    if desired.flags.seed_opt_in is not None:
+        metadata["seed_opt_in"] = bool(desired.flags.seed_opt_in)
+    set_metadata(metadata)
+
+    env_path = resolve_path_slash(os.path.join(d_dir, ".env"))
+    changing = {c.target for c in plan.of_kind(CHANGE_SETTING)}
+    have = read_env_file(env_path)
+    for key, value in desired_env_values(desired).items():
+        if key in changing and have.get(key) != value:
+            set_env_var(key, value, file_path=env_path)
+
+
+def review_existing_deployment(mode: str, d_dir: str, confirm=None, out=None):
+    """Menu [1] over an existing deployment: Change setup (`mode` "change": the wizard opens on
+    the apps <deploy>/dockersetup.yml lists) or Update apps (`mode` "update": the file as it is),
+    then the plan, then one confirmation. The plan is worked out from the deployment as it is
+    before anything is saved. Returns the apps whose data --purge deletes ([] for none), or None
+    when the run must not go on (declined, or the state could not be read); a decline leaves
+    the saved selection as it was. On yes, the saved selection and settings take the plan's."""
+    import copy
+    from src.modules.answer_file import load_desired_answer
+    from src.modules.current_state import snapshot
+    from src.modules.plan import REMOVE_SERVICE, format_plan, make_plan
     from src.utils.state import get_metadata, set_metadata
+
     out = out or (lambda line: console.print(line, markup=False))
-    confirm = confirm or (lambda message: safe_confirm(message, default=False))
-    previous = [str(s) for s in (previous or [])]
-    dropped = _dropped_services(previous)
-    if not dropped:
-        return True
-    out("These apps are no longer selected and will be removed: " + ", ".join(dropped)
-        + ". Their containers are stopped; their data folders are kept.")
-    if confirm("Remove them and apply the changes?"):
-        return True
-    set_metadata({**get_metadata(), "selected_services": previous})
-    return False
+    confirm = confirm or (lambda message, default=True: safe_confirm(message, default=default))
+    deploy_dir = resolve_path_slash(d_dir)
+    try:
+        desired, note = load_desired_answer(deploy_dir)
+    except ValueError as e:
+        out(f"[!] {str(e)}")
+        return None
+    if note:
+        out(f"[i] {note}")
+    before = snapshot(deploy_dir, containers=True, links=True)
+    if before.metadata_error:
+        out(f"[!] {before.metadata_error}. Fix or restore {deploy_dir}/.metadata.json (see --restore-config).")
+        return None
+
+    previous = copy.deepcopy(get_metadata())
+    if mode == "change":
+        from src.modules.tier_select import select_services
+        chosen = select_services(preselected=desired.selected_services)
+        desired = desired.model_copy(update={"selected_services": list(chosen)})
+        if not desired.selected_services:
+            out("[!] No app is selected. Nothing was changed.")
+            set_metadata(previous)
+            return None
+
+    plan = make_plan(desired, before, purge=purge_requested())
+    out("The plan:")
+    for line in format_plan(plan):
+        out("  " + line)
+    removed = [c.target for c in plan.of_kind(REMOVE_SERVICE)]
+    if removed:
+        go = confirm("Apply this plan? The apps to remove are stopped; their data is kept.", default=False)
+    elif plan.has_changes:
+        go = confirm("Apply this plan?", default=True)
+    else:
+        go = confirm("Nothing to change. Run anyway (it re-checks the stacks, the links and the health)?", default=True)
+    if not go:
+        set_metadata(previous)
+        return None
+    purge = confirm_purge(removed) if purge_requested() and removed else []
+    adopt_setup_file(desired, deploy_dir, plan)
+    return purge
 
 
 def run_unattended(config_path: str, project_root: str) -> int:
@@ -767,6 +812,7 @@ def main():
                 # Smart Reconfigure / Upgrade menu
                 metadata = get_metadata()
                 os.environ["SKIP_SELECTION"] = "false"
+                existing_mode = None  # "change" / "update": an existing deployment goes through the plan
 
                 if metadata.get("selected_services"):
                     write_step(f"Existing Deployment Detected at {d_dir}", level="WARN")
@@ -781,17 +827,16 @@ def main():
 
                     if os.getenv("DS_HEADLESS") != "true":
                         console.print("What would you like to do?")
-                        console.print("[1] Add / Remove Services (Re-run Wizard)")
-                        upgrade_label = "[2] Upgrade Templates (NEW UPDATES AVAILABLE!) [default]" if needs_upgrade else "[2] Re-generate Stacks (Upgrade Templates) [default]"
+                        console.print("[1] Change setup (pick apps, review the plan, then apply)")
+                        upgrade_label = "[2] Update apps (NEW TEMPLATES AVAILABLE!): apply dockersetup.yml after a plan [default]" if needs_upgrade else "[2] Update apps: apply dockersetup.yml after a plan [default]"
                         upgrade_style = "green" if needs_upgrade else "white"
                         console.print(upgrade_label, style=upgrade_style)
                         console.print("[3] Full Reset (Wipe selection/config and start fresh)")
                         console.print("[4] Cancel")
                         
                         sub_choice = normalize_existing_deploy_choice(questionary.text("Select an option (Enter = 2):").ask())
-                        if sub_choice == "2":
-                            os.environ["SKIP_SELECTION"] = "true"
-                            console.print("[UPGRADE] Regenerating stacks with latest templates...", style="cyan")
+                        if sub_choice in ("1", "2"):
+                            existing_mode = "change" if sub_choice == "1" else "update"
                         elif sub_choice == "3":
                             console.print("\n[bold red][!] WARNING: A Full Reset will completely destroy all active containers,[/bold red]")
                             console.print("[bold red]    remove docker volumes, and delete all configuration folders (appdata) under:[/bold red]")
@@ -886,7 +931,9 @@ def main():
                             else:
                                 console.print("[i] Reset cancelled. No containers or configurations were modified.", style="yellow")
                                 continue
-                        elif sub_choice == "4":
+                        else:
+                            if sub_choice != "4":
+                                console.print(f"[!] '{sub_choice}' is not one of the options. Nothing was changed.", style="yellow")
                             continue
                     else:
                         os.environ["SKIP_SELECTION"] = "true"
@@ -912,16 +959,16 @@ def main():
                     from src.modules.answer_file import write_setup_file
 
                     run_system_preflight()
-                    # A copy: select_services() rewrites the cached metadata (and this list) in place.
-                    previous_selection = list(metadata.get("selected_services") or [])
-                    select_services()
-                    if os.getenv("DS_HEADLESS") != "true" and not confirm_removed_services(previous_selection):
-                        console.print("[i] Cancelled. Nothing was changed.", style="yellow")
-                        continue
-                    # --purge: the data of the removed apps goes only after a second, separate confirmation.
                     purge_keys = []
-                    if purge_requested() and os.getenv("DS_HEADLESS") != "true":
-                        purge_keys = confirm_purge(_dropped_services(previous_selection))
+                    if existing_mode:
+                        # Change setup / Update apps: the plan, one confirmation, then the usual run.
+                        # --purge asks for the data of the removed apps separately, inside the review.
+                        purge_keys = review_existing_deployment(existing_mode, d_dir)
+                        if purge_keys is None:
+                            console.print("[i] Cancelled. Nothing was changed.", style="yellow")
+                            continue
+                        os.environ["SKIP_SELECTION"] = "true"  # the selection was settled by the plan
+                    select_services()
                     if not run_deploy_preflight():
                         # If user declined due to port conflicts
                         continue

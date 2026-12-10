@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import dockersetup
+from tests.scripted_docker import docker  # noqa: F401  (fixture: no real docker)
 
 TEST_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SANDBOX = os.path.join(TEST_PROJECT_ROOT, "testing_sandbox_defaults")
@@ -157,9 +158,9 @@ def test_resume_argv_keeps_defaults_and_config(monkeypatch, tmp_path):
     assert argv[-1] == "--resumed"
 
 
-def test_main_menu_enter_on_an_existing_deployment_runs_the_upgrade(monkeypatch):
+def test_main_menu_enter_on_an_existing_deployment_runs_the_update(monkeypatch, docker):
     """Drive main(): option 1, then a bare Enter at the existing-deployment menu.
-    The upgrade path sets SKIP_SELECTION and starts the pipeline."""
+    The Update path shows its plan, asks once, sets SKIP_SELECTION and starts the pipeline."""
     from src.utils.state import get_metadata, set_metadata
     md = get_metadata()
     md["selected_services"] = ["sonarr"]
@@ -171,12 +172,16 @@ def test_main_menu_enter_on_an_existing_deployment_runs_the_upgrade(monkeypatch)
     answers = iter(["1", "", "q"])
     monkeypatch.setattr(dockersetup.questionary, "text",
                         lambda *a, **k: MagicMock(ask=lambda: next(answers)))
+    asked = []
+    monkeypatch.setattr(dockersetup, "safe_confirm", lambda message, default=True: asked.append(message) or True)
     seen = []
 
     def stop_here():
         seen.append(os.environ.get("SKIP_SELECTION"))
         raise RuntimeError("stop after the first pipeline step")
 
-    monkeypatch.setattr("src.modules.preflight.run_system_preflight", stop_here)
+    monkeypatch.setattr("src.modules.preflight.run_system_preflight", lambda *a, **k: True)
+    monkeypatch.setattr("src.modules.deploy_preflight.run_deploy_preflight", stop_here)  # after the plan
     dockersetup.main()
     assert seen == ["true"]
+    assert len(asked) == 1 and "plan" in asked[0].lower()
