@@ -123,6 +123,22 @@ def test_the_menu_frees_the_lock_when_the_run_ends(menu, monkeypatch, docker):  
     assert not (menu["deploy"] / ".dockersetup.lock").exists()
 
 
+def test_the_menu_frees_the_lock_when_the_log_setup_raises(menu, monkeypatch, docker):  # noqa: F811
+    """set_log_path runs right after the lock is taken; if it raises, the next run must not be locked out."""
+    monkeypatch.delenv("DS_HEADLESS", raising=False)
+    menu["answer"] = True
+
+    def boom(_d_dir):
+        raise OSError("log folder is not writable")
+
+    monkeypatch.setattr(dockersetup, "set_log_path", boom)
+    _main()
+    assert menu["preflight"] == 0  # the run never got going
+    assert not (menu["deploy"] / ".dockersetup.lock").exists()
+    run_lock.acquire_run_lock(str(menu["deploy"]))  # a second run can take the lock
+    run_lock.release_run_lock(str(menu["deploy"]))
+
+
 def test_a_run_that_takes_over_between_the_stale_check_and_the_removal_keeps_its_lock(tmp_path, other_run, monkeypatch):
     """Two runs see the same stale lock. The first one takes it over after the second one judged it
     stale; the second must look again before removing and refuse, not delete the live lock."""

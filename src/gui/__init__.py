@@ -981,23 +981,31 @@ class DockerSetupGUI(ctk.CTk):
             messagebox.showerror("Another Run Is Active", str(e))
             return
 
-        from src.apps.stitch_helpers import set_seed_opt_in
-        set_seed_opt_in(get_metadata().get("seed_opt_in", True))
+        # The worker frees the lock when it ends. Until it has started, anything that raises here
+        # would leave the lock behind and lock the next deploy out, so it is released on the way out.
+        try:
+            from src.apps.stitch_helpers import set_seed_opt_in
+            set_seed_opt_in(get_metadata().get("seed_opt_in", True))
 
-        if hasattr(self, "deploy_frame"):
-            self.deploy_frame.btn_start_deploy.configure(state="disabled", text="Deploying...")
-            self.deploy_frame.log_text.delete("1.0", tk.END)
-            self.deploy_frame.show_cancel_button(True)
+            if hasattr(self, "deploy_frame"):
+                self.deploy_frame.btn_start_deploy.configure(state="disabled", text="Deploying...")
+                self.deploy_frame.log_text.delete("1.0", tk.END)
+                self.deploy_frame.show_cancel_button(True)
 
-        self.deployment_active = True
-        self.deployment_cancel_requested = False
-        # Read Tk variables on the UI thread; the worker must not touch Tk.
-        self._deploy_verbose = bool(self.verbose_logging_var.get())
-        self.update_navigation_buttons()
+            self.deployment_active = True
+            self.deployment_cancel_requested = False
+            # Read Tk variables on the UI thread; the worker must not touch Tk.
+            self._deploy_verbose = bool(self.verbose_logging_var.get())
+            self.update_navigation_buttons()
 
-        t = threading.Thread(target=self.deployment_worker)
-        t.daemon = True
-        t.start()
+            t = threading.Thread(target=self.deployment_worker)
+            t.daemon = True
+            t.start()
+        except BaseException:
+            self.deployment_active = False
+            from src.utils.run_lock import release_run_lock
+            release_run_lock(os.path.normpath(get_deploy_dir()))
+            raise
 
     def request_deployment_cancel(self):
         """Called from the UI thread (Cancel button). Sets a flag the worker

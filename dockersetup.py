@@ -979,11 +979,11 @@ def main():
 
                 if not lock_or_report(d_dir):
                     continue  # another run is applying to this folder
-                set_log_path(d_dir)
-                write_log(f"Initializing install at {d_dir}...", level="INFO", clear=True)
-
                 failed = False
                 try:
+                    # Inside the try: if these raise, the lock is still released and the next run is not locked out.
+                    set_log_path(d_dir)
+                    write_log(f"Initializing install at {d_dir}...", level="INFO", clear=True)
                     # Run linear modules loaded locally for lazy execution optimization
                     from src.modules.preflight import run_system_preflight
                     from src.modules.deploy_preflight import run_deploy_preflight
