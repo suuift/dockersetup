@@ -570,14 +570,30 @@ def _apply_answer_locked(answer, keep_saved_choices: bool = False, purge=()) -> 
         return 1
 
 
+def _print_plan_for(answer) -> None:
+    """A headless run (--defaults) over an existing deployment: the plan, from its files only
+    (no docker, no app calls), so the log says what the run is about to do. Never stops a run."""
+    try:
+        from src.modules.current_state import snapshot
+        from src.modules.plan import format_plan, make_plan
+        state = snapshot(resolve_path_slash(answer.deploy_dir))
+        if state.deployed and not state.metadata_error:
+            console.print("The plan:", style="cyan")
+            for line in format_plan(make_plan(answer, state, purge=purge_requested())):
+                console.print("  " + line, markup=False)
+    except Exception as e:
+        write_log(f"Could not print the plan: {str(e)}", level="WARN")
+
+
 def run_defaults(project_root: str) -> int:
-    """--defaults: the recommended path with zero prompts. Deploys the minimal
-    (recommended) service preset into the default deployment folder with every
-    detectable value (timezone, PUID/PGID, free ports) and every default
-    accepted, and generated secrets. Over an existing deployment it keeps the
-    services already selected (an upgrade) instead of resetting the selection.
-    Returns the same exit code as --config."""
-    from src.modules.answer_file import build_defaults_answer
+    """--defaults: the zero-prompt path. Over a deployment that has <deploy>/dockersetup.yml
+    it applies that file (what the last run recorded, plus the user's edits); a deployment
+    from before the file existed keeps the services it has saved (until its first run writes
+    the file); a fresh folder gets the recommended (minimal) preset with every detectable value
+    (timezone, PUID/PGID, free ports) and default accepted, and generated secrets. Always through
+    the plan and the removals/purge gates, like --config. Returns the same exit code as --config."""
+    from src.modules.answer_file import (build_defaults_answer, load_answer_file, setup_file_path,
+                                         validate_selected_services)
     from src.utils.state import get_metadata
 
     os.environ["DS_HEADLESS"] = "true"  # non-interactive: no prompts, no "Press Enter" on exit
@@ -591,13 +607,24 @@ def run_defaults(project_root: str) -> int:
     os.environ["DEPLOY_DIR"] = d_dir
 
     existing = get_metadata().get("selected_services") or None
-    if existing:
-        console.print(f"[i] Existing deployment found at {d_dir}: upgrading with its current {len(existing)} service(s).", style="cyan")
+    setup_path = setup_file_path(resolve_path_slash(d_dir))
     try:
-        answer = build_defaults_answer(d_dir, existing_services=existing)
+        if os.path.isfile(setup_path):
+            answer = load_answer_file(setup_path)
+            validate_selected_services(answer)
+            # The folder the run was started for, not the one the file was written in (it may have moved).
+            answer = answer.model_copy(update={"deploy_dir": d_dir})
+            console.print(f"[i] Applying {setup_path}.", style="cyan")
+            existing = existing or answer.selected_services
+        else:
+            if existing:
+                console.print(f"[i] Existing deployment found at {d_dir} without a dockersetup.yml: "
+                              f"keeping its current {len(existing)} service(s).", style="cyan")
+            answer = build_defaults_answer(d_dir, existing_services=existing)
     except ValueError as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
+    _print_plan_for(answer)
     # Without readable saved services (a lost or corrupt .metadata.json) the preset would
     # stop the stacks already on disk: that needs --yes like a --config removal.
     purge_ok, purge = purge_allowed(answer, assume_yes="--yes" in sys.argv)
