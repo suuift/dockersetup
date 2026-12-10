@@ -35,8 +35,10 @@ def configure_logging():
     global _file_handler, _custom_log_path
     
     # Remove existing handlers to avoid duplicates
+    # Close them too: a FileHandler left open keeps setup.log locked on Windows (no rename/delete).
     for handler in list(_logger.handlers):
         _logger.removeHandler(handler)
+        handler.close()
         
     log_path = get_log_path()
     base_path = os.path.dirname(log_path)
@@ -60,6 +62,29 @@ def configure_logging():
     gui_handler = GuiLogHandler()
     gui_handler.setFormatter(logging.Formatter('[%(asctime)s] [%(levelname)s] %(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
     _logger.addHandler(gui_handler)
+
+def rotate_log(log_dir: str):
+    """Keep the previous run's setup.log as setup.old.log (replacing an older one) when it has data.
+
+    Call it before set_log_path(): an open FileHandler locks the file on Windows, so a rename after
+    the handler opened it fails. A handler this process already has on that file is closed first.
+    A failed rename leaves setup.log as it is, so the old lines are appended to, not lost."""
+    global _file_handler
+    log_path = os.path.abspath(os.path.join(log_dir, "setup.log"))
+    for handler in list(_logger.handlers):
+        if isinstance(handler, logging.FileHandler) and os.path.abspath(handler.baseFilename) == log_path:
+            _logger.removeHandler(handler)
+            handler.close()
+            if handler is _file_handler:
+                _file_handler = None
+    old_log_path = os.path.join(os.path.dirname(log_path), "setup.old.log")
+    try:
+        if os.path.isfile(log_path) and os.path.getsize(log_path) > 0:
+            if os.path.exists(old_log_path):
+                os.remove(old_log_path)
+            os.rename(log_path, old_log_path)
+    except OSError:
+        pass
 
 def set_log_path(path: str):
     global _custom_log_path

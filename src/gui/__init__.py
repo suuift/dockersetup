@@ -39,7 +39,7 @@ except Exception:
     pass
 
 from src.utils.paths import get_project_root, get_deploy_dir, get_resource_path, get_clean_env
-from src.utils.logger import set_log_path, write_log
+from src.utils.logger import rotate_log, set_log_path, write_log
 from src.utils.state import get_metadata, set_metadata, save_env_vars
 from src.utils.yaml_parser import get_yaml_content, get_registry_list
 from src.utils.updater import VERSION
@@ -425,25 +425,10 @@ class DockerSetupGUI(ctk.CTk):
         # Initialize default log path on startup
         initial_deploy = get_deploy_dir()
         log_dir = os.path.join(initial_deploy, "logs")
+        # Rotate setup.log on startup if it's > 0 bytes. Must happen before set_log_path opens it:
+        # an open handler locks the file on Windows and the rename would fail.
+        rotate_log(log_dir)
         set_log_path(log_dir)
-        
-        # Rotate setup.log on startup if it's > 0 bytes
-        log_path = os.path.join(log_dir, "setup.log")
-        old_log_path = os.path.join(log_dir, "setup.old.log")
-        if os.path.exists(log_path) and os.path.getsize(log_path) > 0:
-            try:
-                if os.path.exists(old_log_path):
-                    os.remove(old_log_path)
-                os.rename(log_path, old_log_path)
-            except Exception:
-                pass
-        
-        try:
-            os.makedirs(log_dir, exist_ok=True)
-            with open(log_path, "w", encoding="utf-8") as f:
-                f.write("")
-        except Exception:
-            pass
         
         # Initialize Sidebar button states
         self.update_navigation_buttons()
