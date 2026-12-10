@@ -2,6 +2,8 @@
 requests session and REST invoker, no network, no docker)."""
 import pytest
 
+from src.modules.verify_deploy import _is_action_needed
+
 from src.apps import stitch_helpers
 from src.apps.autobrr import AutobrrApp
 from src.utils.state import get_metadata, set_metadata
@@ -132,7 +134,7 @@ def test_account_with_other_credentials_is_an_action_item_and_nothing_is_created
     _run(deploy, rest)
     failures = stitch_helpers.pop_failures()
     assert rest.clients == [] and len(failures) == 1
-    assert "other credentials" in failures[0] and "Http-Pass" not in failures[0]
+    assert _is_action_needed(failures[0]) and "Http-Pass" not in failures[0]
     assert not get_metadata().get("links_created")
 
 

@@ -78,6 +78,10 @@ _ACTION_NEEDED_MARKERS = [
     # Free public indexer sites change domains/go down constantly - a failed
     # seed is an external-site condition, not a deployment defect.
     "failed to seed free indexer",
+    # autobrr / Cleanuparr keep their own login: when the account already has other
+    # credentials the user adds the clients themselves (src/apps/autobrr.py, cleanuparr.py).
+    "autobrr: an account with other credentials",
+    "cleanuparr: an account with other credentials",
 ]
 
 

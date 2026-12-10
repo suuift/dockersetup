@@ -192,7 +192,7 @@ def link_left_alone(link: str, results: list) -> bool:
 # Apps whose links live in a config file setup writes, not in the other app. Their
 # links_created entries ("recyclarr->sonarr") are not download clients or Prowlarr
 # applications, so the link probe (current_state) leaves them out.
-CONFIG_FILE_LINK_SOURCES = ("recyclarr", "unpackerr", "notifiarr", "homepage", "cross-seed", "autobrr")
+CONFIG_FILE_LINK_SOURCES = ("recyclarr", "unpackerr", "notifiarr", "homepage", "cross-seed", "autobrr", "cleanuparr")
 
 
 def _tracked_metadata(deploy_dir: str):

@@ -5,7 +5,6 @@ creation, the shared quality-profile resolver, recyclarr config generation,
 (autobrr/cleanuparr/cross-seed).
 """
 import os
-import json
 import pytest
 from unittest.mock import MagicMock
 
@@ -15,7 +14,6 @@ from src.apps.plex import PlexApp
 from src.apps.jellyfin import JellyfinApp
 from src.apps.recyclarr import RecyclarrApp
 from src.apps.autobrr import AutobrrApp
-from src.apps.cleanuparr import CleanuparrApp
 from src.apps.cross_seed import CrossSeedApp
 from src.apps.sonarr import SonarrApp
 from src.apps.radarr import RadarrApp
@@ -284,26 +282,6 @@ def test_autobrr_generates_config(tmp_path):
     config_path = tmp_path / "appdata" / "autobrr" / "config.toml"
     assert config_path.exists()
     assert results
-
-
-def test_cleanuparr_generates_config(tmp_path):
-    app = CleanuparrApp()
-    results = app.run_stitching({"sonarr": "skey", "radarr": "rkey"}, str(tmp_path), MagicMock())
-    config_path = tmp_path / "appdata" / "cleanuparr" / "config.json"
-    assert config_path.exists()
-    data = json.loads(config_path.read_text(encoding="utf-8"))
-    assert data["_generated_by"] == "dockersetup"
-    assert len(data["arrInstances"]) == 2
-    assert results
-
-
-def test_cleanuparr_respects_existing_user_config(tmp_path):
-    config_dir = tmp_path / "appdata" / "cleanuparr"
-    config_dir.mkdir(parents=True)
-    (config_dir / "config.json").write_text(json.dumps({"hand_written": True}), encoding="utf-8")
-    app = CleanuparrApp()
-    results = app.run_stitching({"sonarr": "skey"}, str(tmp_path), MagicMock())
-    assert results == []
 
 
 def test_cross_seed_generates_config(tmp_path, monkeypatch):
