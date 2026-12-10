@@ -24,6 +24,7 @@ class FakeCleanuparr:
     account = None      # (user, password) once created
     completed = False
     two_factor = False
+    account_conflict = False  # setup/account answers 409: an account exists, setup was never completed
     posts = []
 
     def get(self, url, **kw):
@@ -34,6 +35,8 @@ class FakeCleanuparr:
         cls = type(self)
         cls.posts.append(url.rsplit("/api/", 1)[1])
         if url.endswith("/auth/setup/account"):
+            if cls.account_conflict:
+                return Resp(409)
             cls.account = (json["username"], json["password"])
             return Resp(201)
         if url.endswith("/auth/setup/complete"):
@@ -87,6 +90,7 @@ def deploy(tmp_path, monkeypatch):
     FakeCleanuparr.account = None
     FakeCleanuparr.completed = False
     FakeCleanuparr.two_factor = False
+    FakeCleanuparr.account_conflict = False
     FakeCleanuparr.posts = []
     monkeypatch.setattr("requests.Session", FakeCleanuparr)
     set_metadata({"selected_services": ["cleanuparr", "qbittorrent", "sonarr", "radarr", "lidarr"]})
@@ -171,6 +175,27 @@ def test_account_with_other_credentials_is_an_action_item(deploy):
     failures = stitch_helpers.pop_failures()
     assert rest.calls == [] and len(failures) == 1 and _is_action_needed(failures[0])
     assert "Http-Pass" not in failures[0]
+
+
+def test_an_account_whose_setup_is_unfinished_is_not_completed_and_is_an_action_item(deploy):
+    FakeCleanuparr.account_conflict = True  # setup/account answers 409
+    rest = FakeRest()
+    results = _run(deploy, rest)
+    failures = stitch_helpers.pop_failures()
+    assert "auth/setup/complete" not in FakeCleanuparr.posts and not FakeCleanuparr.completed
+    assert rest.calls == [] and not results
+    assert len(failures) == 1 and _is_action_needed(failures[0]) and "Http-Pass" not in failures[0]
+    assert not get_metadata().get("links_created")
+
+
+def test_an_account_with_two_factor_login_is_not_linked_and_says_why(deploy):
+    FakeCleanuparr.account, FakeCleanuparr.completed, FakeCleanuparr.two_factor = ("admin", "Http-Pass"), True, True
+    rest = FakeRest()
+    results = _run(deploy, rest)
+    failures = stitch_helpers.pop_failures()
+    assert rest.calls == [] and not results
+    assert len(failures) == 1 and "two-factor" in failures[0] and "Http-Pass" not in failures[0]
+    assert not get_metadata().get("links_created")
 
 
 def test_probe_ignores_cleanuparr_links():

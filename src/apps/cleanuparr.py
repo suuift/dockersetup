@@ -80,11 +80,19 @@ class CleanuparrApp(BaseApp):
             session = requests.Session()
             status = session.get(f"{base}/auth/status", timeout=10).json()
             if not self._field(status, "setupCompleted"):
-                for step, body in (("setup/account", {"username": username, "password": password}),
-                                   ("setup/complete", {})):
-                    res = session.post(f"{base}/auth/{step}", json=body, timeout=10)
-                    if res.status_code >= 400 and res.status_code != 409:
-                        raise RuntimeError(f"{step} answered {res.status_code}")
+                res = session.post(f"{base}/auth/setup/account",
+                                   json={"username": username, "password": password}, timeout=10)
+                if res.status_code == 409:
+                    # An account exists but its setup was never completed: it is not ours to finish.
+                    record_failure("cleanuparr: its account setup is not finished and an account already exists, so "
+                                   "it was not linked. Open Cleanuparr, finish its setup, then add the download "
+                                   "client and *arr apps in its settings.")
+                    return results
+                if res.status_code >= 400:
+                    raise RuntimeError(f"setup/account answered {res.status_code}")
+                res = session.post(f"{base}/auth/setup/complete", json={}, timeout=10)
+                if res.status_code >= 400 and res.status_code != 409:
+                    raise RuntimeError(f"setup/complete answered {res.status_code}")
                 results.append("Created the Cleanuparr account from HTTP_USERNAME / HTTP_PASSWORD")
             login = session.post(f"{base}/auth/login", json={"username": username, "password": password}, timeout=10)
             if login.status_code < 400:

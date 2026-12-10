@@ -82,6 +82,8 @@ _ACTION_NEEDED_MARKERS = [
     # credentials the user adds the clients themselves (src/apps/autobrr.py, cleanuparr.py).
     "autobrr: an account with other credentials",
     "cleanuparr: an account with other credentials",
+    # Cleanuparr: an account exists but its setup was never completed; the user finishes it.
+    "cleanuparr: its account setup is not finished",
 ]
 
 
