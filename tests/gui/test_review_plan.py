@@ -395,7 +395,7 @@ def test_the_plan_page_fills_the_content_column_and_no_other_page_stays_mapped(
     assert (frame.winfo_width(), frame.winfo_height()) == (ctl.winfo_width(), ctl.winfo_height())
     assert frame.winfo_width() >= 850  # the cell's width, not a content-sized sliver
     assert frame.plan_text.winfo_width() > 600 and frame.plan_text.winfo_height() > 150
-    assert frame.plan_text.cget("wrap") == "word"  # long lines wrap (and the box scrolls) instead of clipping
+    assert frame.plan_text._textbox.cget("wrap") == "word"  # long lines wrap (and the box scrolls) instead of clipping
     for widget in (frame.btn_apply, frame.btn_back, frame.chk_confirm_removals):
         assert widget.winfo_ismapped() or widget.winfo_manager() == "grid"
         assert widget.winfo_x() + widget.winfo_width() <= frame.winfo_width()
