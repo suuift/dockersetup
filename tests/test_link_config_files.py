@@ -136,3 +136,67 @@ def test_scratch_dir_that_is_not_the_deployment_records_nothing(tmp_path, deploy
     assert (other / "appdata" / "recyclarr" / "config" / "recyclarr.yml").exists()
     assert get_metadata() == before
     assert stitch_helpers.CONFIG_FILE_LINK_SOURCES
+
+
+# --- Unpackerr ---
+
+UNPACKERR_REL = "appdata/unpackerr/unpackerr.conf"
+
+
+@pytest.fixture
+def restarts(monkeypatch):
+    """Containers asked to restart (docker itself is never reached)."""
+    seen = []
+    monkeypatch.setattr(stitch_helpers, "_docker_lifecycle", lambda action, name: seen.append((action, name)) or True)
+    return seen
+
+
+def _unpackerr(deploy):
+    return deploy / "appdata" / "unpackerr" / "unpackerr.conf"
+
+
+def test_unpackerr_conf_lists_only_the_selected_apps_and_restarts_it(deploy, restarts):
+    from src.apps.unpackerr import UnpackerrApp
+    results = _stitch(UnpackerrApp(), {"sonarr": SKEY, "radarr": RKEY}, deploy)
+    text = _unpackerr(deploy).read_text(encoding="utf-8")
+    assert f'[[sonarr]]\n  url = "http://sonarr:8989"\n  api_key = "{SKEY}"' in text
+    assert f'[[radarr]]\n  url = "http://radarr:7878"\n  api_key = "{RKEY}"' in text
+    assert "lidarr" not in text
+    assert restarts == [("restart", "unpackerr")]
+    assert results and SKEY not in " ".join(results)
+    meta = get_metadata()
+    assert meta["links_created"] == ["unpackerr->sonarr", "unpackerr->radarr"]
+    assert meta["generated_configs"]["unpackerr"][UNPACKERR_REL] == _digest(_unpackerr(deploy))
+
+
+def test_unpackerr_compose_no_longer_hardcodes_arr_env():
+    from src.apps.unpackerr import UnpackerrApp
+    template = UnpackerrApp().get_compose_template()
+    assert "UN_SONARR" not in template and "UN_RADARR" not in template and "UN_LIDARR" not in template
+
+
+def test_unpackerr_edited_conf_is_not_overwritten_or_restarted(deploy, restarts):
+    from src.apps.unpackerr import UnpackerrApp
+    _stitch(UnpackerrApp(), {"sonarr": SKEY}, deploy)
+    path = _unpackerr(deploy)
+    path.write_text(path.read_text(encoding="utf-8") + "[webserver]\n  metrics = true\n", encoding="utf-8")
+    edited = path.read_bytes()
+    restarts.clear()
+    assert _stitch(UnpackerrApp(), {"sonarr": SKEY, "radarr": RKEY}, deploy) == []
+    assert path.read_bytes() == edited
+    assert restarts == []
+
+
+def test_unpackerr_unchanged_rerun_does_not_restart_again(deploy, restarts):
+    from src.apps.unpackerr import UnpackerrApp
+    _stitch(UnpackerrApp(), {"sonarr": SKEY}, deploy)
+    assert restarts == [("restart", "unpackerr")]
+    restarts.clear()
+    assert _stitch(UnpackerrApp(), {"sonarr": SKEY}, deploy) == []
+    assert restarts == []
+
+
+def test_unpackerr_without_keys_writes_nothing(deploy, restarts):
+    from src.apps.unpackerr import UnpackerrApp
+    assert _stitch(UnpackerrApp(), {}, deploy) == []
+    assert not _unpackerr(deploy).exists() and restarts == []
