@@ -29,6 +29,25 @@ def reset_module_state():
 
 
 @pytest.fixture(autouse=True)
+def restore_logger_state():
+    """A run that clears its log (write_log(clear=True), as main() does) drops the file handler
+    and set_log_path moves the log: without this the next test's log lines never reach its own
+    setup.log. Put the logger back the way the test found it."""
+    from src.utils import logger
+
+    saved = (logger._custom_log_path, logger._file_handler, list(logger._logger.handlers))
+    yield
+    for h in list(logger._logger.handlers):
+        if h not in saved[2]:
+            logger._logger.removeHandler(h)
+            h.close()
+    for h in saved[2]:
+        if h not in logger._logger.handlers:
+            logger._logger.addHandler(h)
+    logger._custom_log_path, logger._file_handler = saved[0], saved[1]
+
+
+@pytest.fixture(autouse=True)
 def no_verify_backoff_waits(monkeypatch):
     """verify_deploy pauses between probe rounds; no test may really wait.
     Tests that assert on the pauses replace this with a recorder."""
