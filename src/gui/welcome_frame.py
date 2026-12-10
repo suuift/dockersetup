@@ -128,7 +128,7 @@ class WelcomeFrame(BaseFrame):
             dialog = ctk.CTkToplevel(self.controller)
             dialog.title("Existing Deployment Detected")
             dialog.resizable(False, False)
-            self.controller.center_over_parent(dialog, 520, 500)
+            self.controller.center_over_parent(dialog, 520, 380)
             
             lbl_title = ctk.CTkLabel(dialog, text="Existing Deployment Found", font=ctk.CTkFont(size=18, weight="bold"))
             lbl_title.pack(pady=(20, 10))
@@ -145,15 +145,6 @@ class WelcomeFrame(BaseFrame):
                 dialog.destroy()
                 self.controller.run_update(d_dir)
             
-            def on_modify():
-                dialog.destroy()
-                self.controller.build_services_checkboxes()
-                self.controller.show_services_frame(from_next=True)
-                
-            def on_upgrade():
-                dialog.destroy()
-                self.controller.run_fast_upgrade(d_dir)
-                
             def on_reset():
                 dialog.destroy()
                 self.controller.run_full_reset(d_dir)
@@ -169,13 +160,6 @@ class WelcomeFrame(BaseFrame):
             btn_update = ctk.CTkButton(dialog, text="Update (review the plan, then apply)", width=360, command=on_update)
             btn_update.pack(pady=5)
 
-            # The two classic options stay until the plan flow replaces them.
-            btn_modify = ctk.CTkButton(dialog, text="Modify Selections (Re-run Wizard)", width=360, fg_color="transparent", border_width=1, text_color=["gray10", "gray90"], command=on_modify)
-            btn_modify.pack(pady=5)
-            
-            btn_upgrade = ctk.CTkButton(dialog, text="Fast Upgrade (Apply Template Updates)", width=360, fg_color="transparent", border_width=1, text_color=["gray10", "gray90"], command=on_upgrade)
-            btn_upgrade.pack(pady=5)
-            
             btn_reset = ctk.CTkButton(dialog, text="Full Reset (Wipe All Configs & Volumes)", fg_color="red", hover_color="#8B0000", width=360, command=on_reset)
             btn_reset.pack(pady=5)
             

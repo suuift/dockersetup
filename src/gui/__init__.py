@@ -590,9 +590,9 @@ class DockerSetupGUI(ctk.CTk):
         self.build_dynamic_env_fields()
         self.env_frame.grid(row=0, column=0, sticky="nsew")
 
-    def show_deploy_frame(self, from_next=False, keep_existing=False, reviewed=False):
+    def show_deploy_frame(self, from_next=False, reviewed=False):
         """`reviewed`: the Review Plan page already saved the selections; do not read the pages again."""
-        if getattr(self, "plan_mode", None) and not keep_existing and not reviewed:
+        if getattr(self, "plan_mode", None) and not reviewed:
             # Change setup / Update: nothing is deployed before the plan was shown and confirmed.
             self.show_plan_frame(from_next=from_next)
             return
@@ -609,7 +609,7 @@ class DockerSetupGUI(ctk.CTk):
         self.select_sidebar_button(self.btn_deploy)
         self.hide_all_frames()
         if not reviewed:
-            self.save_current_selections(keep_existing=keep_existing)
+            self.save_current_selections()
         self.update_deploy_summary()
         self.deploy_frame.grid(row=0, column=0, sticky="nsew")
 
@@ -681,7 +681,7 @@ class DockerSetupGUI(ctk.CTk):
     def save_current_selections(self, keep_existing=False, persist=True, adopt=None):
         """Captures the wizard state into metadata (selected_services, env_vars).
 
-        keep_existing=True (Fast Upgrade) takes the saved service selection and
+        keep_existing=True (Update) takes the saved service selection and
         the deployment's current .env as they are instead of reading the
         Services/Env pages, which were never opened in that flow and would
         read as "nothing selected, no settings".
@@ -784,22 +784,6 @@ class DockerSetupGUI(ctk.CTk):
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.update_deploy_summary()
 
-    def run_fast_upgrade(self, d_dir):
-        # Fast Upgrade reuses the saved selection; without one it would deploy
-        # nothing (and write an empty selection over the metadata).
-        if not get_metadata().get("selected_services"):
-            messagebox.showerror(
-                "Fast Upgrade Unavailable",
-                "This deployment has no saved service selection, so Fast Upgrade has nothing to upgrade.\n\n"
-                "Use 'Modify Selections (Re-run Wizard)' to choose the services first."
-            )
-            return
-        self.show_deploy_frame(from_next=True, keep_existing=True)
-        if hasattr(self, "deploy_frame"):
-            self.deploy_frame.log_text.delete("1.0", tk.END)
-            self.log_message("[INFO] Starting fast template upgrade...")
-            self.trigger_deployment_pipeline()
-
     # ------------------------------------------------------------------
     # Change setup / Update: the Review Plan flow (apply design, step 12)
     # ------------------------------------------------------------------
@@ -831,7 +815,8 @@ class DockerSetupGUI(ctk.CTk):
         self.show_services_frame(from_next=True)
 
     def run_update(self, d_dir):
-        """"Update": straight to Review Plan for what <deploy>/dockersetup.yml says."""
+        """"Update": straight to Review Plan for what <deploy>/dockersetup.yml says.
+        A deployment with nothing selected shows its error there and cannot be applied."""
         self.plan_mode = "update"
         self.setup_file_env = {}
         self.show_plan_frame(from_next=True)

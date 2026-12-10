@@ -8,7 +8,8 @@ Docker, real files in a tmp folder, pipeline phases stubbed). They check that
 * removals need the confirm box (the apply button AND the controller refuse without it),
 * the review reads the deployment as it is: Change setup saves nothing until Apply,
 * Apply saves the reviewed selection/settings and runs the pipeline,
-* the welcome dialog offers Change setup and Update and keeps the classic options.
+* the welcome dialog offers Change setup, Update and Full Reset (the classic Modify Selections and
+  Fast Upgrade buttons are gone: Change setup and Update replaced them).
 """
 
 import json
@@ -272,19 +273,6 @@ def test_change_setup_blocks_the_sidebar_shortcut_to_deploy(tk_root, make_contro
     assert ctl.phases_run == []
 
 
-def test_a_classic_fast_upgrade_still_goes_straight_to_deploy(tk_root, make_controller, deployed):
-    import types
-    import src.gui as gui
-    ctl = make_controller({}, real_navigation=True)
-    ctl.plan_mode = "update"  # left over from an earlier choice in this session
-    for name in ("run_fast_upgrade",):
-        setattr(ctl, name, types.MethodType(getattr(gui.DockerSetupGUI, name), ctl))
-    ctl.run_fast_upgrade(str(deployed))
-    run_loop_until(tk_root, lambda: not ctl.deployment_active and ctl.phases_run, timeout=10.0)
-    assert len(completed_steps(ctl)) == 6, ctl.logs
-    assert not ctl.page_shown(ctl.plan_frame)
-
-
 def test_run_change_setup_prefills_services_and_settings_from_the_setup_file(tk_root, deployed):
     import types
     from src.gui import DockerSetupGUI
@@ -332,7 +320,7 @@ def test_the_credentials_page_is_prefilled_from_the_setup_file_and_leads_to_revi
 # The "Existing Deployment Found" dialog
 # ---------------------------------------------------------------------------
 
-def test_existing_deployment_dialog_offers_change_setup_update_and_the_classic_options(
+def test_existing_deployment_dialog_offers_change_setup_update_and_full_reset_only(
         tk_root, guarded_tk, monkeypatch, deployed):
     from src.gui import welcome_frame as wf
 
@@ -342,7 +330,7 @@ def test_existing_deployment_dialog_offers_change_setup_update_and_the_classic_o
         def __init__(self, root):
             super().__init__(root)
             self.plan_mode, self.setup_file_env = "update", {"X": "1"}  # stale from an earlier run
-            for name in ("center_over_parent", "run_change_setup", "run_update", "run_fast_upgrade",
+            for name in ("center_over_parent", "run_change_setup", "run_update",
                          "run_full_reset", "build_services_checkboxes", "show_services_frame",
                          "browse_deployment_directory"):
                 setattr(self, name, MagicMock())
@@ -360,9 +348,10 @@ def test_existing_deployment_dialog_offers_change_setup_update_and_the_classic_o
         assert ctl.plan_mode is None and ctl.setup_file_env == {}  # a new pick starts clean
         texts = list(buttons)
         assert [t for t in texts if t.startswith("Change setup")] and [t for t in texts if t.startswith("Update")]
-        # the classic options stay reachable until step 13 folds them in
-        assert len([t for t in texts if t.startswith("Modify Selections")]) == 1
-        assert [t for t in texts if t.startswith("Fast Upgrade")] and [t for t in texts if t.startswith("Full Reset")]
+        # step 13: the classic buttons were folded into these two
+        assert not [t for t in texts if t.startswith(("Modify", "Fast Upgrade"))], texts
+        assert [t for t in texts if t.startswith("Full Reset")] and [t for t in texts if t.startswith("Change Directory")]
+        assert len(texts) == 4, texts
 
         buttons[next(t for t in texts if t.startswith("Change setup"))].invoke()
         ctl.run_change_setup.assert_called_once_with(str(deployed))
@@ -372,12 +361,6 @@ def test_existing_deployment_dialog_offers_change_setup_update_and_the_classic_o
         buttons[next(t for t in buttons if t.startswith("Update"))].invoke()
         ctl.run_update.assert_called_once_with(str(deployed))
 
-        dialog, buttons = open_dialog()
-        buttons[next(t for t in buttons if t.startswith("Fast Upgrade"))].invoke()
-        ctl.run_fast_upgrade.assert_called_once_with(str(deployed))
-        dialog, buttons = open_dialog()
-        buttons[next(t for t in buttons if t.startswith("Modify"))].invoke()
-        ctl.show_services_frame.assert_called_once_with(from_next=True)
         dialog, buttons = open_dialog()
         buttons[next(t for t in buttons if t.startswith("Full Reset"))].invoke()
         ctl.run_full_reset.assert_called_once_with(str(deployed))

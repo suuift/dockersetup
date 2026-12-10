@@ -462,15 +462,15 @@ def test_resolver_adds_real_registry_key_for_mysql_dependency():
 
 
 # ---------------------------------------------------------------------------
-# Welcome "Modify" flow: builds the services frame twice
+# Welcome "Change setup" flow: builds the services frame twice
 # ---------------------------------------------------------------------------
 
-def test_welcome_modify_restores_saved_advanced_selection_with_switch_on(
+def test_welcome_change_setup_restores_saved_advanced_selection_with_switch_on(
         tk_root, guarded_tk, monkeypatch, isolated_deploy):
-    """Existing deployment -> "Modify Selections": WelcomeFrame.on_modify calls
-    controller.build_services_checkboxes() and then show_services_frame(), which
-    builds again. The saved {sonarr, immich} selection must survive both builds
-    with the Advanced switch on."""
+    """Existing deployment -> "Change setup": DockerSetupGUI.run_change_setup calls
+    build_services_checkboxes() and then show_services_frame(), which builds again.
+    The saved {sonarr, immich} selection must survive both builds with the Advanced
+    switch on."""
     from src.gui import welcome_frame as wf
 
     monkeypatch.setattr(wf, "set_log_path", lambda *a, **k: None)  # no log files from this test
@@ -493,6 +493,11 @@ def test_welcome_modify_restores_saved_advanced_selection_with_switch_on(
             self.build_calls = 0
             self.shown = []
             self.services_frame = sf.ServicesFrame(root, self)
+            self.plan_mode, self.setup_file_env = None, {}
+
+        def run_change_setup(self, d_dir):
+            from src.gui import DockerSetupGUI
+            DockerSetupGUI.run_change_setup(self, d_dir)
 
         def build_services_checkboxes(self):
             self.build_calls += 1
@@ -514,10 +519,10 @@ def test_welcome_modify_restores_saved_advanced_selection_with_switch_on(
 
         dialogs_open = [w for w in ctrl.winfo_children() if isinstance(w, ctk.CTkToplevel)]
         assert len(dialogs_open) == 1
-        modify = [b for b in walk(dialogs_open[0]) if isinstance(b, ctk.CTkButton)
-                  and b.cget("text").startswith("Modify")]
-        assert len(modify) == 1
-        modify[0].invoke()
+        change = [b for b in walk(dialogs_open[0]) if isinstance(b, ctk.CTkButton)
+                  and b.cget("text").startswith("Change setup")]
+        assert len(change) == 1
+        change[0].invoke()
 
         assert ctrl.build_calls == 2  # the double build this test is about
         assert ctrl.shown == [True]

@@ -9,7 +9,6 @@ through the deploy step. Drives the real methods on the ScenarioController
 
 import json
 import os
-import types
 from types import SimpleNamespace
 
 from src.modules.env_wizard import is_secret_name
@@ -30,6 +29,14 @@ def _env(deploy_dir):
 
 def _metadata_file(deploy_dir):
     return (deploy_dir / ".metadata.json").read_text(encoding="utf-8")
+
+
+def _update(tk_root, ctl, deploy_dir):
+    """Update: Review Plan, then Apply."""
+    ctl.run_update(str(deploy_dir))
+    run_loop_until(tk_root, lambda: ctl.plan_frame.plan is not None, timeout=10.0)
+    ctl.plan_frame.btn_apply.invoke()
+    run_loop_until(tk_root, lambda: not ctl.deployment_active and ctl.phases_run, timeout=10.0)
 
 
 def test_deploy_writes_secrets_to_env_and_none_to_metadata(tk_root, make_controller, isolated_deploy):
@@ -75,16 +82,12 @@ def test_env_secrets_still_win_over_legacy_metadata(tk_root, make_controller, is
     assert "from-env" not in _metadata_file(isolated_deploy)
 
 
-def test_fast_upgrade_keeps_secrets_in_env_and_out_of_metadata(tk_root, make_controller, isolated_deploy):
-    import src.gui as gui
+def test_update_keeps_secrets_in_env_and_out_of_metadata(tk_root, make_controller, isolated_deploy):
     env_in = {"TZ": "Europe/Berlin", "HTTP_USERNAME": "boss", **SECRET_VALUES}
     (isolated_deploy / ".env").write_text("".join(f"{k}={v}\n" for k, v in env_in.items()), encoding="utf-8")
     state.set_metadata({"selected_services": ["sonarr"], "env_vars": dict(env_in)})
     ctl = make_controller({}, real_navigation=True)
-    for name in ("run_fast_upgrade", "show_deploy_frame", "update_deploy_summary"):
-        setattr(ctl, name, types.MethodType(getattr(gui.DockerSetupGUI, name), ctl))
-    ctl.run_fast_upgrade(str(isolated_deploy))
-    run_loop_until(tk_root, lambda: not ctl.deployment_active, timeout=10.0)
+    _update(tk_root, ctl, isolated_deploy)
 
     assert len(completed_steps(ctl)) == 6, ctl.logs
     env = _env(isolated_deploy)
@@ -95,14 +98,10 @@ def test_fast_upgrade_keeps_secrets_in_env_and_out_of_metadata(tk_root, make_con
     assert not [k for k in stored if is_secret_name(k)], stored
 
 
-def test_fast_upgrade_with_a_lost_env_recovers_secrets_from_legacy_metadata(tk_root, make_controller, isolated_deploy):
-    import src.gui as gui
+def test_update_with_a_lost_env_recovers_secrets_from_legacy_metadata(tk_root, make_controller, isolated_deploy):
     state.set_metadata({"selected_services": ["sonarr"], "env_vars": dict(SECRET_VALUES)})
     ctl = make_controller({}, real_navigation=True)
-    for name in ("run_fast_upgrade", "show_deploy_frame", "update_deploy_summary"):
-        setattr(ctl, name, types.MethodType(getattr(gui.DockerSetupGUI, name), ctl))
-    ctl.run_fast_upgrade(str(isolated_deploy))
-    run_loop_until(tk_root, lambda: not ctl.deployment_active, timeout=10.0)
+    _update(tk_root, ctl, isolated_deploy)
     env = _env(isolated_deploy)
     assert env["MYSQL_ROOT_PASSWORD"] == "old-root" and env["HTTP_PASSWORD"] == "typed-http-pw"
     assert "old-root" not in _metadata_file(isolated_deploy)
