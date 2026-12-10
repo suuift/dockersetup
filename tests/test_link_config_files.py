@@ -281,6 +281,31 @@ def test_homarr_selected_adds_the_integrations_step_to_next_steps():
     assert "Integrations" in text and "http://sonarr:8989" in text
 
 
+def test_homepage_selected_adds_the_older_files_step_to_next_steps():
+    from src.gui.summary_frame import next_steps_checklist
+    assert "homepage_older_files" not in dict(next_steps_checklist(["sonarr"]))
+    text = dict(next_steps_checklist(["homepage"]))["homepage_older_files"]
+    assert "services.yaml" in text and "delete" in text
+
+
+def test_homepage_file_from_an_older_version_is_kept_and_a_deleted_one_is_written_and_tracked(deploy):
+    """What the Next Steps item promises: an untracked file is left alone, deleting it brings a tracked one."""
+    _build(deploy, ["sonarr", "homepage"])
+    path = _hp(deploy, "services.yaml")
+    path.write_text("# an older DockerSetup wrote this\n", encoding="utf-8")
+    meta = get_metadata()
+    meta["generated_configs"] = {}  # an upgraded deployment: nothing was tracked then
+    set_metadata(meta)
+    old = time.time() - 3600
+    os.utime(path, (old, old))
+    _build(deploy, ["sonarr", "radarr", "homepage"])
+    assert path.read_text(encoding="utf-8") == "# an older DockerSetup wrote this\n"
+    path.unlink()
+    _build(deploy, ["sonarr", "radarr", "homepage"])
+    assert "radarr" in path.read_text(encoding="utf-8")
+    assert get_metadata()["generated_configs"]["homepage"]["appdata/homepage/config/services.yaml"] == _digest(path)
+
+
 # --- Homepage ---
 
 def _build(deploy, services):

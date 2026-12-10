@@ -38,6 +38,11 @@ def next_steps_checklist(selected) -> list:
                       "Management > Integrations (Homarr has no setting or API setup can fill in before an account exists). "
                       "Use the container names as hosts, e.g. http://sonarr:8989 with the API keys from the Sonarr/Radarr "
                       "settings (they are also in .env as SONARR_API_KEY etc.)."))
+    if "homepage" in selected:
+        items.append(("homepage_older_files", "Homepage: dashboard files (services.yaml, widgets.yaml, bookmarks.yaml, "
+                      "docker.yaml in appdata/homepage/config) written by an older DockerSetup are kept as they are and do "
+                      "not follow a changed app selection. To rebuild one, delete it and run DockerSetup again; from then "
+                      "on it is updated until you edit it."))
     return items
 
 
