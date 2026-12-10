@@ -90,6 +90,9 @@ class ScenarioController(ctk.CTkFrame):
         "_mark_running_steps_failed", "show_deployment_failure_dialog",
         "run_full_reset", "center_over_parent", "save_current_selections",
         "log_message", "_open_summary_after_deploy",
+        # Review Plan flow (Change setup / Update)
+        "run_update", "show_plan_frame", "plan_back", "apply_reviewed_plan", "show_deploy_frame",
+        "update_deploy_summary",
     )
     # Real navigation methods, bound only with real_navigation=True.
     _REAL_NAV = (
@@ -116,6 +119,8 @@ class ScenarioController(ctk.CTkFrame):
         self.welcome_frame = SimpleNamespace(
             entry_deploy_path=SimpleNamespace(get=lambda: str(deploy_path)), grid_forget=lambda: None)
         self.services_frame = None
+        self.plan_mode = None
+        self.setup_file_env = {}
         for name in self._REAL:
             setattr(self, name, types.MethodType(getattr(DockerSetupGUI, name), self))
         recorded = ["show_welcome_frame", "show_env_frame"]
@@ -127,6 +132,8 @@ class ScenarioController(ctk.CTkFrame):
         for name in recorded:
             setattr(self, name, self._recorder(name))
         self.deploy_frame = DeployFrame(self, self)
+        from src.gui.plan_frame import PlanFrame
+        self.plan_frame = PlanFrame(self, self)
         if real_navigation:
             for name in ("btn_welcome", "btn_services", "btn_env", "btn_deploy", "btn_summary", "btn_logs"):
                 setattr(self, name, ctk.CTkButton(self, text=name))

@@ -66,6 +66,7 @@ from src.gui.env_frame import EnvFrame
 from src.gui.deploy_frame import DeployFrame
 from src.gui.logs_frame import LogsFrame
 from src.gui.summary_frame import SummaryFrame
+from src.gui.plan_frame import PlanFrame
 from src.gui.base_frame import bind_escape_to_close
 from src.utils.stack_ops import get_rmtree_opts
 
@@ -303,6 +304,9 @@ class DockerSetupGUI(ctk.CTk):
         self.env_vars = {}
         self.chk_vars = {}
         self.var_advanced_mode = tk.BooleanVar(value=False)
+        # Review Plan flow: None (the classic wizard), "change" (Change setup) or "update".
+        self.plan_mode = None
+        self.setup_file_env = {}  # .env key -> value from dockersetup.yml, prefilled on the Credentials page
         
         # Navigation Locks State
         self.max_completed_step = 1
@@ -391,6 +395,7 @@ class DockerSetupGUI(ctk.CTk):
         self.deploy_frame = DeployFrame(self.main_container, self)
         self.logs_view_frame = LogsFrame(self.main_container, self)
         self.summary_view_frame = SummaryFrame(self.main_container, self)
+        self.plan_frame = PlanFrame(self.main_container, self)
         
         # Initialize default log path on startup
         initial_deploy = get_deploy_dir()
@@ -585,7 +590,12 @@ class DockerSetupGUI(ctk.CTk):
         self.build_dynamic_env_fields()
         self.env_frame.grid(row=0, column=0, sticky="nsew")
 
-    def show_deploy_frame(self, from_next=False, keep_existing=False):
+    def show_deploy_frame(self, from_next=False, keep_existing=False, reviewed=False):
+        """`reviewed`: the Review Plan page already saved the selections; do not read the pages again."""
+        if getattr(self, "plan_mode", None) and not keep_existing and not reviewed:
+            # Change setup / Update: nothing is deployed before the plan was shown and confirmed.
+            self.show_plan_frame(from_next=from_next)
+            return
         if from_next:
             self.max_completed_step = max(self.max_completed_step, 4)
             self.current_page = 4
@@ -598,7 +608,8 @@ class DockerSetupGUI(ctk.CTk):
         self.update_navigation_buttons()
         self.select_sidebar_button(self.btn_deploy)
         self.hide_all_frames()
-        self.save_current_selections(keep_existing=keep_existing)
+        if not reviewed:
+            self.save_current_selections(keep_existing=keep_existing)
         self.update_deploy_summary()
         self.deploy_frame.grid(row=0, column=0, sticky="nsew")
 
@@ -641,7 +652,7 @@ class DockerSetupGUI(ctk.CTk):
         self.summary_view_frame.grid(row=0, column=0, sticky="nsew")
 
     def hide_all_frames(self):
-        for frame in [self.welcome_frame, self.services_frame, self.env_frame, self.deploy_frame, self.logs_view_frame, self.summary_view_frame]:
+        for frame in [self.welcome_frame, self.services_frame, self.env_frame, self.deploy_frame, self.logs_view_frame, self.summary_view_frame, getattr(self, "plan_frame", None)]:
             if frame:
                 frame.grid_forget()
 
@@ -667,13 +678,19 @@ class DockerSetupGUI(ctk.CTk):
         if hasattr(self, "env_frame"):
             self.env_frame.build_dynamic_env_fields()
 
-    def save_current_selections(self, keep_existing=False):
+    def save_current_selections(self, keep_existing=False, persist=True, adopt=None):
         """Captures the wizard state into metadata (selected_services, env_vars).
 
         keep_existing=True (Fast Upgrade) takes the saved service selection and
         the deployment's current .env as they are instead of reading the
         Services/Env pages, which were never opened in that flow and would
-        read as "nothing selected, no settings"."""
+        read as "nothing selected, no settings".
+
+        persist=False (Review Plan) saves nothing: the metadata stays what the
+        deployment holds, so the plan can compare against it, and the method
+        returns (selected_services, plain env, seed_opt_in) as they would be saved.
+        adopt=<AnswerFile> (Update) lets the setup file's selection, non-secret
+        settings and seed flag win over the saved ones."""
         deploy_path = self.welcome_frame.entry_deploy_path.get().strip()
         os.environ["DEPLOY_DIR"] = deploy_path
         existing_env = read_env_file(os.path.join(deploy_path, ".env"))
@@ -702,6 +719,11 @@ class DockerSetupGUI(ctk.CTk):
                 except Exception:
                     pass
             
+        if adopt is not None:
+            from src.modules.plan import desired_env_values
+            self.selected_services = set(adopt.selected_services)
+            env_dict.update(desired_env_values(adopt))
+
         # Secrets already in the deployment's .env win over generated ones and
         # over stale metadata (the user may have edited .env, or metadata may
         # be lost); a value typed in the form still wins over both (a secret
@@ -739,6 +761,14 @@ class DockerSetupGUI(ctk.CTk):
             except Exception:
                 pass
 
+        if adopt is not None and adopt.flags.seed_opt_in is not None:
+            seed_opt_in = bool(adopt.flags.seed_opt_in)
+
+        if not persist:
+            plain_env, secret_env = split_secret_env(env_dict)
+            remember_session_secrets(self, deploy_path, secret_env)
+            return set(self.selected_services), plain_env, seed_opt_in
+
         metadata = get_metadata()
         metadata["selected_services"] = list(self.selected_services)
         # Metadata keeps the non-secret values only (and drops secrets an older
@@ -768,6 +798,99 @@ class DockerSetupGUI(ctk.CTk):
         if hasattr(self, "deploy_frame"):
             self.deploy_frame.log_text.delete("1.0", tk.END)
             self.log_message("[INFO] Starting fast template upgrade...")
+            self.trigger_deployment_pipeline()
+
+    # ------------------------------------------------------------------
+    # Change setup / Update: the Review Plan flow (apply design, step 12)
+    # ------------------------------------------------------------------
+
+    def run_change_setup(self, d_dir):
+        """"Change setup" on an existing deployment: the Services and Credentials pages
+        come up filled in from <deploy>/dockersetup.yml (else the saved metadata), and the
+        Credentials page leads to Review Plan instead of straight to Deploy."""
+        from src.modules.answer_file import load_desired_answer
+        from src.modules.plan import desired_env_values
+        from src.modules.tier_select import MINIMAL_KEYS
+
+        self.plan_mode = "change"
+        self.setup_file_env = {}
+        self.build_services_checkboxes()
+        try:
+            desired, _note = load_desired_answer(d_dir)
+        except Exception as e:  # the pages still open, filled in from the metadata
+            write_log(f"Change setup: could not read the setup file: {str(e)}", level="WARN")
+            desired = None
+        if desired is not None:
+            wanted = set(desired.selected_services)
+            for key, var in self.chk_vars.items():
+                var.set(key in wanted)
+            self.selected_services = {key for key in wanted if key in self.chk_vars}
+            if any(key not in MINIMAL_KEYS for key in wanted):
+                self.var_advanced_mode.set(True)
+            self.setup_file_env = desired_env_values(desired)
+        self.show_services_frame(from_next=True)
+
+    def run_update(self, d_dir):
+        """"Update": straight to Review Plan for what <deploy>/dockersetup.yml says."""
+        self.plan_mode = "update"
+        self.setup_file_env = {}
+        self.show_plan_frame(from_next=True)
+
+    def show_plan_frame(self, from_next=False):
+        if from_next:
+            self.max_completed_step = max(self.max_completed_step, 4)
+            self.current_page = 4
+        else:
+            if not self.confirm_page_change(4):
+                return
+            self.current_page = 4
+        if self.max_completed_step < 4:
+            return
+        deploy_dir = os.path.normpath(self.welcome_frame.entry_deploy_path.get().strip())
+        os.environ["DEPLOY_DIR"] = deploy_dir
+        self.update_navigation_buttons()
+        self.select_sidebar_button(self.btn_deploy)
+        self.hide_all_frames()
+        self.plan_frame.grid(row=0, column=0, sticky="nsew")
+        self.plan_frame.show_pending()
+        # The wanted state is read here, on the UI thread (the form widgets); only the
+        # snapshot and the diff run in the background. Nothing is saved yet.
+        try:
+            if self.plan_mode == "change":
+                from src.modules.answer_file import build_desired_answer
+                selected, plain_env, seed_opt_in = self.save_current_selections(persist=False)
+                desired, note = build_desired_answer(deploy_dir, sorted(selected), plain_env, seed_opt_in), ""
+            else:
+                from src.modules.answer_file import load_desired_answer
+                desired, note = load_desired_answer(deploy_dir)
+                note = note or ""
+        except Exception as e:
+            self.plan_frame.show_error(str(e))
+            return
+        self.plan_frame.start(desired, deploy_dir, note)
+
+    def plan_back(self):
+        """Back from Review Plan: the Credentials page (Change setup) or the Welcome page (Update)."""
+        if self.plan_mode == "change":
+            self.show_env_frame()
+        else:
+            self.show_welcome_frame()
+
+    def apply_reviewed_plan(self):
+        """Apply and Deploy on the Review Plan page: refused unless the plan is on show and
+        its removals are confirmed. Then the selections are saved (Change setup: from the
+        pages; Update: the setup file wins) and the usual pipeline runs."""
+        frame = self.plan_frame
+        if getattr(self, "deployment_active", False) or not frame.can_apply():
+            return
+        if self.plan_mode == "update":
+            self.save_current_selections(keep_existing=True, adopt=frame.desired)
+        else:
+            self.save_current_selections()
+        self.show_deploy_frame(from_next=True, reviewed=True)
+        if hasattr(self, "deploy_frame"):
+            self.deploy_frame.log_text.delete("1.0", tk.END)
+            self.log_message("[INFO] Applying the reviewed plan...")
             self.trigger_deployment_pipeline()
 
     def run_full_reset(self, d_dir):

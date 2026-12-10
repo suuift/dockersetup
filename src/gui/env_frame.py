@@ -112,6 +112,11 @@ class EnvFrame(BaseFrame):
         if deploy_dir:
             on_disk = read_env_file(os.path.join(deploy_dir, ".env"))
             saved_env.update({k: v for k, v in on_disk.items() if v and is_secret_name(k)})
+        # Change setup: what dockersetup.yml states (non-secret values only) wins over the
+        # saved copies, so a hand edit of the file shows here and in the plan.
+        saved_env.update(getattr(self.controller, "setup_file_env", None) or {})
+        self.btn_next.configure(text="Next: Review Plan" if getattr(self.controller, "plan_mode", None) == "change"
+                                else "Next: Deploy Stack")
 
         import platform
         detected_tz = detect_timezone()

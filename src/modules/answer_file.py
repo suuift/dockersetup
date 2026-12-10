@@ -581,3 +581,42 @@ def write_setup_file(deploy_dir: Optional[str] = None) -> Optional[str]:
     except Exception as e:
         write_log(f"Could not write the setup file {SETUP_FILE_NAME}: {str(e)}", level="WARN")
         return None
+
+
+def build_desired_answer(deploy_dir: str, services: List[str], env_values: Dict[str, str],
+                         seed_opt_in: Optional[bool] = None) -> AnswerFile:
+    """The AnswerFile (what the user wants) for a selection and form values that are not
+    saved yet, built the way the setup file is written, so a plan compares like with like.
+    Secrets in `env_values` never get in (the setup file leaves them out). Raises ValueError
+    when no app is selected."""
+    metadata: Dict[str, Any] = {"selected_services": list(services)}
+    if isinstance(seed_opt_in, bool):
+        metadata["seed_opt_in"] = seed_opt_in
+    text = build_setup_file_text(deploy_dir, metadata, env_values)
+    if text is None:
+        raise ValueError("No app is selected: select at least one app.")
+    return AnswerFile.model_validate(dict(yaml_rt.load(text)))
+
+
+def load_desired_answer(deploy_dir: str):
+    """(AnswerFile, note) for the deployment in `deploy_dir`: its setup file when there is a
+    valid one, else what its metadata and .env hold (a deployment from before the setup file
+    existed, or a file that no longer parses). `note` says which and why, or is None."""
+    from src.modules.env_wizard import read_env_file
+    from src.utils.state import get_metadata
+
+    path = setup_file_path(deploy_dir)
+    note = None
+    if os.path.isfile(path):
+        try:
+            answer = load_answer_file(path)
+            validate_selected_services(answer)
+            return answer, None
+        except ValueError as e:
+            note = f"{SETUP_FILE_NAME} could not be used ({str(e).splitlines()[0]}); using the saved selection instead."
+    else:
+        note = f"There is no {SETUP_FILE_NAME} yet; using the saved selection. It is written by the next run."
+    env_values = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
+    metadata = get_metadata()
+    return build_desired_answer(deploy_dir, metadata.get("selected_services") or [], env_values,
+                                metadata.get("seed_opt_in")), note

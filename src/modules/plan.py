@@ -77,6 +77,28 @@ def _desired_env(desired: AnswerFile) -> Dict[str, str]:
     return wanted
 
 
+def desired_env_values(desired: AnswerFile) -> Dict[str, str]:
+    """The non-secret .env values the setup file states, as .env keys: "generate" entries
+    and private keys (secrets, account names) are left out, so the result is safe to show
+    and to prefill a form with."""
+    return {key: value for key, value in _desired_env(desired).items()
+            if not is_generate_sentinel(value) and not is_private_key(key)}
+
+
+def review_plan(desired: AnswerFile, deploy_dir: str) -> Plan:
+    """The plan a GUI review page shows: the files, the containers docker reports
+    (read-only `docker ps -a`) and the links setup created (reads and /test only).
+    Reads only. Raises ValueError when the deployment's metadata cannot be read: its
+    state is then unknown, and a plan from it would list everything as new."""
+    from src.modules.current_state import snapshot
+
+    state = snapshot(deploy_dir, containers=True, links=True)
+    if state.metadata_error:
+        raise ValueError(f"{state.metadata_error}. Fix or restore {deploy_dir}/.metadata.json "
+                         "(see --restore-config), then review the plan again.")
+    return make_plan(desired, state)
+
+
 def _same(key: str, a: str, b: str) -> bool:
     """Equal .env values; paths compare by their normalised form (D:/Media is D:\\Media/)."""
     if key == "DATADRIVE":

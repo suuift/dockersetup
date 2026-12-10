@@ -119,19 +119,31 @@ class WelcomeFrame(BaseFrame):
             else:
                 return
                 
+        # Not a Change setup / Update run until the user picks one of those below.
+        self.controller.plan_mode = None
+        self.controller.setup_file_env = {}
+
         metadata_file = os.path.join(d_dir, ".metadata.json")
         if os.path.exists(metadata_file):
             dialog = ctk.CTkToplevel(self.controller)
             dialog.title("Existing Deployment Detected")
             dialog.resizable(False, False)
-            self.controller.center_over_parent(dialog, 500, 320)
+            self.controller.center_over_parent(dialog, 520, 500)
             
             lbl_title = ctk.CTkLabel(dialog, text="Existing Deployment Found", font=ctk.CTkFont(size=18, weight="bold"))
             lbl_title.pack(pady=(20, 10))
             
             msg = f"An existing DockerSetup stack was found at:\n{d_dir}\n\nWhat would you like to do?"
-            lbl_msg = ctk.CTkLabel(dialog, text=msg, wraplength=450, justify="center", font=ctk.CTkFont(size=13))
+            lbl_msg = ctk.CTkLabel(dialog, text=msg, wraplength=470, justify="center", font=ctk.CTkFont(size=13))
             lbl_msg.pack(pady=10)
+
+            def on_change_setup():
+                dialog.destroy()
+                self.controller.run_change_setup(d_dir)
+
+            def on_update():
+                dialog.destroy()
+                self.controller.run_update(d_dir)
             
             def on_modify():
                 dialog.destroy()
@@ -151,16 +163,23 @@ class WelcomeFrame(BaseFrame):
 
             bind_escape_to_close(dialog, on_close=on_cancel)
 
-            btn_modify = ctk.CTkButton(dialog, text="Modify Selections (Re-run Wizard)", width=320, command=on_modify)
+            btn_change = ctk.CTkButton(dialog, text="Change setup (edit apps and settings, then review)", width=360, command=on_change_setup)
+            btn_change.pack(pady=5)
+
+            btn_update = ctk.CTkButton(dialog, text="Update (review the plan, then apply)", width=360, command=on_update)
+            btn_update.pack(pady=5)
+
+            # The two classic options stay until the plan flow replaces them.
+            btn_modify = ctk.CTkButton(dialog, text="Modify Selections (Re-run Wizard)", width=360, fg_color="transparent", border_width=1, text_color=["gray10", "gray90"], command=on_modify)
             btn_modify.pack(pady=5)
             
-            btn_upgrade = ctk.CTkButton(dialog, text="Fast Upgrade (Apply Template Updates)", width=320, command=on_upgrade)
+            btn_upgrade = ctk.CTkButton(dialog, text="Fast Upgrade (Apply Template Updates)", width=360, fg_color="transparent", border_width=1, text_color=["gray10", "gray90"], command=on_upgrade)
             btn_upgrade.pack(pady=5)
             
-            btn_reset = ctk.CTkButton(dialog, text="Full Reset (Wipe All Configs & Volumes)", fg_color="red", hover_color="#8B0000", width=320, command=on_reset)
+            btn_reset = ctk.CTkButton(dialog, text="Full Reset (Wipe All Configs & Volumes)", fg_color="red", hover_color="#8B0000", width=360, command=on_reset)
             btn_reset.pack(pady=5)
             
-            btn_cancel = ctk.CTkButton(dialog, text="Change Directory / Cancel", fg_color="transparent", border_width=1, width=320, command=on_cancel)
+            btn_cancel = ctk.CTkButton(dialog, text="Change Directory / Cancel", fg_color="transparent", border_width=1, width=360, command=on_cancel)
             btn_cancel.pack(pady=(5, 20))
         else:
             self.controller.show_services_frame(from_next=True)

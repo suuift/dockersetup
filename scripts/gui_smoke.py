@@ -9,8 +9,10 @@ the owner's screen. Screenshots use PrintWindow(PW_RENDERFULLCONTENT) on the
 app window (not a screen grab) and are written as PNG without Pillow.
 
 Walks Welcome -> Select Services -> Credentials -> Deploy -> the summary
-page (Service Status incl. table, Widget Setup, Next Steps tabs) by invoking the real buttons from `after()`
-callbacks, and writes one PNG per page plus summary.txt into
+page (Service Status incl. table, Widget Setup, Next Steps tabs), then back to Welcome for the
+"Existing Deployment Found" dialog, Change setup (services and credentials prefilled, a removal,
+the Review Plan page with its confirm box) and Update (Review Plan), nothing applied, by invoking
+the real buttons from `after()` callbacks, and writes one PNG per page plus summary.txt into
 C:/dev/scratch/gui-smoke/<timestamp>/. Exit code is non-zero on any exception
 (Tk callback or worker thread), unexpected subprocess call, failed step, or a
 timeout.
@@ -44,7 +46,9 @@ DEPLOY_TIMEOUT_S = 180
 # every one of these must be captured from a visible page, or the run fails
 REQUIRED_SHOTS = ("welcome", "select_services", "select_services_checked", "credentials", "credentials_bottom",
                   "deploy_ready", "deploy_running", "deploy_finished", "next_steps", "summary_status",
-                  "summary_status_table", "summary_widget_setup", "summary_next_steps_tab")
+                  "summary_status_table", "summary_widget_setup", "summary_next_steps_tab",
+                  "existing_deployment", "change_setup_services", "change_setup_credentials",
+                  "review_plan_change", "review_plan_change_confirmed", "review_plan_update")
 
 
 class _Patcher:
@@ -277,7 +281,7 @@ def main(argv=None):
         return {1: app.welcome_frame, 2: app.services_frame, 3: app.env_frame,
                 4: app.deploy_frame, 5: app.summary_view_frame}[app.current_page]
 
-    def shot(name, frame=None):
+    def shot(name, frame=None, window=None):
         """Screenshot the window. `frame` (default: the frame of the current
         page) must actually be on screen: a page whose build crashed leaves
         the previous page showing, and that must fail the run instead of
@@ -288,7 +292,7 @@ def main(argv=None):
             frame = frame or page_frame()
             if not frame.winfo_ismapped():
                 raise RuntimeError(f"{type(frame).__name__} for page {app.current_page} is not on screen")
-            size = grab_window(app, path)
+            size = grab_window(window or app, path)  # `window`: a dialog (its own top-level window)
             shots.append(path)
             shot_names.append(name)
             notes.append(f"screenshot {os.path.basename(path)} {size[0]}x{size[1]} page={app.current_page}")
@@ -408,6 +412,88 @@ def main(argv=None):
         sv.tabview.set("Next Steps")
         yield 500
         shot("summary_next_steps_tab")
+
+        # ---- Existing deployment: Change setup -> Review Plan, Update -> Review Plan (nothing applied)
+        def existing_dialog():
+            dialogs = [w for w in app.winfo_children() if isinstance(w, ctk.CTkToplevel) and w.winfo_exists()]
+            if len(dialogs) != 1:
+                raise RuntimeError(f"expected one Existing Deployment dialog, found {len(dialogs)}")
+            return dialogs[0]
+
+        def find_button_starting(root, prefix):
+            for w in walk(root):
+                if isinstance(w, ctk.CTkButton) and w.winfo_exists() and str(w.cget("text")).startswith(prefix):
+                    return w
+            raise LookupError(f"no button starting with {prefix!r}")
+
+        def plan_page_ready():
+            return app.plan_frame.winfo_ismapped() and (
+                app.plan_frame.plan is not None or app.plan_frame.lbl_status.cget("text") == "The plan could not be made.")
+
+        # Back to what the deploy left: the summary check above added a proxy app to the metadata, and
+        # the fake docker reports no containers, so say every app of the stacks on disk is running.
+        md = get_metadata()
+        md["selected_services"] = [k for k in md["selected_services"] if k != "caddy"]
+        set_metadata(md)
+        from src.modules.current_state import snapshot
+        fake.containers = [(st.name, svc, "running", svc) for st in snapshot(deploy_dir).stacks for svc in st.services]
+
+        app.show_welcome_frame()
+        yield from wait_for(lambda: app.current_page == 1, "welcome page")
+        yield 400
+        find_button(app.welcome_frame, "Next: Select Services").invoke()
+        yield 600
+        dialog = existing_dialog()
+        shot("existing_deployment", frame=dialog, window=dialog)
+        find_button_starting(dialog, "Change setup").invoke()
+        yield from wait_for(lambda: app.current_page == 2 and app.services_frame.winfo_ismapped(), "Change setup services page")
+        yield 600
+        for k in keys:
+            if not app.chk_vars[k].get():
+                raise RuntimeError(f"Change setup did not prefill {k!r} from the setup file")
+        removed = keys[-1]
+        app.chk_vars[removed].set(False)  # a removal, so the plan needs the confirm box
+        app.services_frame.on_checkbox_toggle()
+        scroll_into_view(app, app.services_frame.services_scroll, app.services_frame.chk_frames[keys[0]])
+        yield 400
+        shot("change_setup_services")
+        find_button(app.services_frame, "Next: Configure Credentials").invoke()
+        yield 300
+        try:
+            find_button(app, "Skip All").invoke()
+        except LookupError:
+            pass
+        yield from wait_for(lambda: app.current_page == 3, "Change setup credentials page")
+        yield 500
+        if app.env_frame.btn_next.cget("text") != "Next: Review Plan":
+            raise RuntimeError("the Credentials page does not lead to Review Plan in Change setup")
+        shot("change_setup_credentials")
+        find_button(app.env_frame, "Next: Review Plan").invoke()
+        yield from wait_for(plan_page_ready, "Review Plan (Change setup)", timeout=30)
+        yield 400
+        if app.plan_frame.plan is None or not app.plan_frame.has_removals:
+            raise RuntimeError(f"Review Plan shows no removal: {app.plan_frame.plan_lines()}")
+        if app.plan_frame.btn_apply.cget("state") != "disabled":
+            raise RuntimeError("Apply is enabled before the removal is confirmed")
+        notes.append("review plan (change): " + " | ".join(app.plan_frame.plan_lines()))
+        shot("review_plan_change", frame=app.plan_frame)
+        app.plan_frame.chk_confirm_removals.select()
+        app.plan_frame._refresh_apply_state()
+        yield 300
+        if app.plan_frame.btn_apply.cget("state") != "normal":
+            raise RuntimeError("Apply stays disabled after the removal was confirmed")
+        shot("review_plan_change_confirmed", frame=app.plan_frame)
+
+        app.show_welcome_frame()
+        yield from wait_for(lambda: app.current_page == 1, "welcome page (Update)")
+        yield 400
+        find_button(app.welcome_frame, "Next: Select Services").invoke()
+        yield 600
+        find_button_starting(existing_dialog(), "Update").invoke()
+        yield from wait_for(plan_page_ready, "Review Plan (Update)", timeout=30)
+        yield 400
+        notes.append("review plan (update): " + " | ".join(app.plan_frame.plan_lines()))
+        shot("review_plan_update", frame=app.plan_frame)
 
     state = {}
 
