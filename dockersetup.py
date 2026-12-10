@@ -650,20 +650,32 @@ def normalize_existing_deploy_choice(raw) -> str:
 
 
 def run_generate_config(project_root: str) -> int:
-    """--generate-config: dumps a commented sample YAML capturing the
-    current deployment's selections (if any) for reuse."""
-    from src.modules.answer_file import generate_sample_config
+    """--generate-config [path]: when the deployment (DEPLOY_DIR or --deploy-dir) has a
+    <deploy>/dockersetup.yml, that file is copied to `path`: it is the deployment's own record,
+    already without secrets. Otherwise dumps a commented sample YAML capturing the current
+    deployment's selections (if any), or the recommended preset, for reuse."""
+    from src.modules.answer_file import _restrict_file_permissions, generate_sample_config, setup_file_path
     from src.utils.state import get_metadata
 
     output_path = _get_cli_arg("--generate-config")
     if not output_path or output_path.startswith("--"):
         output_path = "dockersetup-answers.yml"
 
-    deploy_dir = os.environ.get("DEPLOY_DIR")
+    deploy_dir = _get_cli_arg("--deploy-dir") or os.environ.get("DEPLOY_DIR")
     metadata = {}
     env_vars = {}
     if deploy_dir:
         os.environ["DEPLOY_DIR"] = deploy_dir
+        source = setup_file_path(resolve_path_slash(deploy_dir))
+        if os.path.isfile(source):
+            if os.path.abspath(source) == os.path.abspath(output_path):
+                console.print(f"[✓] {source} is the setup file itself; nothing to copy.", style="green")
+                return 0
+            shutil.copyfile(source, output_path)
+            _restrict_file_permissions(output_path)
+            console.print(f"[✓] Setup file {source} copied to {output_path}", style="green")
+            console.print("[i] It holds no passwords or keys (they stay in .env); use it with --config.", style="cyan")
+            return 0
         metadata = get_metadata()
         from src.modules.env_wizard import read_env_file
         env_vars = read_env_file(resolve_path_slash(os.path.join(deploy_dir, ".env")))
