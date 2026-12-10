@@ -702,6 +702,11 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     applied = updated.get("applied_settings")
     if isinstance(applied, dict):
         updated["applied_settings"] = {name: v for name, v in applied.items() if str(name).lower() in wanted}
+    # generated_configs (digests of config files setup wrote, see stitch_helpers): an app
+    # that is gone loses them too, so adding it again creates its file from scratch.
+    generated = updated.get("generated_configs")
+    if isinstance(generated, dict):
+        updated["generated_configs"] = {name: v for name, v in generated.items() if str(name).lower() in wanted}
     if updated != metadata:
         metadata = updated
         set_metadata(metadata)

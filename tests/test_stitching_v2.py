@@ -264,14 +264,15 @@ def test_recyclarr_does_not_overwrite_user_config(tmp_path):
     assert "hand_written" in config_path.read_text(encoding="utf-8")
 
 
-def test_recyclarr_is_idempotent_on_own_config(tmp_path):
+def test_recyclarr_is_idempotent_on_own_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))  # digests of our files are kept in its metadata
     app = RecyclarrApp()
     app.run_stitching({"sonarr": "skey"}, str(tmp_path), MagicMock())
     results_second = app.run_stitching({"sonarr": "skey2"}, str(tmp_path), MagicMock())
-    # Marker present -> we regenerate (not a "user" file), so it's fine to overwrite either way,
-    # but it must not error and must still contain our marker.
+    # Still exactly what we wrote -> refreshed with the new key; a file the user edited is
+    # left alone (tests/test_link_config_files.py).
     config_path = tmp_path / "appdata" / "recyclarr" / "config" / "recyclarr.yml"
-    assert config_path.exists()
+    assert "skey2" in config_path.read_text(encoding="utf-8")
     assert results_second
 
 

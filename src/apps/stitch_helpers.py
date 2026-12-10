@@ -189,6 +189,93 @@ def link_left_alone(link: str, results: list) -> bool:
     return True
 
 
+# Apps whose links live in a config file setup writes, not in the other app. Their
+# links_created entries ("recyclarr->sonarr") are not download clients or Prowlarr
+# applications, so the link probe (current_state) leaves them out.
+CONFIG_FILE_LINK_SOURCES = ("recyclarr", "unpackerr", "notifiarr", "homepage", "cross-seed")
+
+
+def _tracked_metadata(deploy_dir: str):
+    """Metadata of the deployment in `deploy_dir`, or None when .metadata.json belongs to
+    another folder (a test or script handing stitching a scratch dir): nothing is recorded
+    then, so a config file is only ever created, never refreshed."""
+    from src.utils.state import get_metadata, get_metadata_path
+    here = os.path.normcase(os.path.abspath(deploy_dir))
+    if os.path.normcase(os.path.abspath(os.path.dirname(get_metadata_path()))) != here:
+        return None
+    return get_metadata()
+
+
+def _record_generated(app: str, rel_path: str, digest: str):
+    from src.utils.state import get_metadata, set_metadata
+    metadata = dict(get_metadata())
+    generated = dict(metadata.get("generated_configs") or {})
+    files = dict(generated.get(app) or {})
+    files[rel_path] = digest
+    generated[app] = files
+    metadata["generated_configs"] = generated
+    set_metadata(metadata)
+
+
+def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str, results: list,
+                         label: str, links=()) -> str:
+    """Writes a config file setup generates for `app` without ever overwriting a user's edit.
+    The SHA-256 of what was written is kept in metadata generated_configs[app][rel_path].
+      - absent: created (unless we wrote it before and the user deleted it; --relink creates it)
+      - identical to `content`: left, the digest is recorded
+      - differs, but still exactly what we wrote last time: rewritten (the user did not touch it)
+      - differs otherwise (edited, or from before digests were kept): left alone
+    `links` ("recyclarr->sonarr") are recorded in links_created whenever the file holds them.
+    Returns "created", "updated", "unchanged" or "left". The content is never logged: it holds keys."""
+    path = os.path.join(deploy_dir, *rel_path.split("/"))
+    data = content.encode("utf-8")
+    new_digest = hashlib.sha256(data).hexdigest()
+    metadata = _tracked_metadata(deploy_dir)
+    recorded = ((metadata or {}).get("generated_configs") or {}).get(app, {}).get(rel_path)
+
+    outcome = "created"
+    if os.path.exists(path):
+        try:
+            with open(path, "rb") as f:
+                current = f.read()
+        except OSError as e:
+            write_log(f"Could not read {rel_path}: {str(e)}", level="DEBUG")
+            return "left"
+        current_digest = hashlib.sha256(current).hexdigest()
+        if current_digest == new_digest:
+            outcome = "unchanged"
+        elif recorded == current_digest:
+            outcome = "updated"
+        else:
+            write_log(f"{rel_path} was changed by hand (or is not ours); leaving it untouched.", level="DEBUG")
+            return "left"
+    elif recorded and not relink_requested():
+        write_log(f"{rel_path} was removed; leaving it (run with --relink to create it again).", level="INFO")
+        results.append(f"{rel_path}: removed by hand, left as is (run with --relink to create it again)")
+        return "left"
+
+    if outcome != "unchanged":
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            write_log(f"Could not write {rel_path}: {redact_secrets(str(e))}", level="WARN")
+            return "left"
+        results.append(f"{'Updated' if outcome == 'updated' else 'Generated'} {label}")
+    if metadata is not None:
+        if recorded != new_digest:
+            _record_generated(app, rel_path, new_digest)
+        for link in links:
+            record_link(link)
+    return outcome
+
+
+def restart_container(container: str) -> bool:
+    """`docker restart <container>` so an app picks up a config file written after it started."""
+    return _docker_lifecycle("restart", container)
+
+
 def get_existing_names(list_url: str, rest_invoker) -> set:
     """Names already configured at an additive list-style REST endpoint, so
     re-running the wizard doesn't create duplicate entries. Promoted from

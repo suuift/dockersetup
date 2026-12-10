@@ -266,11 +266,13 @@ def _app_port(state: CurrentState, app: str, default: int) -> int:
 def _link_target(link: str):
     """(app that holds the link, API version, list resource, entry name, target app) for a link
     setup creates, or None for one this probe does not know."""
-    from src.apps.stitch_helpers import _PVR_API_META
+    from src.apps.stitch_helpers import _PVR_API_META, CONFIG_FILE_LINK_SOURCES
     source, sep, target = link.partition("->")
     target = target.strip().lower()
     if not sep or not source.strip():
         return None
+    if source.strip().lower() in CONFIG_FILE_LINK_SOURCES:
+        return None  # a config-file link: nothing in the target app to look at
     if source.strip().lower() == "prowlarr":
         return ("prowlarr", "v1", "applications", target, target) if target in _PROWLARR_TARGETS else None
     meta = _PVR_API_META.get(target)
