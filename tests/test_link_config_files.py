@@ -330,3 +330,87 @@ def test_homepage_file_deleted_by_hand_is_not_created_again_until_relink(deploy,
     monkeypatch.setenv("DS_RELINK", "true")
     _build(deploy, ["sonarr", "homepage"])
     assert _hp(deploy, "services.yaml").exists()
+
+
+# --- Cross-Seed ---
+
+CROSS_SEED_REL = "appdata/cross-seed/config.js"
+
+
+class FakeProwlarr:
+    """REST boundary for Prowlarr's indexer list; records every call."""
+
+    def __init__(self, indexers):
+        self.indexers = indexers
+        self.calls = []
+
+    def __call__(self, url, method="GET", json_payload=None, headers=None, **kw):
+        self.calls.append((method, url.split("?")[0]))
+        if self.indexers is None:
+            raise RuntimeError("cannot reach prowlarr")
+        return list(self.indexers)
+
+
+INDEXERS = [{"id": 4, "name": "A", "enable": True, "protocol": "torrent"},
+            {"id": 5, "name": "B", "enable": False, "protocol": "torrent"},
+            {"id": 6, "name": "C", "enable": True, "protocol": "usenet"},
+            {"id": 9, "name": "D", "enable": True, "protocol": "torrent"}]
+
+
+def _cross_seed(deploy):
+    return deploy / "appdata" / "cross-seed" / "config.js"
+
+
+def _run_cross_seed(deploy, keys, prowlarr, services=("qbittorrent",)):
+    from src.apps.cross_seed import CrossSeedApp
+    set_metadata({**get_metadata(), "selected_services": ["cross-seed", *services, *keys]})
+    return CrossSeedApp().run_stitching(keys, str(deploy), prowlarr)
+
+
+def test_cross_seed_links_client_arr_apps_and_each_enabled_torrent_indexer(deploy, restarts, monkeypatch):
+    monkeypatch.setenv("HTTP_USERNAME", "admin")
+    monkeypatch.setenv("HTTP_PASSWORD", "p@ss/w#rd")
+    prowlarr = FakeProwlarr(INDEXERS)
+    keys = {"sonarr": SKEY, "radarr": RKEY, "prowlarr": "p" * 32}
+    results = _run_cross_seed(deploy, keys, prowlarr)
+    text = _cross_seed(deploy).read_text(encoding="utf-8")
+    assert '"qbittorrent:http://admin:p%40ss%2Fw%23rd@qbit:8081/"' in text
+    assert f'"http://prowlarr:9696/4/api?apikey={"p" * 32}"' in text
+    assert f'"http://prowlarr:9696/9/api?apikey={"p" * 32}"' in text
+    assert "/5/api" not in text and "/6/api" not in text and "{indexer_id}" not in text
+    assert f'sonarr: ["http://sonarr:8989/?apikey={SKEY}"]' in text
+    assert f'radarr: ["http://radarr:7878/?apikey={RKEY}"]' in text
+    assert prowlarr.calls == [("GET", "http://localhost:9696/api/v1/indexer")]
+    assert restarts == [("restart", "cross-seed")]
+    assert SKEY not in " ".join(results) and "p%40ss" not in " ".join(results)
+    meta = get_metadata()
+    assert meta["links_created"] == ["cross-seed->qbittorrent", "cross-seed->prowlarr",
+                                     "cross-seed->sonarr", "cross-seed->radarr"]
+    assert meta["generated_configs"]["cross-seed"][CROSS_SEED_REL] == _digest(_cross_seed(deploy))
+
+
+def test_cross_seed_uses_the_vpn_client_when_that_is_the_one_selected(deploy, restarts):
+    _run_cross_seed(deploy, {}, FakeProwlarr([]), services=("qbittorrent-vpn",))
+    text = _cross_seed(deploy).read_text(encoding="utf-8")
+    assert "@qbit-vpn:8081/" in text and "torznab: []" in text
+    assert get_metadata()["links_created"] == ["cross-seed->qbittorrent-vpn"]
+
+
+def test_cross_seed_without_a_torrent_client_writes_nothing(deploy, restarts):
+    assert _run_cross_seed(deploy, {"sonarr": SKEY}, FakeProwlarr([]), services=()) == []
+    assert not _cross_seed(deploy).exists() and restarts == []
+
+
+def test_cross_seed_picks_up_indexers_added_later_but_not_over_an_edit(deploy, restarts):
+    keys = {"prowlarr": "p" * 32}
+    _run_cross_seed(deploy, keys, FakeProwlarr(None))  # Prowlarr not answering yet
+    assert "torznab: []" in _cross_seed(deploy).read_text(encoding="utf-8")
+    results = _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS))
+    assert results and results[0].startswith("Updated")
+    assert "/4/api" in _cross_seed(deploy).read_text(encoding="utf-8")
+    path = _cross_seed(deploy)
+    path.write_text(path.read_text(encoding="utf-8") + "// mine\n", encoding="utf-8")
+    edited = path.read_bytes()
+    restarts.clear()
+    assert _run_cross_seed(deploy, keys, FakeProwlarr(INDEXERS[:1])) == []
+    assert path.read_bytes() == edited and restarts == []

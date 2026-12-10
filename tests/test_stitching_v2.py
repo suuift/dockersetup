@@ -306,13 +306,18 @@ def test_cleanuparr_respects_existing_user_config(tmp_path):
     assert results == []
 
 
-def test_cross_seed_generates_config(tmp_path):
+def test_cross_seed_generates_config(tmp_path, monkeypatch):
+    from src.utils.state import set_metadata
+    monkeypatch.setenv("DEPLOY_DIR", str(tmp_path))
+    set_metadata({"selected_services": ["cross-seed", "qbittorrent", "prowlarr"]})
+    monkeypatch.setattr("src.apps.stitch_helpers._docker_lifecycle", lambda action, name: True)  # no real docker
     app = CrossSeedApp()
-    results = app.run_stitching({"prowlarr": "pkey"}, str(tmp_path), MagicMock())
+    indexers = [{"id": 3, "enable": True, "protocol": "torrent"}]
+    results = app.run_stitching({"prowlarr": "pkey"}, str(tmp_path), lambda *a, **k: indexers)
     config_path = tmp_path / "appdata" / "cross-seed" / "config.js"
     assert config_path.exists()
     content = config_path.read_text(encoding="utf-8")
-    assert "pkey" in content
+    assert "http://prowlarr:9696/3/api?apikey=pkey" in content
     assert results
 
 
