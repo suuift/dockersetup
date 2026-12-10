@@ -85,6 +85,39 @@ def test_clients_and_api_key_are_written_and_the_container_is_restarted(mylar):
     assert not stitch_helpers.pop_failures()
 
 
+def test_a_setting_saved_while_mylar_runs_survives_the_edit(mylar, monkeypatch):
+    """Mylar rewrites config.ini when it is stopped (and on every save): the file is read again after
+    the stop, so what it saved last is not overwritten by a copy read earlier."""
+    def lifecycle(action, name):
+        mylar.calls.append((action, name))
+        if action == "stop":  # the last thing Mylar saves before it exits
+            mylar.ini.write_text(mylar.ini.read_text(encoding="utf-8").replace("http_port = 8090", "http_port = 9999"),
+                                 encoding="utf-8")
+        return True
+    monkeypatch.setattr("src.apps.stitch_helpers._docker_lifecycle", lifecycle)
+    _run(mylar)
+    text = mylar.ini.read_text(encoding="utf-8")
+    assert "http_port = 9999" in text and "http_port = 8090" not in text
+    assert "qbittorrent_host = http://qbit:8081" in text and "sab_host = http://sabnzbd:8080" in text
+    assert mylar.calls == [("stop", "mylar"), ("start", "mylar")]
+
+
+def test_a_client_added_by_the_user_while_mylar_runs_is_not_replaced(mylar, monkeypatch):
+    """The user picked their own torrent client before Mylar stopped: the second read sees it."""
+    def lifecycle(action, name):
+        mylar.calls.append((action, name))
+        if action == "stop":
+            mylar.ini.write_text(mylar.ini.read_text(encoding="utf-8")
+                                 .replace("qbittorrent_host = None", "qbittorrent_host = http://elsewhere:8081"),
+                                 encoding="utf-8")
+        return True
+    monkeypatch.setattr("src.apps.stitch_helpers._docker_lifecycle", lifecycle)
+    _run(mylar)
+    text = mylar.ini.read_text(encoding="utf-8")
+    assert "qbittorrent_host = http://elsewhere:8081" in text and "torrent_downloader = 0" in text
+    assert "mylar->qbittorrent" not in get_metadata().get("links_created", [])
+
+
 def test_a_rerun_changes_nothing_and_does_not_restart(mylar):
     _, first = _run(mylar)
     mylar.calls.clear()
