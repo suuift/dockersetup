@@ -5,6 +5,10 @@ and removes it when it ends. The file holds the process id and the start time as
 whose process is gone (a crashed or killed run) is stale and is taken over; a lock whose
 process is alive refuses the second run with a message naming it. `--plan` only reads and
 never takes the lock.
+
+A stale lock is removed only by the run that holds `<lock>.takeover` (created O_EXCL), and only
+after it has looked at the lock again under that guard: two runs that both saw the same stale lock
+cannot both remove it, so the later one never deletes the lock the earlier one just took.
 """
 
 import json
@@ -19,6 +23,7 @@ LOCK_NAME = ".dockersetup.lock"
 # A lock file that cannot be read is given this long before it counts as stale: the run that
 # created it may be between creating the file and writing its pid into it.
 _UNREADABLE_GRACE_SECONDS = 30
+_GUARD_SUFFIX = ".takeover"
 
 
 class RunLockedError(RuntimeError):
@@ -86,6 +91,45 @@ def _describe(holder: Optional[dict]) -> str:
     return f"another run (process {holder['pid']}, started {holder.get('started', 'at an unknown time')})"
 
 
+def _refused(holder: Optional[dict], deploy_dir: str, path: str) -> RunLockedError:
+    return RunLockedError(
+        f"{_describe(holder)} is already working on {deploy_dir}. Wait for it to finish; if it "
+        f"crashed, delete {path} and run again.")
+
+
+def _remove_stale(path: str, deploy_dir: str) -> None:
+    """Removes the stale lock `path` under the takeover guard, after checking it again. Raises
+    RunLockedError when it turned out to be live meanwhile (another run took it over first).
+    Returns without removing when another run holds the guard; the caller tries again."""
+    guard = path + _GUARD_SUFFIX
+    try:
+        guard_fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            if time.time() - os.path.getmtime(guard) > _UNREADABLE_GRACE_SECONDS:
+                os.remove(guard)  # left behind by a run that died while taking over
+        except OSError:
+            pass
+        time.sleep(0.05)
+        return
+    os.close(guard_fd)
+    try:
+        holder = _read_lock(path)
+        if os.path.lexists(path) and not _is_stale(path, holder):
+            raise _refused(holder, deploy_dir, path)
+        try:
+            os.remove(path)  # stale: its process is gone
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise RunLockedError(f"The stale lock {path} could not be removed ({e}).")
+    finally:
+        try:
+            os.remove(guard)
+        except OSError:
+            pass
+
+
 def acquire_run_lock(deploy_dir: str) -> str:
     """Takes `<deploy>/.dockersetup.lock` and returns its path. Raises RunLockedError when a
     live run holds it; a stale one (its process is gone) is removed and taken over."""
@@ -93,21 +137,14 @@ def acquire_run_lock(deploy_dir: str) -> str:
     path = lock_path(deploy_dir)
     payload = json.dumps({"pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds"),
                           "started_epoch": time.time()})
-    for _attempt in range(3):
+    for _attempt in range(40):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             holder = _read_lock(path)
             if not _is_stale(path, holder):
-                raise RunLockedError(
-                    f"{_describe(holder)} is already working on {deploy_dir}. Wait for it to finish; if it "
-                    f"crashed, delete {path} and run again.")
-            try:
-                os.remove(path)  # stale: its process is gone
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                raise RunLockedError(f"The stale lock {path} could not be removed ({e}).")
+                raise _refused(holder, deploy_dir, path)
+            _remove_stale(path, deploy_dir)
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(payload)

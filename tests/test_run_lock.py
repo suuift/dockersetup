@@ -121,3 +121,67 @@ def test_the_menu_frees_the_lock_when_the_run_ends(menu, monkeypatch, docker):  
     _main()
     assert menu["preflight"] == 1  # it got as far as the deploy preflight
     assert not (menu["deploy"] / ".dockersetup.lock").exists()
+
+
+def test_a_run_that_takes_over_between_the_stale_check_and_the_removal_keeps_its_lock(tmp_path, other_run, monkeypatch):
+    """Two runs see the same stale lock. The first one takes it over after the second one judged it
+    stale; the second must look again before removing and refuse, not delete the live lock."""
+    live, gone = other_run
+    _write_lock(tmp_path, gone)
+    path = tmp_path / run_lock.LOCK_NAME
+    real_is_stale = run_lock._is_stale
+
+    def first_run_wins_after_the_check(lock, holder):
+        verdict = real_is_stale(lock, holder)
+        if verdict:  # the other run takes over now, before this one removes anything
+            monkeypatch.setattr(run_lock, "_is_stale", real_is_stale)
+            os.remove(lock)
+            path.write_text(json.dumps({"pid": live, "started": "first"}), encoding="utf-8")
+        return verdict
+
+    monkeypatch.setattr(run_lock, "_is_stale", first_run_wins_after_the_check)
+    with pytest.raises(run_lock.RunLockedError) as err:
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert str(live) in str(err.value)
+    assert json.loads(path.read_text(encoding="utf-8"))["pid"] == live  # the first run's lock survives
+    assert not (tmp_path / (run_lock.LOCK_NAME + ".takeover")).exists()
+
+
+def test_a_takeover_leaves_no_guard_file_behind(tmp_path, other_run):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert sorted(p.name for p in tmp_path.iterdir()) == [run_lock.LOCK_NAME]
+
+
+def test_a_guard_left_by_a_crashed_takeover_does_not_block_forever(tmp_path, other_run):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    guard = tmp_path / (run_lock.LOCK_NAME + ".takeover")
+    guard.write_text("", encoding="utf-8")
+    old = guard.stat().st_mtime - 3600
+    os.utime(guard, (old, old))
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+def test_many_runs_over_one_stale_lock_give_exactly_one_winner(tmp_path, other_run):
+    import threading
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    results, barrier = [], threading.Barrier(8)
+
+    def attempt():
+        barrier.wait()
+        try:
+            run_lock.acquire_run_lock(str(tmp_path))
+            results.append("won")
+        except run_lock.RunLockedError:
+            results.append("refused")
+
+    threads = [threading.Thread(target=attempt) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count("won") == 1 and len(results) == 8
