@@ -254,6 +254,16 @@ def entries_run_would_drop(deploy_dir: str, rel_path: str, apps, keys: dict) -> 
             and f"http://{app}:" in text and placeholder_key(app) not in text]
 
 
+def keep_config_for_missing_keys(label: str, file_name: str, dropped, what: str = "key") -> None:
+    """Records that a generator kept `file_name` as it is because `dropped` (app keys) have no
+    `what` this run and rewriting would lose their entries. It is a stitching failure (shown in
+    the run summary, and the app is retried once, which fixes a key that was only slow to arrive),
+    not a silent log line. Names the apps only: no key or file content."""
+    names = ", ".join(dropped)
+    record_failure(f"{label}: no {names} {what} this run; kept {file_name} as it is, so its "
+                   f"{names} entries stay. Run DockerSetup again once those apps are running.")
+
+
 def write_tracked_config(app: str, deploy_dir: str, rel_path: str, content: str, results: list,
                          label: str, links=(), create_only: bool = False) -> str:
     """Writes a config file setup generates for `app` without ever overwriting a user's edit.

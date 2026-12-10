@@ -80,7 +80,8 @@ class NotifiarrApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         import os
         from src.apps.stitch_helpers import (
-            entries_run_would_drop, record_failure, restart_container, write_tracked_config,
+            entries_run_would_drop, keep_config_for_missing_keys, record_failure, restart_container,
+            write_tracked_config,
         )
         from src.modules.env_wizard import read_env_file
         from src.utils.logger import write_log
@@ -101,7 +102,7 @@ class NotifiarrApp(BaseApp):
         dropped = entries_run_would_drop(deploy_dir, "appdata/notifiarr/notifiarr.conf",
                                          ("sonarr", "radarr", "lidarr", "prowlarr"), keys)
         if dropped:
-            write_log(f"Notifiarr: no {', '.join(dropped)} key this run; keeping notifiarr.conf as it is.", level="INFO")
+            keep_config_for_missing_keys("notifiarr", "notifiarr.conf", dropped)
             return results
 
         outcome = write_tracked_config("notifiarr", deploy_dir, "appdata/notifiarr/notifiarr.conf",

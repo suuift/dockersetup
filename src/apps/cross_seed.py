@@ -116,7 +116,9 @@ class CrossSeedApp(BaseApp):
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
         from src.utils.logger import write_log
         from src.utils.state import get_metadata
-        from src.apps.stitch_helpers import entries_run_would_drop, restart_container, write_tracked_config
+        from src.apps.stitch_helpers import (
+            entries_run_would_drop, keep_config_for_missing_keys, restart_container, write_tracked_config,
+        )
 
         results = []
         selected = get_metadata().get("selected_services", [])
@@ -133,8 +135,7 @@ class CrossSeedApp(BaseApp):
         rel_path = "appdata/cross-seed/config.js"
         dropped = entries_run_would_drop(deploy_dir, rel_path, ("sonarr", "radarr", "prowlarr"), present)
         if dropped:
-            write_log(f"Cross-Seed: no {', '.join(dropped)} key or indexer list this run; keeping config.js as it is.",
-                      level="INFO")
+            keep_config_for_missing_keys("cross-seed", "config.js", dropped, what="key or indexer list")
             return results
 
         text, links = self._render(client, keys, torznab)

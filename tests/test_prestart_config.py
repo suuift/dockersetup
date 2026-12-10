@@ -192,3 +192,44 @@ def test_a_prestart_file_still_gets_the_real_keys_when_another_selected_app_has_
     assert f'api_key = "{SKEY}"' in after
     assert stitch_helpers.placeholder_key("sonarr") not in after
     assert results and results[0].startswith("Updated")
+
+
+RKEY = "r" * 32
+
+
+def _selected(deploy, *apps):
+    set_metadata({**get_metadata(), "selected_services": ["qbittorrent", *apps]})
+
+
+def test_a_kept_file_is_reported_naming_the_app_without_a_key_and_no_secrets(deploy):
+    """A rewrite that would lose radarr's real entry is skipped; the user must see that, not only the log."""
+    _selected(deploy, "sonarr", "radarr", "unpackerr")
+    UnpackerrApp().run_stitching({"sonarr": SKEY, "radarr": RKEY}, str(deploy), lambda *a, **k: {})
+    assert stitch_helpers.pop_failures() == []
+    written = _un(deploy).read_bytes()
+
+    UnpackerrApp().run_stitching({"sonarr": "n" * 32}, str(deploy), lambda *a, **k: {})  # radarr gave no key
+
+    assert _un(deploy).read_bytes() == written
+    failures = stitch_helpers.pop_failures()
+    assert len(failures) == 1
+    assert failures[0].startswith("unpackerr:") and "radarr" in failures[0] and "unpackerr.conf" in failures[0]
+    assert "sonarr" not in failures[0]
+    assert not any(secret in failures[0] for secret in (SKEY, RKEY, "n" * 32))
+
+
+def test_a_kept_recyclarr_file_is_reported_too(deploy):
+    from src.apps.recyclarr import RecyclarrApp
+    _selected(deploy, "sonarr", "radarr", "recyclarr")
+    RecyclarrApp().run_stitching({"sonarr": SKEY, "radarr": RKEY}, str(deploy), lambda *a, **k: {})
+    assert stitch_helpers.pop_failures() == []
+    RecyclarrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {})
+    failures = stitch_helpers.pop_failures()
+    assert len(failures) == 1 and failures[0].startswith("recyclarr:") and "radarr" in failures[0]
+
+
+def test_nothing_is_reported_when_every_selected_app_has_its_key(deploy):
+    _selected(deploy, "sonarr", "radarr", "unpackerr")
+    UnpackerrApp().run_stitching({"sonarr": SKEY, "radarr": RKEY}, str(deploy), lambda *a, **k: {})
+    UnpackerrApp().run_stitching({"sonarr": SKEY, "radarr": RKEY}, str(deploy), lambda *a, **k: {})
+    assert stitch_helpers.pop_failures() == []

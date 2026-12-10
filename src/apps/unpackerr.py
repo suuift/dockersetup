@@ -63,7 +63,9 @@ class UnpackerrApp(BaseApp):
         return results
 
     def run_stitching(self, keys: dict, deploy_dir: str, rest_invoker) -> list:
-        from src.apps.stitch_helpers import entries_run_would_drop, restart_container, write_tracked_config
+        from src.apps.stitch_helpers import (
+            entries_run_would_drop, keep_config_for_missing_keys, restart_container, write_tracked_config,
+        )
         from src.utils.logger import write_log
 
         results = []
@@ -74,7 +76,7 @@ class UnpackerrApp(BaseApp):
         dropped = entries_run_would_drop(deploy_dir, "appdata/unpackerr/unpackerr.conf",
                                          ("sonarr", "radarr", "lidarr"), keys)
         if dropped:
-            write_log(f"Unpackerr: no {', '.join(dropped)} key this run; keeping unpackerr.conf as it is.", level="INFO")
+            keep_config_for_missing_keys("unpackerr", "unpackerr.conf", dropped)
             return results
 
         outcome = write_tracked_config("unpackerr", deploy_dir, "appdata/unpackerr/unpackerr.conf",
