@@ -268,3 +268,65 @@ def test_notifiarr_selected_adds_the_account_key_step_to_next_steps():
     assert "notifiarr_account_key" not in dict(next_steps_checklist(["sonarr"]))
     text = dict(next_steps_checklist(["notifiarr"]))["notifiarr_account_key"]
     assert "NOTIFIARR_API_KEY" in text and "notifiarr.com" in text
+
+
+# --- Homepage ---
+
+def _build(deploy, services):
+    from src.modules.compose_build import build_compose_stacks
+    from src.utils.state import save_env_vars
+    set_metadata({**get_metadata(), "selected_services": services, "tier": "1"})
+    save_env_vars({"PUID": "1000", "PGID": "1000", "TZ": "UTC", "DOCKERDIR": str(deploy),
+                   "DATADRIVE": str(deploy / "media"), "USERDIR": str(deploy),
+                   "HTTP_USERNAME": "admin", "HTTP_PASSWORD": "pw"}, file_path=str(deploy / ".env"))
+    assert build_compose_stacks() is True
+
+
+def _hp(deploy, name="services.yaml"):
+    return deploy / "appdata" / "homepage" / "config" / name
+
+
+def test_homepage_widgets_cover_the_selected_apps_and_their_links_are_recorded(deploy):
+    _build(deploy, ["sonarr", "radarr", "homepage"])
+    text = _hp(deploy).read_text(encoding="utf-8")
+    assert "url: http://sonarr:8989" in text and "key: {{HOMEPAGE_VAR_SONARR_API_KEY}}" in text
+    assert "url: http://radarr:7878" in text and "key: {{HOMEPAGE_VAR_RADARR_API_KEY}}" in text
+    assert "lidarr" not in text
+    meta = get_metadata()
+    assert meta["links_created"] == ["homepage->sonarr", "homepage->radarr"]
+    homepage = meta["generated_configs"]["homepage"]
+    assert homepage["appdata/homepage/config/services.yaml"] == _digest(_hp(deploy))
+    assert set(homepage) == {f"appdata/homepage/config/{n}" for n in
+                             ("services.yaml", "widgets.yaml", "bookmarks.yaml", "docker.yaml")}
+
+
+def test_homepage_services_we_wrote_follow_the_selection(deploy):
+    _build(deploy, ["sonarr", "homepage"])
+    assert "radarr" not in _hp(deploy).read_text(encoding="utf-8")
+    _build(deploy, ["sonarr", "radarr", "homepage"])
+    assert "url: http://radarr:7878" in _hp(deploy).read_text(encoding="utf-8")
+
+
+def test_homepage_files_edited_by_hand_survive_a_rebuild(deploy, monkeypatch):
+    monkeypatch.setenv("TEST_MODE", "false")  # outside tests widgets/bookmarks/docker.yaml are rewritten every build
+    _build(deploy, ["sonarr", "homepage"])
+    mine = {}
+    for name in ("services.yaml", "bookmarks.yaml", "widgets.yaml", "docker.yaml"):
+        path = _hp(deploy, name)
+        path.write_text(path.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+        mine[name] = path.read_bytes()
+    _build(deploy, ["sonarr", "radarr", "homepage"])
+    for name, content in mine.items():
+        assert _hp(deploy, name).read_bytes() == content, name
+    assert "radarr" not in _hp(deploy).read_text(encoding="utf-8")
+    assert get_metadata()["links_created"] == ["homepage->sonarr"]
+
+
+def test_homepage_file_deleted_by_hand_is_not_created_again_until_relink(deploy, monkeypatch):
+    _build(deploy, ["sonarr", "homepage"])
+    _hp(deploy, "services.yaml").unlink()
+    _build(deploy, ["sonarr", "homepage"])
+    assert not _hp(deploy, "services.yaml").exists()
+    monkeypatch.setenv("DS_RELINK", "true")
+    _build(deploy, ["sonarr", "homepage"])
+    assert _hp(deploy, "services.yaml").exists()

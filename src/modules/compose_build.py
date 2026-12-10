@@ -346,6 +346,7 @@ location @clean_auth_demanded {
 
         hp_output = ""
         hp_env_mappings = []
+        hp_links = []
         active_hp_groups = []
 
         supported_widgets = {
@@ -456,6 +457,7 @@ location @clean_auth_demanded {
 
                         if w_key in supported_widgets and url:
                             w_type = supported_widgets[w_key]
+                            hp_links.append(f"homepage->{svc_key}")
                             hp_output += "        widget:\n"
                             hp_output += f"          type: {w_type}\n"
                             hp_output += f"          url: http://{clean_key}:{container_port}\n"
@@ -485,9 +487,19 @@ location @clean_auth_demanded {
                         hp_output += "        description: Background Service\n"
                 hp_output += "\n"
 
-        # Write Homepage services.yaml
-        with open(os.path.join(hp_path, "services.yaml"), "w", encoding="utf-8") as f:
-            f.write(hp_output)
+        # Homepage files: created when missing, rewritten only while they are still what we
+        # wrote, never over a file the user edited (stitch_helpers.write_tracked_config).
+        from src.apps.stitch_helpers import write_tracked_config
+        hp_notes = []
+
+        def write_homepage_file(name: str, content: str, links=()):
+            outcome = write_tracked_config("homepage", deploy_dir, f"appdata/homepage/config/{name}",
+                                           content, hp_notes, name, links)
+            if outcome == "left":
+                write_log(f"Homepage {name} was changed by hand; keeping your version.", level="INFO")
+
+        # Write Homepage services.yaml (widgets with url + key for the selected apps)
+        write_homepage_file("services.yaml", hp_output, hp_links)
 
         # Write Homepage settings.yaml (Layout configuration) - Safe Merge
         from ruamel.yaml import YAML
@@ -572,8 +584,7 @@ location @clean_auth_demanded {
       timeStyle: short
       hour12: true
 """
-            with open(widgets_file, "w", encoding="utf-8") as f:
-                f.write(widgets_content)
+            write_homepage_file("widgets.yaml", widgets_content)
 
         # Write Homepage bookmarks.yaml
         bookmarks_file = os.path.join(hp_path, "bookmarks.yaml")
@@ -587,8 +598,7 @@ location @clean_auth_demanded {
         abbr: RE
         href: https://github.com/ChrisTitusTech/winutil/
 """
-            with open(bookmarks_file, "w", encoding="utf-8") as f:
-                f.write(bookmarks_content)
+            write_homepage_file("bookmarks.yaml", bookmarks_content)
 
         # Sanitize existing/new bookmarks.yaml to remove list-wrapped properties
         if os.path.exists(bookmarks_file):
@@ -630,8 +640,10 @@ location @clean_auth_demanded {
                     "socket": "/var/run/docker.sock"
                 }
             }
-            with open(docker_file, "w", encoding="utf-8") as f:
-                yaml.dump(docker_data, f)        # Update the Homepage Compose with dynamic mappings
+            import io
+            docker_text = io.StringIO()
+            yaml.dump(docker_data, docker_text)
+            write_homepage_file("docker.yaml", docker_text.getvalue())        # Update the Homepage Compose with dynamic mappings
         hp_compose_path = os.path.join(stacks_dir, "maintenance", "docker-compose.yml")
         if os.path.exists(hp_compose_path):
             unique_mappings = sorted(list(set(hp_env_mappings)))
@@ -641,7 +653,12 @@ location @clean_auth_demanded {
             new_hp_compose = hp_compose.replace("{{HOMEPAGE_MAPPINGS}}", mapping_str)
             with open(hp_compose_path, "w", encoding="utf-8") as f:
                 f.write(new_hp_compose)
-    # Finalize State
+    # Finalize State. Homepage files record their digests and links in the stored metadata
+    # while the stacks are built; carry those over instead of writing them away.
+    stored = get_metadata()
+    for recorded in ("generated_configs", "links_created"):
+        if recorded in stored:
+            metadata[recorded] = stored[recorded]
     metadata["generated_stacks"] = generated_stacks
     set_metadata(metadata)
 
