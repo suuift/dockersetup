@@ -192,7 +192,7 @@ def link_left_alone(link: str, results: list) -> bool:
 # Apps whose links live in a config file setup writes, not in the other app. Their
 # links_created entries ("recyclarr->sonarr") are not download clients or Prowlarr
 # applications, so the link probe (current_state) leaves them out.
-CONFIG_FILE_LINK_SOURCES = ("recyclarr", "unpackerr", "notifiarr", "homepage", "cross-seed")
+CONFIG_FILE_LINK_SOURCES = ("recyclarr", "unpackerr", "notifiarr", "homepage", "cross-seed", "autobrr")
 
 
 def _tracked_metadata(deploy_dir: str):
@@ -323,6 +323,17 @@ def write_prestart_configs(deploy_dir: str, selected: list) -> list:
         except Exception as e:
             write_log(f"{key}: could not write its config file before start: {redact_secrets(str(e))}", level="WARN")
     return results
+
+
+def wait_for_service_quietly(name: str, port: int, max_timeout_seconds: int = 120) -> bool:
+    """Waits for a keyless app's web port before its API is used; False when it never answered
+    (the calls after it then fail and are recorded, which triggers the second pass)."""
+    try:
+        from src.modules.auto_configure import wait_for_service
+        return wait_for_service(name, port, max_timeout_seconds=max_timeout_seconds)
+    except Exception as e:
+        write_log(f"{name}: readiness wait failed: {str(e)}", level="DEBUG")
+        return False
 
 
 def restart_container(container: str) -> bool:
