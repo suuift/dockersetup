@@ -100,7 +100,9 @@ def wait_for_service(name: str, port: int, max_timeout_seconds: int = 180) -> bo
 # Apps that are is_configurable but have no extractable config-file API key
 # (FlareSolverr is keyless; qBittorrent auths with user/pass in its own
 # stitching) - attempting extraction for these only produces noise failures.
-KEYLESS_APPS = {"flaresolverr", "qbittorrent", "qbittorrent-vpn"}
+# Mylar keeps its API key in config.ini and has none until its own stitching generates it
+# (src/apps/mylar.py publishes it in `keys`), so extraction here would only fail the first run.
+KEYLESS_APPS = {"flaresolverr", "qbittorrent", "qbittorrent-vpn", "mylar"}
 
 _KEY_CHECK_PATHS = {
     "sonarr": "/api/v3/system/status",
@@ -659,6 +661,17 @@ def _config_predates_this_run(deploy_dir: str, service: str) -> bool:
         return False
 
 
+def stitch_order(selected) -> list:
+    """Order the first stitching pass runs the apps in: Seerr last (its wizard needs the media
+    server's libraries); Mylar before Prowlarr (Mylar publishes the API key Prowlarr's application
+    for it needs); otherwise the selection order."""
+    ordered = sorted(selected, key=lambda name: name == "seerr")
+    if "mylar" in ordered and "prowlarr" in ordered and ordered.index("mylar") > ordered.index("prowlarr"):
+        ordered.remove("mylar")
+        ordered.insert(ordered.index("prowlarr"), "mylar")
+    return ordered
+
+
 def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bool:
     """retry_delay / sleep make the second-pass delay injectable (tests).
     retry_delay=None means STITCH_RETRY_DELAY_SECONDS (0 under TEST_MODE).
@@ -812,7 +825,7 @@ def auto_stitch_services(retry_delay=None, sleep=None, should_cancel=None) -> bo
     # --- 3. Execute Strategies dynamically via App Plugins ---
     # Seerr last: its setup wizard needs the media server's libraries, which
     # the Jellyfin/Plex plugins create in this loop.
-    for svc in sorted(selected, key=lambda name: name == "seerr"):
+    for svc in stitch_order(selected):
         app = apps_dict.get(svc)
         if app:
             results, failures = _run_app_stitching(app, keys, deploy_dir)
