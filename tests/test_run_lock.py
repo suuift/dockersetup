@@ -240,3 +240,18 @@ def test_many_runs_over_one_stale_lock_give_exactly_one_winner(tmp_path, other_r
     for t in threads:
         t.join()
     assert results.count("won") == 1 and len(results) == 8
+
+
+def test_a_fresh_takeover_guard_keeps_a_second_taker_out_of_a_stale_lock(tmp_path, other_run, monkeypatch):
+    """The guard is exclusive: while another run holds it (fresh, under 30 s), a taker that sees the
+    same stale lock neither removes the lock nor acquires it; it retries out with RunLockedError."""
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    path = tmp_path / run_lock.LOCK_NAME
+    guard = tmp_path / (run_lock.LOCK_NAME + ".takeover")
+    guard.write_text("", encoding="utf-8")  # another run is mid-takeover right now
+    monkeypatch.setattr(run_lock.time, "sleep", lambda _s: None)  # do not wait out the retries
+    with pytest.raises(run_lock.RunLockedError):
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert json.loads(path.read_text(encoding="utf-8"))["pid"] == gone  # the stale lock was not removed
+    assert guard.exists()  # the other run's guard was not touched
