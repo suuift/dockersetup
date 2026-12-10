@@ -25,9 +25,8 @@ def log_dir(tmp_path, monkeypatch):
 
 
 def _gui_startup(log_dir):
-    """What DockerSetupGUI.__init__ does with the log."""
-    logger.rotate_log(str(log_dir))
-    logger.set_log_path(str(log_dir))
+    """What DockerSetupGUI.__init__ does with the log (it calls this same function)."""
+    logger.start_session_log(str(log_dir))
 
 
 def test_startup_keeps_previous_log_as_old_log(log_dir):
@@ -74,7 +73,7 @@ def test_failed_rotation_does_not_lose_the_previous_log(log_dir, monkeypatch):
     def locked(src, dst):
         raise PermissionError("in use")
 
-    monkeypatch.setattr(os, "rename", locked)
+    monkeypatch.setattr(os, "replace", locked)
     _gui_startup(log_dir)
 
     assert "previous run" in _read(log_dir / "setup.log")
@@ -88,3 +87,40 @@ def test_reconfigure_closes_the_handler_it_removes(log_dir):
 
     assert old is not logger._file_handler
     assert old.stream is None  # closed: setup.log is not kept locked by the dropped handler
+
+
+def test_failed_rotation_deletes_nothing_when_setup_log_is_held_elsewhere(log_dir):
+    (log_dir / "setup.old.log").write_text("older run\n", encoding="utf-8")
+    (log_dir / "setup.log").write_text("previous run\n", encoding="utf-8")
+
+    with open(log_dir / "setup.log", "a", encoding="utf-8"):  # e.g. a second GUI instance
+        logger.rotate_log(str(log_dir))
+
+    assert _read(log_dir / "setup.log") == "previous run\n"
+    assert _read(log_dir / "setup.old.log") == "older run\n"
+
+
+def test_gui_startup_calls_start_session_log():
+    """DockerSetupGUI.__init__ must go through start_session_log (rotate, then open), not open the
+    log itself with set_log_path: that order is what the Windows file lock needs. The host guard
+    blocks building the real window, so read the real source instead of constructing it."""
+    import ast
+
+    path = os.path.join(os.path.dirname(__file__), "..", "src", "gui", "__init__.py")
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "DockerSetupGUI")
+    init = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+    called = [c.func.id for c in ast.walk(init) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+    assert called.count("start_session_log") == 1
+    assert "set_log_path" not in called and "rotate_log" not in called
+
+
+def test_start_session_log_rotates_before_opening(log_dir, monkeypatch):
+    calls = []
+    monkeypatch.setattr(logger, "rotate_log", lambda d: calls.append("rotate"))
+    monkeypatch.setattr(logger, "set_log_path", lambda d: calls.append("open"))
+
+    logger.start_session_log(str(log_dir))
+
+    assert calls == ["rotate", "open"]

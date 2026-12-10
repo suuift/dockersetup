@@ -39,7 +39,7 @@ except Exception:
     pass
 
 from src.utils.paths import get_project_root, get_deploy_dir, get_resource_path, get_clean_env
-from src.utils.logger import rotate_log, set_log_path, write_log
+from src.utils.logger import set_log_path, start_session_log, write_log
 from src.utils.state import get_metadata, set_metadata, save_env_vars
 from src.utils.yaml_parser import get_yaml_content, get_registry_list
 from src.utils.updater import VERSION
@@ -427,8 +427,7 @@ class DockerSetupGUI(ctk.CTk):
         log_dir = os.path.join(initial_deploy, "logs")
         # Rotate setup.log on startup if it's > 0 bytes. Must happen before set_log_path opens it:
         # an open handler locks the file on Windows and the rename would fail.
-        rotate_log(log_dir)
-        set_log_path(log_dir)
+        start_session_log(log_dir)
         
         # Initialize Sidebar button states
         self.update_navigation_buttons()

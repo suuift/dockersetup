@@ -80,11 +80,16 @@ def rotate_log(log_dir: str):
     old_log_path = os.path.join(os.path.dirname(log_path), "setup.old.log")
     try:
         if os.path.isfile(log_path) and os.path.getsize(log_path) > 0:
-            if os.path.exists(old_log_path):
-                os.remove(old_log_path)
-            os.rename(log_path, old_log_path)
+            # os.replace, not remove + rename: if setup.log is locked (second instance) nothing is deleted
+            os.replace(log_path, old_log_path)
     except OSError:
         pass
+
+def start_session_log(log_dir: str):
+    """GUI start-up: keep the previous setup.log as setup.old.log, then log to a fresh setup.log.
+    The order matters (see rotate_log), so it lives in one place."""
+    rotate_log(log_dir)
+    set_log_path(log_dir)
 
 def set_log_path(path: str):
     global _custom_log_path
