@@ -105,7 +105,7 @@ def test_a_run_takes_the_lock_while_it_applies_and_frees_it_after(tmp_path, monk
     assert not (tmp_path / ".dockersetup.lock").exists()
 
 
-def test_the_menu_stops_when_another_run_holds_the_lock(menu, monkeypatch, other_run):  # noqa: F811
+def test_the_menu_stops_when_another_run_holds_the_lock(menu, monkeypatch, other_run, docker):  # noqa: F811
     monkeypatch.delenv("DS_HEADLESS", raising=False)
     live, _gone = other_run
     _write_lock(menu["deploy"], live)
@@ -115,7 +115,7 @@ def test_the_menu_stops_when_another_run_holds_the_lock(menu, monkeypatch, other
     assert json.loads((menu["deploy"] / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"] == live
 
 
-def test_the_menu_frees_the_lock_when_the_run_ends(menu, monkeypatch):  # noqa: F811
+def test_the_menu_frees_the_lock_when_the_run_ends(menu, monkeypatch, docker):  # noqa: F811
     monkeypatch.delenv("DS_HEADLESS", raising=False)
     menu["answer"] = True
     _main()
