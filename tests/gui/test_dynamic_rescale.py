@@ -14,7 +14,7 @@ import pytest
 
 from src.gui import DockerSetupGUI
 
-MIN_LOGICAL_W = 900
+MIN_LOGICAL_W, MIN_LOGICAL_H = 900, 600
 
 
 class ModelWindow:
@@ -47,7 +47,7 @@ class ModelWindow:
         if spec is None:
             return f"{self.logical[0]}x{self.logical[1]}+0+0"
         w, h = (int(v) for v in spec.split("+")[0].split("x"))
-        self.logical = (max(MIN_LOGICAL_W, w), h)
+        self.logical = (max(MIN_LOGICAL_W, w), max(MIN_LOGICAL_H, h))
 
     def apply_scaling_factor(self, scale):
         self.rescales += 1
@@ -93,3 +93,20 @@ def test_user_resize_keeps_the_size_and_settles_in_one_rescale(monkeypatch, plat
     assert len(set(sizes[1:])) == 1, f"window kept changing: {sizes}"
     assert win.rescales == 1, f"expected a single rescale, got {win.rescales}"
     assert win.current_scale == pytest.approx(base_scale * 1.3, abs=0.02)
+
+
+@pytest.mark.parametrize("platform, os_dpi, base_scale", [
+    ("win32", 1.0, 1.0), ("win32", 1.5, 1.0), ("win32", 2.0, 1.0), ("linux", 1.0, 1.25),
+])
+def test_widening_the_window_keeps_its_height(monkeypatch, platform, os_dpi, base_scale):
+    """Only the width changes: the logical height cannot go below the minimum at a larger scale, which
+    used to grow the window (1000x650 -> 1300x780 at DPI 1.0)."""
+    monkeypatch.setattr(sys, "platform", platform)
+    win = ModelWindow(os_dpi, base_scale)
+    start_h = win.winfo_height()
+    target_w = round(win.winfo_width() * 1.3)
+    win.user_drags_to(target_w, start_h)
+    sizes = _settle(win)
+    assert abs(sizes[-1][0] - target_w) <= 2, f"width changed: {sizes}"
+    assert abs(sizes[-1][1] - start_h) <= 2, f"height changed from {start_h}: {sizes}"
+    assert len(set(sizes[1:])) == 1, f"window kept changing: {sizes}"
