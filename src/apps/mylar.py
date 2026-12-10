@@ -72,6 +72,19 @@ class MylarApp(BaseApp):
                 out += [f"[{section}]", f"{key} = {value}"]
         return out
 
+    @classmethod
+    def _torrent_client_chosen(cls, lines: list) -> bool:
+        """True when the user picked a torrent client in Mylar. mylar3 (mylar/config.py) defaults
+        torrent_downloader to 0 (watch folder) and writes it into config.ini on the first start, so 0
+        alone is the default and may be replaced; 0 together with a local_watchdir is a watch folder
+        the user set up. Absent or unset: nothing chosen. Any other number is another client."""
+        value = cls._get(lines, "Client", "torrent_downloader")
+        if value is None:
+            return False
+        if value == "0":
+            return cls._get(lines, "Watchdir", "local_watchdir") is not None
+        return True
+
     @staticmethod
     def _qbit_login(client_key: str, candidates: list):
         """The (user, password) qBittorrent accepts, or None."""
@@ -123,7 +136,7 @@ class MylarApp(BaseApp):
             current_host = self._get(lines, "qBittorrent", "qbittorrent_host")
             if current_host and current_host.rstrip("/") == host:
                 plan["linked"].append(link)
-            elif current_host or self._get(lines, "Client", "torrent_downloader") not in (None, "0"):
+            elif current_host or self._torrent_client_chosen(lines):
                 write_log("Mylar already has its own torrent client set; leaving it.", level="DEBUG")
             elif not link_left_alone(link, plan["results"]):
                 user = os.getenv("HTTP_USERNAME", "admin")

@@ -138,6 +138,26 @@ def test_a_client_the_user_chose_is_left_alone(mylar):
     assert not get_metadata().get("links_created")
 
 
+def test_a_watch_folder_the_user_set_up_is_not_replaced_by_qbittorrent(mylar):
+    """torrent_downloader = 0 is both mylar3's default and the watch-folder choice; a local_watchdir tells them apart."""
+    text = mylar.ini.read_text(encoding="utf-8") + "[Watchdir]\nlocal_watchdir = /downloads/watch\n"
+    mylar.ini.write_text(text, encoding="utf-8")
+    _run(mylar, keys={})
+    after = mylar.ini.read_text(encoding="utf-8")
+    assert "torrent_downloader = 0" in after and "qbittorrent_host = None" in after
+    assert "mylar->qbittorrent" not in get_metadata().get("links_created", [])
+
+
+def test_a_missing_or_empty_downloader_key_is_filled_and_other_usenet_clients_are_kept(mylar):
+    text = mylar.ini.read_text(encoding="utf-8").replace("torrent_downloader = 0\n", "torrent_downloader = \n") \
+        .replace("nzb_downloader = 3\n", "nzb_downloader = 1\n")
+    mylar.ini.write_text(text, encoding="utf-8")
+    _run(mylar)
+    after = mylar.ini.read_text(encoding="utf-8")
+    assert "torrent_downloader = 5" in after and "qbittorrent_host = http://qbit:8081" in after
+    assert "nzb_downloader = 1" in after and "sab_host = None" in after  # an NZBGet choice stays
+
+
 def test_a_deleted_link_stays_deleted_until_relink(mylar, monkeypatch):
     _run(mylar)
     mylar.ini.write_text(INI_DEFAULT, encoding="utf-8")
