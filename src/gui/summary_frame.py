@@ -33,6 +33,11 @@ def next_steps_checklist(selected) -> list:
         items.append(("notifiarr_account_key", "Notifiarr: paste your notifiarr.com account API key "
                       "(https://notifiarr.com/panel/account) into NOTIFIARR_API_KEY in .env and run DockerSetup again. "
                       "Your local Sonarr/Radarr/Lidarr/Prowlarr are already linked."))
+    if "homarr" in selected:
+        items.append(("homarr_integrations", "Homarr: create your admin account on first open, then add your apps under "
+                      "Management > Integrations (Homarr has no setting or API setup can fill in before an account exists). "
+                      "Use the container names as hosts, e.g. http://sonarr:8989 with the API keys from the Sonarr/Radarr "
+                      "settings (they are also in .env as SONARR_API_KEY etc.)."))
     return items
 
 

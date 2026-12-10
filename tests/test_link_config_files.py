@@ -274,6 +274,13 @@ def test_notifiarr_selected_adds_the_account_key_step_to_next_steps():
     assert "NOTIFIARR_API_KEY" in text and "notifiarr.com" in text
 
 
+def test_homarr_selected_adds_the_integrations_step_to_next_steps():
+    from src.gui.summary_frame import next_steps_checklist
+    assert "homarr_integrations" not in dict(next_steps_checklist(["sonarr"]))
+    text = dict(next_steps_checklist(["homarr"]))["homarr_integrations"]
+    assert "Integrations" in text and "http://sonarr:8989" in text
+
+
 # --- Homepage ---
 
 def _build(deploy, services):
