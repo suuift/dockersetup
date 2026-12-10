@@ -9,7 +9,9 @@ Kinds in this version: add_service, remove_service, change_setting,
 update_templates, start_container (a stack on disk whose container docker does
 not report as running; only when the snapshot asked docker), broken_link and
 missing_link (from the link probe, only when the snapshot asked for it; report only, a
-run changes nothing for them, so they do not make the plan "pending"). A removal stops the app's container and keeps its data
+run changes nothing for them, so they do not make the plan "pending"), and purge_data
+(only when `make_plan(..., purge=True)`, i.e. with --purge: one per removed service, listing the
+appdata folders and volumes that would be deleted). A removal stops the app's container and keeps its data
 (`destructive=True` marks it for the confirmation that a later step adds).
 Hand edits to a non-secret .env value that differ from the setup file are
 shown as "change ... back": the setup file wins, nothing is silent.
@@ -29,6 +31,7 @@ UPDATE_TEMPLATES = "update_templates"
 START_CONTAINER = "start_container"
 BROKEN_LINK = "broken_link"
 MISSING_LINK = "missing_link"
+PURGE_DATA = "purge_data"
 # Reported, never applied: they do not count as changes pending.
 REPORT_ONLY = (BROKEN_LINK, MISSING_LINK)
 
@@ -117,18 +120,19 @@ def _stack_of(key: str, apps: dict) -> str:
     return (getattr(app, "stack_group", "") or "utilities") if app else ""
 
 
-def _removal_detail(key: str, wanted: List[str], apps: dict) -> str:
+def _removal_detail(key: str, wanted: List[str], apps: dict, purge: bool = False) -> str:
     """What a run does when `key` is no longer selected. The app is left out of its
     stack's compose file and the stack is started again with --remove-orphans, which
     removes its container. When that was the last app of its stack, deploy_stacks
     retires the stack instead (stack_ops.retire_stale_stacks: `docker compose -p <stack>
     down --remove-orphans`, no -v, and the stack folder moves to stacks/.removed).
-    The data folder is never touched."""
+    The data folder is never touched, except by --purge (`purge`), which the next line of the plan says."""
     stack = _stack_of(key, apps)
+    data = "its data is deleted, see below" if purge else "its data folder is kept"
     if stack and any(_stack_of(k, apps) == stack for k in wanted):
-        return f"remove {key} (its container is removed when stack '{stack}' is started again; its data folder is kept)"
+        return f"remove {key} (its container is removed when stack '{stack}' is started again; {data})"
     return (f"remove {key} (stack '{stack}' is then empty: the run stops it and moves stacks/{stack} to "
-            "stacks/.removed; its data folder is kept)")
+            f"stacks/.removed; {data})")
 
 
 def _container_changes(current: CurrentState, removing: List[str]) -> List[Change]:
@@ -167,8 +171,10 @@ def _link_changes(current: CurrentState, plan: "Plan") -> List[Change]:
     return changes
 
 
-def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] = None) -> Plan:
-    """The changes that bring `current` to `desired`. An empty plan means nothing to do."""
+def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] = None, purge: bool = False) -> Plan:
+    """The changes that bring `current` to `desired`. An empty plan means nothing to do.
+    `purge` (the --purge flag) adds a `purge_data` item per removed service; without it the
+    plan never mentions deleting data."""
     from src.apps.loader import load_apps
     from src.utils.dependency_resolver import resolve_database_dependencies
 
@@ -185,7 +191,11 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
 
     for key in current.selected_services:
         if key not in wanted:
-            plan.changes.append(Change(REMOVE_SERVICE, key, _removal_detail(key, wanted, apps), destructive=True))
+            plan.changes.append(Change(REMOVE_SERVICE, key, _removal_detail(key, wanted, apps, purge), destructive=True))
+            if purge:
+                from src.modules.purge import describe_targets, purge_targets
+                plan.changes.append(Change(PURGE_DATA, key, describe_targets(purge_targets(key, apps, wanted)),
+                                           destructive=True))
     plan.changes.extend(_setting_changes(desired, current))
     plan.changes.extend(_container_changes(current, [k for k in current.selected_services if k not in wanted]))
     plan.changes.extend(_link_changes(current, plan))
@@ -195,7 +205,7 @@ def make_plan(desired: AnswerFile, current: CurrentState, apps: Optional[dict] =
     return plan
 
 
-_GROUPS = (("Will add", (ADD_SERVICE,)), ("Will remove", (REMOVE_SERVICE,)),
+_GROUPS = (("Will add", (ADD_SERVICE,)), ("Will remove", (REMOVE_SERVICE,)), ("Will delete (--purge)", (PURGE_DATA,)),
            ("Will change", (CHANGE_SETTING, UPDATE_TEMPLATES)), ("Will start", (START_CONTAINER,)),
            ("Links to look at", (BROKEN_LINK, MISSING_LINK)))
 

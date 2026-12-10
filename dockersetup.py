@@ -310,6 +310,97 @@ def removals_allowed(answer, assume_yes: bool, out=None) -> bool:
     return False
 
 
+def _apps_a_run_would_remove(answer) -> list:
+    """Apps .metadata.json lists and `answer` no longer does (a removal's apps). Raises when
+    the deployment's state cannot be read: the caller decides what that means."""
+    from src.modules.current_state import snapshot
+    from src.modules.plan import REMOVE_SERVICE, make_plan
+    state = snapshot(resolve_path_slash(answer.deploy_dir))
+    if state.metadata_error:
+        raise RuntimeError(state.metadata_error)
+    if not state.deployed:
+        return []
+    return [c.target for c in make_plan(answer, state).of_kind(REMOVE_SERVICE)]
+
+
+def purge_requested() -> bool:
+    return "--purge" in sys.argv
+
+
+def purge_allowed(answer, assume_yes: bool, out=None):
+    """--purge with --config / --defaults: (ok, apps whose data the run deletes). The flag
+    deletes data for good, so a run with nothing to ask has to be told `--yes`; without
+    it, or when the apps to purge cannot be determined, nothing is applied (ok False).
+    Without --purge the list is empty and nothing is checked."""
+    out = out or (lambda line: console.print(line, markup=False, style="bold red"))
+    if not purge_requested():
+        return True, []
+    try:
+        keys = _apps_a_run_would_remove(answer)
+    except Exception as e:
+        write_log(f"Could not check the config for apps to purge: {str(e)}", level="WARN")
+        out(f"[!] Not applied: --purge could not determine which apps are removed ({str(e)}).")
+        return False, []
+    if not keys:
+        console.print("[i] --purge: no app is removed by this run, so no data is deleted.", style="cyan")
+        return True, []
+    if not assume_yes:
+        out("[!] --purge would permanently delete the data (appdata folders and docker volumes) of: "
+            + ", ".join(keys) + ".")
+        out("    Unattended that needs --yes. Run with --plan --purge to review it first.")
+        return False, []
+    return True, keys
+
+
+def _dropped_services(previous) -> list:
+    """Apps that were selected before (`previous`) and are no longer; a database an app
+    needs is added later by the run itself, so it is not dropped."""
+    from src.utils.state import get_metadata
+    previous = [str(s) for s in (previous or [])]
+    now = list(get_metadata().get("selected_services") or [])
+    try:
+        from src.apps.loader import load_apps
+        from src.utils.dependency_resolver import resolve_database_dependencies
+        now, _ = resolve_database_dependencies(now, load_apps())
+    except Exception as e:
+        write_log(f"Could not resolve database dependencies for the removal check: {str(e)}", level="WARN")
+    return [s for s in previous if s not in now]
+
+
+def confirm_purge(dropped, confirm=None, out=None) -> list:
+    """Menu [1] with --purge, after the removal itself was confirmed: asks separately whether
+    the data of the removed apps is deleted too (default no). Returns the apps to purge:
+    all of `dropped` when confirmed, none otherwise."""
+    out = out or (lambda line: console.print(line, markup=False))
+    confirm = confirm or (lambda message: safe_confirm(message, default=False))
+    dropped = list(dropped or [])
+    if not dropped:
+        return []
+    out("--purge: this permanently deletes the data (appdata folders and docker volumes) of: "
+        + ", ".join(dropped) + ". It cannot be undone.")
+    if confirm("Delete the data of these apps too?"):
+        return dropped
+    out("[i] Their data is kept.")
+    return []
+
+
+def _purge_removed_data(d_dir: str, keys) -> bool:
+    """Deletes the data of the removed apps `keys` after the stacks were applied. True when
+    everything was deleted. Apps that are selected now are never purged."""
+    from src.apps.loader import load_apps
+    from src.modules.purge import purge_removed
+    from src.utils.dependency_resolver import resolve_database_dependencies
+    from src.utils.state import get_metadata
+    write_step("Deleting the data of the removed apps (--purge)")
+    apps = load_apps()
+    keep, _ = resolve_database_dependencies(list(get_metadata().get("selected_services") or []), apps)
+    purged, failed = purge_removed(resolve_path_slash(d_dir), keys, apps=apps, keep=keep,
+                                   progress_cb=lambda line: console.print(line, markup=False))
+    if failed:
+        console.print("[!] Data could not be deleted for: " + ", ".join(failed), style="bold red")
+    return not failed
+
+
 def confirm_removed_services(previous, confirm=None, out=None) -> bool:
     """Menu [1] over an existing deployment: after the service selection, lists the apps
     that were selected before and no longer are, and asks before anything is applied.
@@ -319,14 +410,7 @@ def confirm_removed_services(previous, confirm=None, out=None) -> bool:
     out = out or (lambda line: console.print(line, markup=False))
     confirm = confirm or (lambda message: safe_confirm(message, default=False))
     previous = [str(s) for s in (previous or [])]
-    now = list(get_metadata().get("selected_services") or [])
-    try:  # a database an app needs is added later by the run itself, so it is not a removal
-        from src.apps.loader import load_apps
-        from src.utils.dependency_resolver import resolve_database_dependencies
-        now, _ = resolve_database_dependencies(now, load_apps())
-    except Exception as e:
-        write_log(f"Could not resolve database dependencies for the removal check: {str(e)}", level="WARN")
-    dropped = [s for s in previous if s not in now]
+    dropped = _dropped_services(previous)
     if not dropped:
         return True
     out("These apps are no longer selected and will be removed: " + ", ".join(dropped)
@@ -349,14 +433,18 @@ def run_unattended(config_path: str, project_root: str) -> int:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
 
+    purge_ok, purge = purge_allowed(answer, assume_yes="--yes" in sys.argv)
+    if not purge_ok:
+        return 1
     if not removals_allowed(answer, assume_yes="--yes" in sys.argv):
         return 1
-    return _run_answer(answer)
+    return _run_answer(answer, purge=purge)
 
 
-def _run_answer(answer, keep_saved_choices: bool = False) -> int:
+def _run_answer(answer, keep_saved_choices: bool = False, purge=()) -> int:
     """Applies a validated AnswerFile and runs the standard pipeline with zero
-    prompts (shared by --config and --defaults)."""
+    prompts (shared by --config and --defaults). `purge`: removed apps whose data
+    is deleted once the stacks are applied (--purge, already confirmed)."""
     from src.modules.answer_file import apply_answer_file
 
     try:
@@ -391,6 +479,7 @@ def _run_answer(answer, keep_saved_choices: bool = False) -> int:
         build_compose_stacks()
         write_setup_file()  # the record of this run, kept even if a later step fails
         deploy_stacks()
+        purge_failed = bool(purge) and not _purge_removed_data(d_dir, purge)
         auto_stitch_services()
 
         report = run_verification()
@@ -402,7 +491,7 @@ def _run_answer(answer, keep_saved_choices: bool = False) -> int:
 
         console.print(f"\nUnattended install finished at {d_dir}", style="cyan")
         console.print(f"Verification result: {report['summary']}", style="cyan")
-        return 0 if report["summary"] == "PASS" else 1
+        return 0 if report["summary"] == "PASS" and not purge_failed else 1
     except Exception as e:
         import traceback
         err_msg = traceback.format_exc()
@@ -442,10 +531,13 @@ def run_defaults(project_root: str) -> int:
         return 1
     # Without readable saved services (a lost or corrupt .metadata.json) the preset would
     # stop the stacks already on disk: that needs --yes like a --config removal.
+    purge_ok, purge = purge_allowed(answer, assume_yes="--yes" in sys.argv)
+    if not purge_ok:
+        return 1
     if not removals_allowed(answer, assume_yes="--yes" in sys.argv):
         return 1
     # Over an existing deployment the saved tier and seed choice are kept.
-    return _run_answer(answer, keep_saved_choices=bool(existing))
+    return _run_answer(answer, keep_saved_choices=bool(existing), purge=purge)
 
 
 def normalize_existing_deploy_choice(raw) -> str:
@@ -521,7 +613,7 @@ def run_plan(project_root: str) -> int:
             console.print(f"[!] {state.metadata_error}. Fix or restore {deploy_dir}/.metadata.json "
                           "(see --restore-config), then run --plan again.", style="bold red")
             return 1
-        plan = make_plan(answer, state)
+        plan = make_plan(answer, state, purge=purge_requested())
     except Exception as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return 1
@@ -595,6 +687,9 @@ def main():
             if os.environ.pop("DS_RELINK", None):
                 # A window can deploy again and again; a flag meant for one run must not stick to all of them.
                 console.print("[i] --relink applies to command-line runs only; it is ignored in the GUI.", style="yellow")
+            if purge_requested():
+                # Deleting data is only ever asked for in a command-line run, with its own confirmation.
+                console.print("[i] --purge applies to command-line runs only; it is ignored in the GUI.", style="yellow")
             try:
                 from src.gui import DockerSetupGUI
                 app = DockerSetupGUI()
@@ -797,6 +892,10 @@ def main():
                     if os.getenv("DS_HEADLESS") != "true" and not confirm_removed_services(previous_selection):
                         console.print("[i] Cancelled. Nothing was changed.", style="yellow")
                         continue
+                    # --purge: the data of the removed apps goes only after a second, separate confirmation.
+                    purge_keys = []
+                    if purge_requested() and os.getenv("DS_HEADLESS") != "true":
+                        purge_keys = confirm_purge(_dropped_services(previous_selection))
                     if not run_deploy_preflight():
                         # If user declined due to port conflicts
                         continue
@@ -806,6 +905,8 @@ def main():
                     build_compose_stacks()
                     write_setup_file()  # the record of this run, kept even if a later step fails
                     deploy_stacks()
+                    if purge_keys:
+                        _purge_removed_data(d_dir, purge_keys)
                     auto_stitch_services()
                     run_verification()
                 except Exception as e:
