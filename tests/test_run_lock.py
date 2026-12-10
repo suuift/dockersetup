@@ -1,0 +1,123 @@
+"""Build-order step 13: <deploy>/.dockersetup.lock stops two runs from applying at once.
+
+The lock holds the pid and start time of the run; a dead pid is a stale lock and is taken
+over, a live one refuses the second run. Wired into --config/--defaults (_run_answer) and the
+interactive menu; the GUI case is in tests/gui/test_run_lock_gui.py. No docker, no prompts.
+"""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+import dockersetup
+from src.utils import run_lock
+from tests.scripted_docker import docker  # noqa: F401  (fixture: no real docker)
+from tests.test_menu_confirm import _main, menu  # noqa: F401  (fixtures and driver)
+from tests.test_plan import deploy  # noqa: F401  (fixture)
+
+
+@pytest.fixture
+def other_run(tmp_path):
+    """A live process standing in for another DockerSetup run, and one that is gone."""
+    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    try:
+        yield live.pid, gone.pid
+    finally:
+        live.kill()
+        live.wait()
+
+
+def _write_lock(deploy_dir, pid):
+    (deploy_dir / run_lock.LOCK_NAME).write_text(json.dumps({"pid": pid, "started": "2026-12-09T10:00:00"}),
+                                                 encoding="utf-8")
+
+
+def test_the_lock_holds_pid_and_start_time_and_is_removed_after(tmp_path):
+    with run_lock.run_lock(str(tmp_path)):
+        data = json.loads((tmp_path / ".dockersetup.lock").read_text(encoding="utf-8"))
+        assert data["pid"] == os.getpid() and data["started"]
+    assert not (tmp_path / ".dockersetup.lock").exists()
+
+
+def test_the_lock_is_removed_when_the_run_raises(tmp_path):
+    with pytest.raises(RuntimeError):
+        with run_lock.run_lock(str(tmp_path)):
+            raise RuntimeError("boom")
+    assert not (tmp_path / ".dockersetup.lock").exists()
+
+
+def test_a_live_lock_refuses_a_second_run_and_is_left_alone(tmp_path, other_run):
+    live, _gone = other_run
+    _write_lock(tmp_path, live)
+    with pytest.raises(run_lock.RunLockedError) as err:
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert str(live) in str(err.value) and ".dockersetup.lock" in str(err.value)
+    run_lock.release_run_lock(str(tmp_path))  # not ours: stays
+    assert json.loads((tmp_path / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"] == live
+
+
+def test_a_stale_lock_is_taken_over(tmp_path, other_run):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert json.loads((tmp_path / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+def test_an_unreadable_lock_counts_as_stale_only_after_a_grace_period(tmp_path):
+    path = tmp_path / ".dockersetup.lock"
+    path.write_text("{half written", encoding="utf-8")
+    with pytest.raises(run_lock.RunLockedError):
+        run_lock.acquire_run_lock(str(tmp_path))  # a run may be writing it right now
+    old = path.stat().st_mtime - 3600
+    os.utime(path, (old, old))
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert json.loads(path.read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+def test_a_run_over_a_live_lock_does_not_apply_anything(tmp_path, monkeypatch, other_run, capsys):
+    from src.modules.answer_file import AnswerFile
+    live, _gone = other_run
+    _write_lock(tmp_path, live)
+    applied = []
+    monkeypatch.setattr("src.modules.answer_file.apply_answer_file", lambda *a, **k: applied.append(1) or str(tmp_path))
+    answer = AnswerFile(deploy_dir=str(tmp_path), selected_services=["sonarr"])
+    assert dockersetup._run_answer(answer) == 1
+    assert applied == []
+    assert (tmp_path / ".dockersetup.lock").exists()  # the other run's lock is untouched
+
+
+def test_a_run_takes_the_lock_while_it_applies_and_frees_it_after(tmp_path, monkeypatch):
+    from src.modules.answer_file import AnswerFile
+    seen = []
+
+    def apply(answer, keep_saved_choices=False):
+        seen.append((tmp_path / ".dockersetup.lock").exists())
+        raise ValueError("stop here")  # the run ends with exit code 1 right after the lock was seen
+
+    monkeypatch.setattr("src.modules.answer_file.apply_answer_file", apply)
+    answer = AnswerFile(deploy_dir=str(tmp_path), selected_services=["sonarr"])
+    assert dockersetup._run_answer(answer) == 1
+    assert seen == [True]
+    assert not (tmp_path / ".dockersetup.lock").exists()
+
+
+def test_the_menu_stops_when_another_run_holds_the_lock(menu, monkeypatch, other_run):  # noqa: F811
+    monkeypatch.delenv("DS_HEADLESS", raising=False)
+    live, _gone = other_run
+    _write_lock(menu["deploy"], live)
+    menu["answer"] = True
+    _main()
+    assert menu["preflight"] == 0
+    assert json.loads((menu["deploy"] / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"] == live
+
+
+def test_the_menu_frees_the_lock_when_the_run_ends(menu, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("DS_HEADLESS", raising=False)
+    menu["answer"] = True
+    _main()
+    assert menu["preflight"] == 1  # it got as far as the deploy preflight
+    assert not (menu["deploy"] / ".dockersetup.lock").exists()

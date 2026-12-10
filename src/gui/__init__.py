@@ -973,6 +973,14 @@ class DockerSetupGUI(ctk.CTk):
             )
             return
 
+        # One apply at a time per deployment folder (a command-line run may hold the lock).
+        from src.utils.run_lock import RunLockedError, acquire_run_lock
+        try:
+            acquire_run_lock(os.path.normpath(get_deploy_dir()))
+        except RunLockedError as e:
+            messagebox.showerror("Another Run Is Active", str(e))
+            return
+
         from src.apps.stitch_helpers import set_seed_opt_in
         set_seed_opt_in(get_metadata().get("seed_opt_in", True))
 
@@ -1142,6 +1150,8 @@ class DockerSetupGUI(ctk.CTk):
             err_msg = f"An error occurred during deployment:\n\n{str(e)}\n\nPlease check the logs for detailed information."
             self.after(0, lambda: self.show_deployment_failure_dialog(err_msg))
         finally:
+            from src.utils.run_lock import release_run_lock
+            release_run_lock(os.path.normpath(deploy_dir))
             self.deployment_active = False
             cancel_was_requested = self.deployment_cancel_requested
             self.deployment_cancel_requested = False

@@ -441,10 +441,34 @@ def run_unattended(config_path: str, project_root: str) -> int:
     return _run_answer(answer, purge=purge)
 
 
+def lock_or_report(d_dir: str) -> bool:
+    """Takes <deploy>/.dockersetup.lock for this run. False, with a message, when another
+    run holds it; the caller then does not start. Release with `release_run_lock`."""
+    from src.utils.run_lock import RunLockedError, acquire_run_lock
+    try:
+        acquire_run_lock(resolve_path_slash(d_dir))
+    except RunLockedError as e:
+        console.print(f"[!] {str(e)}", style="bold red")
+        return False
+    return True
+
+
 def _run_answer(answer, keep_saved_choices: bool = False, purge=()) -> int:
     """Applies a validated AnswerFile and runs the standard pipeline with zero
     prompts (shared by --config and --defaults). `purge`: removed apps whose data
-    is deleted once the stacks are applied (--purge, already confirmed)."""
+    is deleted once the stacks are applied (--purge, already confirmed). One run at
+    a time per deployment folder: a second one stops with a message (the run lock)."""
+    from src.utils.run_lock import release_run_lock
+
+    if not lock_or_report(answer.deploy_dir):
+        return 1
+    try:
+        return _apply_answer_locked(answer, keep_saved_choices=keep_saved_choices, purge=purge)
+    finally:
+        release_run_lock(resolve_path_slash(answer.deploy_dir))
+
+
+def _apply_answer_locked(answer, keep_saved_choices: bool = False, purge=()) -> int:
     from src.modules.answer_file import apply_answer_file
 
     try:
@@ -867,6 +891,8 @@ def main():
                     else:
                         os.environ["SKIP_SELECTION"] = "true"
 
+                if not lock_or_report(d_dir):
+                    continue  # another run is applying to this folder
                 set_log_path(d_dir)
                 write_log(f"Initializing install at {d_dir}...", level="INFO", clear=True)
 
@@ -916,6 +942,9 @@ def main():
                     console.print(f"\n[!] SETUP FAILED\nReason: {str(e)}", style="bold red")
                     console.print(f"Please check the log for details: {get_log_path()}", style="grey50")
                     failed = True
+                finally:
+                    from src.utils.run_lock import release_run_lock
+                    release_run_lock(resolve_path_slash(d_dir))
 
                 if not failed:
                     metadata = get_metadata()  # Reload metadata
