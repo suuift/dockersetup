@@ -106,9 +106,11 @@ def write_log(message: str, level: str = "INFO", clear: bool = False):
         except OSError:
             pass
             
-    if not _logger.handlers:
+    # configure_logging() always attaches the GUI handler, so "no handlers" alone cannot tell that
+    # the clear above dropped the file handler: rebuild whenever the file handler is missing.
+    if not _logger.handlers or _file_handler is None:
         configure_logging()
-    elif _file_handler and os.path.abspath(_file_handler.baseFilename) != os.path.abspath(log_path):
+    elif os.path.abspath(_file_handler.baseFilename) != os.path.abspath(log_path):
         configure_logging()
         
     log_level = logging.INFO
