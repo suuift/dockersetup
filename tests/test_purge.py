@@ -73,9 +73,38 @@ def test_a_folder_an_app_that_stays_also_uses_is_left_out():
     from src.apps.loader import load_apps
     apps = load_apps()
     npm = "npm plus (+goaccess)"
-    assert "npm" in purge_targets("crowdsec", apps).dirs
-    assert "npm" not in purge_targets("crowdsec", apps, keep=[npm]).dirs
-    assert "crowdsec" in purge_targets("crowdsec", apps, keep=[npm]).dirs
+    # crowdsec only reads npm's log folder (a :ro mount), so it never targets appdata/npm
+    assert purge_targets("crowdsec", apps).dirs == ["crowdsec"]
+    assert purge_targets("crowdsec", apps, keep=[npm]).dirs == ["crowdsec"]
+    # a rw folder two apps share is still left out when the other one stays
+    both = "  {k}:\n    volumes:\n      - $DOCKERDIR/appdata/both:/x\n"
+    shared = {k: FakeApp(k, template=both.format(k=k)) for k in ("a", "b")}
+    assert purge_targets("a", shared, keep=["b"]).dirs == []
+
+
+def test_crowdsec_purge_never_targets_npm_even_with_npm_unselected(populated, docker):
+    from src.apps.loader import load_apps
+    apps = load_apps()
+    for folder in ("crowdsec", "npm"):
+        (populated / "appdata" / folder / "logs").mkdir(parents=True)
+    targets = purge_targets("crowdsec", apps, keep=[])  # npm is not selected, so not in keep either
+    assert "npm" not in targets.dirs
+    purge_service(str(populated), targets)
+    assert (populated / "appdata" / "npm" / "logs").is_dir()
+    assert not (populated / "appdata" / "crowdsec").exists()
+
+
+def test_a_read_only_mount_is_not_owned_but_a_rw_one_is():
+    template = ("  x:\n    volumes:\n      - $DOCKERDIR/appdata/other/logs:/l:ro\n"
+                "      - ${DOCKERDIR}/appdata/mine:/m\n")
+    assert purge_targets("x", {"x": FakeApp("x", template=template)}).dirs == ["mine"]
+
+
+def test_a_folder_another_catalog_app_owns_is_never_targeted_even_when_unselected():
+    theirs = "  other:\n    volumes:\n      - $DOCKERDIR/appdata/theirs:/c\n"
+    mine = "  mine:\n    volumes:\n      - $DOCKERDIR/appdata/theirs:/c\n      - $DOCKERDIR/appdata/mine:/m\n"
+    apps = {"mine": FakeApp("mine", template=mine), "other": FakeApp("other", template=theirs)}
+    assert purge_targets("mine", apps, keep=[]).dirs == ["mine"]
 
 
 def test_named_volumes_are_project_prefixed_and_shared_ones_stay():

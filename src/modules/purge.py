@@ -7,7 +7,10 @@ outside <deploy dir>/appdata (a folder that resolves elsewhere is refused).
 
 What belongs to an app is read from its compose template, not guessed from its key: the
 qbittorrent app keeps its data in appdata/qbit, a PostgreSQL app in appdata/postgres.
-A folder or volume that an app that stays also uses is never touched.
+A folder or volume that an app that stays also uses is never touched. Only folders the app
+owns are targeted: a read-only (`:ro`) mount is another app's folder it merely reads (crowdsec
+reads appdata/npm/logs), and a folder another catalog app, selected or not, keeps its data in
+is never the target of this app's purge.
 """
 
 import os
@@ -39,8 +42,21 @@ def _template(app) -> str:
         return ""
 
 
-def _appdata_dirs(template: str) -> List[str]:
-    return list(dict.fromkeys(m for m in _APPDATA_REF.findall(template) if _SAFE_NAME.match(m)))
+def _is_read_only(line: str) -> bool:
+    """True when a volume line mounts its source read-only (`src:/path:ro`, `:ro,z`)."""
+    parts = line.strip().rstrip("\"'").split(":")
+    return len(parts) >= 3 and "ro" in parts[-1].split(",")
+
+
+def _appdata_dirs(template: str, include_read_only: bool = False) -> List[str]:
+    """Folders under appdata/ a template mounts. Read-only mounts are left out unless
+    `include_read_only`: an app only reads those, it does not own them."""
+    found = []
+    for line in template.splitlines():
+        if not include_read_only and _is_read_only(line):
+            continue
+        found.extend(m for m in _APPDATA_REF.findall(line) if _SAFE_NAME.match(m))
+    return list(dict.fromkeys(found))
 
 
 def _named_volumes(template: str) -> List[str]:
@@ -71,12 +87,18 @@ def purge_targets(key: str, apps: dict, keep: Iterable[str] = ()) -> PurgeTarget
     template = _template(app) if app else ""
     stack = (getattr(app, "stack_group", "") or "utilities") if app else ""
     dirs = _appdata_dirs(template) or ([key] if _SAFE_NAME.match(key) else [])
+    # A folder another catalog app (selected or not) keeps its data in is not this app's to delete.
+    owned_elsewhere = set()
+    for other_key, other_app in apps.items():
+        if other_key != key:
+            owned_elsewhere.update(_appdata_dirs(_template(other_app)))
+    dirs = [d for d in dirs if d not in owned_elsewhere]
     volumes = _named_volumes(template)
     for other_key in keep:
         if other_key == key or other_key not in apps:
             continue
         other = _template(apps[other_key])
-        shared_dirs = set(_appdata_dirs(other))
+        shared_dirs = set(_appdata_dirs(other, include_read_only=True))
         dirs = [d for d in dirs if d not in shared_dirs]
         if (getattr(apps[other_key], "stack_group", "") or "utilities") == stack:
             volumes = [v for v in volumes if v not in set(_named_volumes(other))]
