@@ -53,7 +53,7 @@ from src.modules.compose_build import build_compose_stacks
 from src.modules.answer_file import write_setup_file
 from src.utils.gpu import configure_hw_transcoding
 from src.modules.deploy_start import deploy_stacks
-from src.modules.auto_configure import auto_stitch_services
+from src.modules.auto_configure import auto_stitch_services, mark_run_start
 from src.modules.env_wizard import (
     COMMON_ZONES, detect_timezone, new_random_password, read_env_file, existing_secret,
     secrets_missing_from, quote_env_value, split_secret_env, session_secrets, remember_session_secrets,
@@ -1086,6 +1086,7 @@ class DockerSetupGUI(ctk.CTk):
             self._set_progress(0.05)
             self.log_message("[INFO] Starting preflight system validation checks...")
             set_log_path(os.path.join(deploy_dir, "logs"))
+            mark_run_start()
             run_system_preflight()
             self._set_step_status("Preflight", "Completed", "green")
             if cancelled_now("Preflight", ["Dirs", "Network", "Compose", "Containers", "Stitch"]):

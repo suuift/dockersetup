@@ -533,11 +533,12 @@ def _apply_answer_locked(answer, keep_saved_choices: bool = False, purge=()) -> 
         from src.modules.network import setup_networks
         from src.modules.compose_build import build_compose_stacks
         from src.modules.deploy_start import deploy_stacks
-        from src.modules.auto_configure import auto_stitch_services
+        from src.modules.auto_configure import auto_stitch_services, mark_run_start
         from src.modules.verify_deploy import run_verification
 
         from src.modules.answer_file import write_setup_file
 
+        mark_run_start()
         run_system_preflight()
         if not run_deploy_preflight():
             console.print("[!] SETUP FAILED: deploy preflight declined (e.g. unresolved port conflicts).", style="bold red")
@@ -1009,10 +1010,11 @@ def main():
                     from src.modules.network import setup_networks
                     from src.modules.compose_build import build_compose_stacks
                     from src.modules.deploy_start import deploy_stacks
-                    from src.modules.auto_configure import auto_stitch_services
+                    from src.modules.auto_configure import auto_stitch_services, mark_run_start
                     from src.modules.verify_deploy import run_verification
                     from src.modules.answer_file import write_setup_file
 
+                    mark_run_start()
                     run_system_preflight()
                     purge_keys = []
                     if existing_mode:

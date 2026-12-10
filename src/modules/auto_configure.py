@@ -650,6 +650,15 @@ def _wait_before_retry(seconds, sleep=None, should_cancel=None) -> bool:
 _PROCESS_START = time.time()
 
 
+def mark_run_start() -> None:
+    """Stamps the start of a deploy run (CLI, unattended and GUI call it before the first step).
+    "Written during this run" is judged against this, not against the process start: the GUI
+    stays open across deploys, and a file the user edited between two of them must not count
+    as something the image generated during the second."""
+    global _PROCESS_START
+    _PROCESS_START = time.time()
+
+
 def _config_predates_this_run(deploy_dir: str, service: str) -> bool:
     """True when appdata/<service>/config/config.xml (the *arr apps' config)
     was written before this process started, i.e. by an earlier run. A

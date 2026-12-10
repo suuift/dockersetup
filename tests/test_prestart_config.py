@@ -144,6 +144,19 @@ def test_process_start_decides_what_counts_as_this_run(deploy, monkeypatch):
     assert path.read_text(encoding="utf-8") == "# something\n"
 
 
+def test_a_second_deploy_in_one_session_leaves_a_file_edited_between_the_two(deploy, monkeypatch):
+    """The GUI stays open across deploys: the process start is hours before the second run, so a
+    hand edit made between the runs is newer than it and must still not count as image-made."""
+    monkeypatch.setattr(auto_configure, "_PROCESS_START", time.time() - 3600)  # the GUI was opened an hour ago
+    path = _un(deploy)
+    path.parent.mkdir(parents=True)
+    path.write_text("# edited by hand after the first deploy\n", encoding="utf-8")
+    _age(path, 300)  # newer than the process start, older than the second deploy
+    auto_configure.mark_run_start()  # what the second deploy does first
+    assert UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {}) == []
+    assert path.read_text(encoding="utf-8") == "# edited by hand after the first deploy\n"
+
+
 def test_tracked_file_with_a_different_digest_is_never_overwritten_even_if_new(deploy):
     stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
     path = _un(deploy)

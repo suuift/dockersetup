@@ -225,9 +225,10 @@ def placeholder_key(app: str) -> str:
 
 
 def _written_this_run(path: str) -> bool:
-    """True when `path` was written at or after this process started: no earlier run and no
-    user edit from before this run can have made it, so it is something an image generated
-    when its container started (or a file nothing else owns yet)."""
+    """True when `path` was written at or after this deploy run started (auto_configure.
+    mark_run_start; the process start until a run begins): no earlier run and no user edit
+    from before this run can have made it, so it is something an image generated when its
+    container started (or a file nothing else owns yet)."""
     from src.modules.auto_configure import _PROCESS_START  # looked up per call (tests move it)
     try:
         return os.path.getmtime(path) >= _PROCESS_START

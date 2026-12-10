@@ -100,6 +100,15 @@ def test_run_defaults_runs_the_whole_pipeline_with_the_preset_and_no_prompts(mon
     assert sorted(get_metadata()["selected_services"]) == sorted(recommended_services())
 
 
+def test_the_run_start_is_stamped_before_the_first_step(monkeypatch):
+    order = []
+    _pipeline(monkeypatch, order)
+    monkeypatch.setattr("src.modules.auto_configure.mark_run_start", lambda: order.append("mark_run_start"))
+    monkeypatch.setattr(dockersetup, "get_default_deployment_dir", lambda: SANDBOX)
+    assert dockersetup.run_defaults(TEST_PROJECT_ROOT) == 0
+    assert order[:2] == ["mark_run_start", "run_system_preflight"]
+
+
 def test_run_defaults_over_an_existing_deployment_upgrades_without_resetting_the_selection(monkeypatch):
     from src.utils.state import get_metadata, set_metadata
     md = get_metadata()
