@@ -174,3 +174,21 @@ def test_cross_seed_image_default_config_is_replaced_after_start(deploy):
     CrossSeedApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: [])
     assert f"apikey={SKEY}" in path.read_text(encoding="utf-8")
     assert "cross-seed->sonarr" in get_metadata()["links_created"]
+
+
+def test_a_prestart_file_still_gets_the_real_keys_when_another_selected_app_has_none(deploy):
+    """The file written before start lists sonarr and radarr with PENDING_ placeholders. Radarr
+    has no key this run, but its entry is only a placeholder: nothing real would be dropped, so
+    sonarr's real key is still written."""
+    set_metadata({**get_metadata(), "selected_services": ["qbittorrent", "sonarr", "radarr", "unpackerr"]})
+    stitch_helpers.write_prestart_configs(str(deploy), get_metadata()["selected_services"])
+    before = _un(deploy).read_text(encoding="utf-8")
+    assert stitch_helpers.placeholder_key("radarr") in before and "http://radarr:" in before
+    assert stitch_helpers.entries_run_would_drop(str(deploy), UN_REL, ("sonarr", "radarr"), {"sonarr": SKEY}) == []
+
+    results = UnpackerrApp().run_stitching({"sonarr": SKEY}, str(deploy), lambda *a, **k: {})
+
+    after = _un(deploy).read_text(encoding="utf-8")
+    assert f'api_key = "{SKEY}"' in after
+    assert stitch_helpers.placeholder_key("sonarr") not in after
+    assert results and results[0].startswith("Updated")
