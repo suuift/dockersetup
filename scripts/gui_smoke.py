@@ -271,9 +271,6 @@ def main(argv=None):
 
     import customtkinter as ctk
     app = DockerSetupGUI()
-    # The app re-scales itself when its width changes (apply_dynamic_resize_scale), which on a
-    # scaled display grows the window again; keep it at the size set here for stable captures.
-    app.apply_dynamic_resize_scale = lambda: None
     app.geometry("1000x650+0+0")
     app.report_callback_exception = lambda t, v, tb: record_error(
         "tk callback", "".join(traceback.format_exception(t, v, tb)))

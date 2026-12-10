@@ -240,10 +240,29 @@ class DockerSetupGUI(ctk.CTk):
         if abs(self.last_scaled_width - current_width) < 15:
             return
         self.last_scaled_width = current_width
-        width_ratio = current_width / self.baseline_width
+        # customtkinter resizes the window in physical pixels whenever its scaling changes, and on
+        # a scaled display winfo_width() already includes the OS DPI factor. Deriving the scale
+        # from the physical width therefore fed every rescale back into the next one (1500 ->
+        # 2250 -> 2700 px at 150% DPI). Use the logical width times the applied scale instead: it is the
+        # physical width without the OS DPI factor, and it stays put when the window is rescaled.
+        match = re.match(r"(\d+)x(\d+)", self.geometry())
+        logical_w, logical_h = (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+        if not logical_w:
+            return
+        old_scale = self.current_scale
         base_scale = self.get_linux_dpi_scale() if sys.platform.startswith("linux") else 1.0
+        width_ratio = logical_w * old_scale / self.baseline_width
         new_scale = max(base_scale, min(base_scale * width_ratio, 1.8))
+        if abs(new_scale - old_scale) < 0.005:
+            return
         self.current_scale = new_scale
+        # Keep the window the size the user gave it. customtkinter holds the logical size across a
+        # rescale (physical = logical * scale), so set the logical size the new scale needs first;
+        # doing it after is raced by customtkinter's own deferred resize.
+        try:
+            self.geometry(f"{round(logical_w * old_scale / new_scale)}x{round(logical_h * old_scale / new_scale)}")
+        except Exception:
+            pass
         self.apply_scaling_factor(new_scale)
 
     def __init__(self):
