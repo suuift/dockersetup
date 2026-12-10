@@ -24,6 +24,10 @@ LOCK_NAME = ".dockersetup.lock"
 # created it may be between creating the file and writing its pid into it.
 _UNREADABLE_GRACE_SECONDS = 30
 _GUARD_SUFFIX = ".takeover"
+# On Windows, deleting a file fails with PermissionError while another run has it open to read it (a
+# `_read_lock` in a run that is checking the lock). That lasts for microseconds, so deleting retries.
+_UNLINK_ATTEMPTS = 20
+_UNLINK_PAUSE_SECONDS = 0.05
 
 
 class RunLockedError(RuntimeError):
@@ -75,7 +79,8 @@ def pid_alive(pid: int) -> bool:
 def _read_lock(path: str) -> Optional[dict]:
     try:
         with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            text = f.read()  # the handle is closed right here: it blocks deleting the file on Windows
+        data = json.loads(text)
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) and isinstance(data.get("pid"), int) else None
@@ -90,6 +95,21 @@ def _is_stale(path: str, holder: Optional[dict]) -> bool:
     return not pid_alive(holder["pid"])
 
 
+def _unlink(path: str) -> None:
+    """os.remove that retries PermissionError (Windows: a reader has the file open for a moment).
+    A file that is already gone is fine. Raises the last error when the retries run out."""
+    for attempt in range(_UNLINK_ATTEMPTS):
+        try:
+            os.remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if attempt == _UNLINK_ATTEMPTS - 1:
+                raise
+            time.sleep(_UNLINK_PAUSE_SECONDS)
+
+
 def _describe(holder: Optional[dict]) -> str:
     if not holder:
         return "another run"
@@ -102,10 +122,11 @@ def _refused(holder: Optional[dict], deploy_dir: str, path: str) -> RunLockedErr
         f"crashed, delete {path} and run again.")
 
 
-def _remove_stale(path: str, deploy_dir: str) -> None:
+def _remove_stale(path: str, deploy_dir: str) -> bool:
     """Removes the stale lock `path` under the takeover guard, after checking it again. Raises
     RunLockedError when it turned out to be live meanwhile (another run took it over first).
-    Returns without removing when another run holds the guard; the caller tries again. Raises
+    Returns True without removing when another run holds the guard (the caller tries again), False
+    otherwise. Raises
     PermissionError when the guard cannot be created: on Windows that is also what creating a
     file another run just unlinked (handle still open) reports, so the caller retries it."""
     guard = path + _GUARD_SUFFIX
@@ -118,27 +139,26 @@ def _remove_stale(path: str, deploy_dir: str) -> None:
         except OSError:
             pass
         time.sleep(0.05)
-        return
+        return True
     os.close(guard_fd)
     try:
         holder = _read_lock(path)
         if not os.path.lexists(path):
             # Already gone. Creating a lock does not take the guard, so a run may create a fresh one
             # right now; removing "the stale lock" here would delete that live lock.
-            return
+            return False
         if not _is_stale(path, holder):
             raise _refused(holder, deploy_dir, path)
         try:
-            os.remove(path)  # stale: its process is gone
-        except FileNotFoundError:
-            pass
+            _unlink(path)  # stale: its process is gone
         except OSError as e:
             raise RunLockedError(f"The stale lock {path} could not be removed ({e}).")
     finally:
         try:
-            os.remove(guard)
+            _unlink(guard)
         except OSError:
             pass
+    return False
 
 
 def acquire_run_lock(deploy_dir: str) -> str:
@@ -149,8 +169,10 @@ def acquire_run_lock(deploy_dir: str) -> str:
     payload = json.dumps({"pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds"),
                           "started_epoch": time.time()})
     denied: Optional[PermissionError] = None
+    guard_busy = False  # the last attempt found the takeover guard held by someone else
     for _attempt in range(40):
         denied = None
+        guard_busy = False
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
@@ -158,7 +180,7 @@ def acquire_run_lock(deploy_dir: str) -> str:
             if not _is_stale(path, holder):
                 raise _refused(holder, deploy_dir, path)
             try:
-                _remove_stale(path, deploy_dir)
+                guard_busy = _remove_stale(path, deploy_dir)
             except PermissionError as e:
                 denied = e  # Windows: the guard was unlinked a moment ago; retry like FileExistsError
                 time.sleep(0.05)
@@ -174,18 +196,39 @@ def acquire_run_lock(deploy_dir: str) -> str:
         raise RunLockUnavailableError(
             f"Could not take the lock {path}: access to it was denied on every attempt ({denied}). "
             f"Check that {deploy_dir} is writable.") from denied
+    if guard_busy:
+        raise RunLockedError(
+            f"Could not take the lock {path}: a previous takeover of it was interrupted and left "
+            f"{path + _GUARD_SUFFIX} behind. Run again in about {_UNREADABLE_GRACE_SECONDS} seconds, or "
+            f"delete that file if no other run is working on {deploy_dir}.")
     raise RunLockedError(f"Could not take the lock {path}: it keeps being recreated by another run.")
 
 
 def release_run_lock(deploy_dir: str) -> None:
-    """Removes the lock when this process holds it. Never raises; a lock of another process stays."""
+    """Removes the lock when this process holds it. Never raises; a lock of another process stays.
+    When the file cannot be deleted even after retrying (Windows: another program keeps it open), it
+    is overwritten with pid 0, which no process has, so the next run counts it as stale and takes it
+    over; a warning says what happened. Treating our own pid as reclaimable instead would let two
+    threads of one process (same pid) both take the lock."""
     path = lock_path(deploy_dir)
     holder = _read_lock(path)
     if holder is not None and holder["pid"] != os.getpid():
         return
     try:
-        os.remove(path)
+        _unlink(path)
+        return
+    except OSError as e:
+        error = e
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"pid": 0, "released_by": os.getpid()}, f)
+        outcome = "marked it released (pid 0), so the next run takes it over"
     except OSError:
+        outcome = f"could not mark it released either; delete {path} before the next run"
+    try:
+        from src.utils.logger import write_log
+        write_log(f"Could not delete the run lock {path} ({error}); {outcome}.", "WARNING")
+    except Exception:
         pass
 
 

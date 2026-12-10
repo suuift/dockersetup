@@ -352,3 +352,92 @@ def test_a_lock_created_after_the_takeover_saw_it_gone_is_not_removed(tmp_path, 
     run_lock._remove_stale(str(path), str(tmp_path))
     assert json.loads(path.read_text(encoding="utf-8"))["pid"] == live
     assert sorted(p.name for p in tmp_path.iterdir()) == [run_lock.LOCK_NAME]
+
+
+def _remove_denied(monkeypatch, times):
+    """os.remove of the lock file raises PermissionError `times` times (None: always), as Windows does
+    while another run has the file open to read it. Returns the list of denied calls."""
+    real_remove, denied = os.remove, []
+
+    def fake_remove(path, *args, **kwargs):
+        if str(path).endswith(run_lock.LOCK_NAME) and (times is None or len(denied) < times):
+            denied.append(str(path))
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", fake_remove)
+    monkeypatch.setattr(run_lock.time, "sleep", lambda _s: None)
+    return denied
+
+
+def test_release_retries_while_a_reader_has_the_lock_open(tmp_path, monkeypatch):
+    run_lock.acquire_run_lock(str(tmp_path))
+    denied = _remove_denied(monkeypatch, 5)
+    run_lock.release_run_lock(str(tmp_path))
+    assert len(denied) == 5
+    assert not (tmp_path / run_lock.LOCK_NAME).exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="deleting an open file only fails on Windows")
+def test_release_deletes_the_lock_once_a_real_reader_lets_go(tmp_path):
+    import threading
+    path = run_lock.acquire_run_lock(str(tmp_path))
+    reader = open(path, "r", encoding="utf-8")  # what _read_lock in another run holds for a moment
+    threading.Timer(0.2, reader.close).start()
+    run_lock.release_run_lock(str(tmp_path))
+    reader.close()
+    assert not os.path.exists(path)
+
+
+def test_a_release_that_cannot_delete_marks_the_lock_released_and_warns(tmp_path, monkeypatch):
+    logged = []
+    monkeypatch.setattr("src.utils.logger.write_log", lambda message, level="INFO", **k: logged.append((level, message)))
+    path = run_lock.acquire_run_lock(str(tmp_path))
+    _remove_denied(monkeypatch, None)
+    run_lock.release_run_lock(str(tmp_path))  # never raises
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == 0
+    assert len(logged) == 1 and logged[0][0] == "WARNING" and path in logged[0][1]
+    monkeypatch.undo()
+    run_lock.acquire_run_lock(str(tmp_path))  # the same process is not refused by its own leftover
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+def test_a_stale_lock_is_removed_after_a_reader_lets_go(tmp_path, other_run, monkeypatch):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    denied = _remove_denied(monkeypatch, 5)
+    run_lock.acquire_run_lock(str(tmp_path))
+    assert len(denied) == 5
+    assert json.loads((tmp_path / run_lock.LOCK_NAME).read_text(encoding="utf-8"))["pid"] == os.getpid()
+
+
+def test_a_stale_lock_that_stays_undeletable_is_reported_not_taken(tmp_path, other_run, monkeypatch):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    _remove_denied(monkeypatch, None)
+    with pytest.raises(run_lock.RunLockedError, match="could not be removed"):
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert not (tmp_path / (run_lock.LOCK_NAME + ".takeover")).exists()  # the guard is released
+
+
+def test_a_guard_left_by_an_interrupted_takeover_is_named_in_the_message(tmp_path, other_run, monkeypatch):
+    _live, gone = other_run
+    _write_lock(tmp_path, gone)
+    (tmp_path / (run_lock.LOCK_NAME + ".takeover")).write_text("", encoding="utf-8")
+    monkeypatch.setattr(run_lock.time, "sleep", lambda _s: None)
+    with pytest.raises(run_lock.RunLockedError, match="previous takeover") as info:
+        run_lock.acquire_run_lock(str(tmp_path))
+    assert "keeps being recreated" not in str(info.value) and "30 seconds" in str(info.value)
+
+
+def test_a_run_whose_lock_folder_stays_unwritable_stops_with_a_message_and_applies_nothing(
+        tmp_path, monkeypatch, capsys):
+    from src.modules.answer_file import AnswerFile
+    _deny_open(monkeypatch, run_lock.LOCK_NAME, None)
+    applied = []
+    monkeypatch.setattr("src.modules.answer_file.apply_answer_file", lambda *a, **k: applied.append(1) or str(tmp_path))
+    answer = AnswerFile(deploy_dir=str(tmp_path), selected_services=["sonarr"])
+    assert dockersetup._run_answer(answer) == 1
+    assert applied == []
+    out = " ".join(capsys.readouterr().out.split())
+    assert "access to it was denied" in out and "Traceback" not in out

@@ -1,0 +1,903 @@
+[2026-12-10 15:55:31] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2587\test_the_menu_stops_when_anoth0\deploy
+[2026-12-10 15:55:31] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2587\test_the_menu_frees_the_lock_w0\deploy
+[2026-12-10 15:55:40] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2588\test_the_menu_stops_when_anoth0\deploy
+[2026-12-10 15:55:40] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2588\test_the_menu_frees_the_lock_w0\deploy
+[2026-12-10 16:09:10] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2679\test_the_menu_stops_when_anoth0\deploy
+[2026-12-10 16:09:10] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2679\test_the_menu_frees_the_lock_w0\deploy
+[2026-12-10 16:14:10] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2740\test_the_menu_stops_when_anoth0\deploy
+[2026-12-10 16:14:10] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2740\test_the_menu_frees_the_lock_w0\deploy
+[2026-12-10 16:15:29] [INFO] Answer file applied: 2 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [WARNING] Ignoring answer-file env key DOCKERDIR: it is set by the installer.
+[2026-12-10 16:15:29] [WARNING] Ignoring answer-file env key MULTI_LINE: the value spans several lines.
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:29] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:29] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:29] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:29] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:29] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:31] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:15:31] [WARNING] Bazarr: could not read languages/profiles/settings: HTTP 500
+[2026-12-10 16:15:31] [WARNING] Stitch failure recorded: Bazarr: could not read its language settings to set the English default profile (HTTP 500)
+[2026-12-10 16:15:31] [WARNING] Bazarr: failed to save the English default profile: HTTP 406
+[2026-12-10 16:15:31] [WARNING] Stitch failure recorded: Bazarr: could not set the English default subtitle profile (HTTP 406)
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:15:31] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [DEBUG] Bazarr: Sonarr is already linked; nothing to do.
+[2026-12-10 16:15:31] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:15:31] [DEBUG] Bazarr: Radarr is already linked; nothing to do.
+[2026-12-10 16:15:31] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:15:31] [DEBUG] Bazarr: Radarr is already linked; nothing to do.
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [WARNING] Failed to link Sonarr to Bazarr: HTTP 406
+[2026-12-10 16:15:31] [WARNING] Stitch failure recorded: Bazarr: could not link Sonarr (HTTP 406)
+[2026-12-10 16:15:31] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:15:31] [WARNING] Failed to link Radarr to Bazarr: HTTP 406
+[2026-12-10 16:15:31] [WARNING] Stitch failure recorded: Bazarr: could not link Radarr (HTTP 406)
+[2026-12-10 16:15:31] [DEBUG] Private address detected for http://localhost:6767/api/system/settings. Bypassing SSL verification.
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [WARNING] Bazarr: could not read its settings to link Sonarr: HTTP 500
+[2026-12-10 16:15:31] [WARNING] Stitch failure recorded: Bazarr: could not read its settings to link Sonarr (HTTP 500)
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [INFO] >> Running system preflight checks
+[2026-12-10 16:15:31] [DEBUG] Python version compatible (3.14.5)
+[2026-12-10 16:15:31] [DEBUG] Privilege checks passed
+[2026-12-10 16:15:31] [INFO] Added 'alice' to the docker group. This run continues under that group (sg docker); a new login is only needed for other terminals.
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [WARNING] The elevated copy was started but cannot be waited for.
+[2026-12-10 16:15:31] [WARNING] UAC elevation failed: no shell32
+[2026-12-10 16:15:31] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:15:31] [INFO] The elevated copy has finished (exit code 7).
+[2026-12-10 16:15:31] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:15:31] [INFO] The elevated copy has finished (exit code 3221225477).
+[2026-12-10 16:15:31] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:15:31] [WARNING] Elevation was declined or is unavailable.
+[2026-12-10 16:15:31] [INFO] >> Running system preflight checks
+[2026-12-10 16:15:31] [DEBUG] Python version compatible (3.14.5)
+[2026-12-10 16:15:31] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:15:31] [INFO] The elevated copy has finished (exit code 5).
+[2026-12-10 16:15:31] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:15:31] [INFO] The elevated copy has finished (exit code 5).
+[2026-12-10 16:15:31] [DEBUG] Checking WSL2 availability...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:31] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:15:32] [INFO] >> Generating Docker Compose stack configurations
+[2026-12-10 16:15:32] [INFO] Generating stack: core (1 services)
+[2026-12-10 16:15:32] [DEBUG] Adding service to core: mariadb (+adminer)
+[2026-12-10 16:15:32] [DEBUG] [AUDIT] Insecure tag found in critical service 'mariadb (+adminer)': image is using 'lscr.io/linuxserver/mariadb:latest'. Consider pinning to a stable version.
+[2026-12-10 16:15:32] [DEBUG] Isolating secrets for stack: core
+[2026-12-10 16:15:32] [INFO] Generating stack: media-pvr (2 services)
+[2026-12-10 16:15:32] [DEBUG] Adding service to media-pvr: sonarr
+[2026-12-10 16:15:32] [DEBUG] Adding service to media-pvr: radarr
+[2026-12-10 16:15:32] [DEBUG] Isolating secrets for stack: media-pvr
+[2026-12-10 16:15:32] [DEBUG] Multi-stack build complete at C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_compose_robustness/stacks
+[2026-12-10 16:15:32] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_restore_with_yes_restores0/deploy/backups/dockersetup-pre-restore-20261210-161532.zip before restoring.
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_interactive_restore_follo0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_restore_writes_through_pr0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_a_failure_while_staging_l0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_a_failed_replace_rolls_ba0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:33] [ERROR] Restore failed replacing C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_a_failed_replace_rolls_ba0/deploy\stacks\maintenance\docker-compose.yml: target in use
+[2026-12-10 16:15:33] [ERROR] Restore failed replacing C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2741\test_a_failed_replace_on_a_fre0\fresh\stacks\maintenance\docker-compose.yml: target in use
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_a_failed_replace_keeps_fo0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:33] [ERROR] Restore failed replacing C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2741\test_a_failed_replace_keeps_fo0\deploy\.env: target in use
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_restored_compose_files_ke0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:33] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_the_setup_file_is_backed_0/deploy/backups/dockersetup-pre-restore-20261210-161533.zip before restoring.
+[2026-12-10 16:15:34] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_restore_holds_the_lock_wh0/deploy/backups/dockersetup-pre-restore-20261210-161534.zip before restoring.
+[2026-12-10 16:15:34] [WARNING] Could not check the config for removed apps: plan broke
+[2026-12-10 16:15:34] [WARNING] Could not check the config for retired stacks: stack check broke
+[2026-12-10 16:15:34] [WARNING] .metadata.json is corrupt (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); backed up to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_defaults_without_saved_se0/deploy/.metadata.json.corrupt-20261210-161534 and starting with empty metadata
+[2026-12-10 16:15:34] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 2 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:15:34] [WARNING] >> Existing Deployment Detected at C:\dev\projects\dockersetup\.claude\worktrees\run-lock-race\testing_sandbox_defaults
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [DEBUG] Port 8989 (sonarr) is held by this stack's own container 'sonarr'; not a conflict.
+[2026-12-10 16:15:35] [DEBUG] All matching ports are open and available.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [DEBUG] Port 8990 (sonarr) is held by this stack's own container 'sonarr'; not a conflict.
+[2026-12-10 16:15:35] [DEBUG] All matching ports are open and available.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [WARNING] Conflict: Port 9100 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:35] [INFO] Reallocated sonarr to alternative port 9101.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [WARNING] Conflict: Port 8990 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:35] [INFO] Reallocated sonarr to alternative port 8991.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [DEBUG] All matching ports are open and available.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 3.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:35] [INFO] Reallocated alpha to alternative port 7003.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 3.0 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:35] [INFO] Reallocated alpha to alternative port 7001.
+[2026-12-10 16:15:35] [WARNING] Conflict: Port 7000 (beta) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:35] [INFO] Reallocated beta to alternative port 7002.
+[2026-12-10 16:15:35] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:35] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:35] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:35] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:35] [ERROR] No free alternative port found for 'alpha' above 7000 (tried 100 ports, limit 65535). Free a port or set ALPHA_PORT manually.
+[2026-12-10 16:15:35] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:35] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_wizard_uses_dete0
+[2026-12-10 16:15:35] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:35] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:35] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:35] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_wizard_uses_dete0
+[2026-12-10 16:15:35] [INFO] >> Setting up folder directory structure
+[2026-12-10 16:15:35] [DEBUG] Created directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_setup_directories_unquote0/dock dir/appdata/sonarr/config
+[2026-12-10 16:15:35] [DEBUG] Pre-seeded config.xml with External auth for sonarr
+[2026-12-10 16:15:35] [DEBUG] Created stacks directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_setup_directories_unquote0/dock dir/stacks
+[2026-12-10 16:15:35] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_setup_directories_unquote0/media/downloads
+[2026-12-10 16:15:35] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_setup_directories_unquote0/media/downloads/incomplete
+[2026-12-10 16:15:35] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_setup_directories_unquote0/media/tv
+[2026-12-10 16:15:35] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_setup_directories_unquote0/media/anime
+[2026-12-10 16:15:35] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:35] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:15:35] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:35] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:35] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:35] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:15:35] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:35] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:15:35] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:35] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:35] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:35] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:15:35] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:35] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:15:35] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:35] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:35] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:35] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:15:35] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:35] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:15:35] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:35] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:35] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:35] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:15:36] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:36] [WARNING] [!] Keeping the existing management password from .env.
+[2026-12-10 16:15:36] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:15:36] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:36] [INFO] Skipping .env creation (existing values kept; resolved port overrides updated).
+[2026-12-10 16:15:36] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:36] [WARNING] [!] Using generated password for this session.
+[2026-12-10 16:15:36] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:15:36] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:36] [INFO] Skipping .env creation (existing values kept; resolved port overrides updated).
+[2026-12-10 16:15:36] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:36] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_rerun_keeps_exis0
+[2026-12-10 16:15:36] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:36] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:36] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:36] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_rerun_keeps_exis0
+[2026-12-10 16:15:36] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:36] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_rerun_keeps_non_0
+[2026-12-10 16:15:36] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:36] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:36] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:36] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_rerun_keeps_non_0
+[2026-12-10 16:15:36] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:36] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_first_run_still_0
+[2026-12-10 16:15:36] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:36] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:36] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:36] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_headless_first_run_still_0
+[2026-12-10 16:15:36] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:37] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_answer_file_values_win_ov0
+[2026-12-10 16:15:37] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:37] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:37] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:37] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2741/test_answer_file_values_win_ov0
+[2026-12-10 16:15:37] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:37] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:37] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:37] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:37] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:37] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:37] [WARNING] Conflict: Port 8989 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:37] [WARNING] Headless mode: port 8989 (sonarr) is occupied by other.exe (PID: 1); shifted sonarr to port 8990.
+[2026-12-10 16:15:37] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:37] [DEBUG] Sufficient disk space (227.11 GB free, about 3.5 GB needed)
+[2026-12-10 16:15:37] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:37] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:37] [WARNING] Headless mode: port 7000 (alpha) is occupied by other.exe (PID: 1); shifted alpha to port 7002.
+[2026-12-10 16:15:37] [WARNING] Conflict: Port 7000 (beta) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:37] [WARNING] Headless mode: port 7000 (beta) is occupied by other.exe (PID: 1); shifted beta to port 7003.
+[2026-12-10 16:15:37] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:37] [DEBUG] Sufficient disk space (227.11 GB free, about 2.5 GB needed)
+[2026-12-10 16:15:37] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:15:37] [WARNING] Conflict: Port 8989 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:15:37] [ERROR] No free alternative port found for 'sonarr' above 8989 (tried 100 ports, limit 65535). Free a port or set SONARR_PORT manually.
+[2026-12-10 16:15:37] [INFO] >> Configuring environment settings
+[2026-12-10 16:15:37] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:37] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:15:37] [DEBUG] Writing environment variables...
+[2026-12-10 16:15:37] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:15:37] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:15:38] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:38] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:15:38] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [ERROR] Docker network npm_proxy could not be checked or created: Command '['docker', 'network', 'create', 'npm_proxy', '--subnet=192.168.89.0/24']' returned non-zero exit status 1. Docker said: Error response from daemon: Pool overlaps with other one on this address space
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [WARNING] No free /24 found near 192.168.89.0/24 for npm_proxy; trying 192.168.89.0/24 and leaving the overlap check to docker.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] No free /24 found near 192.168.90.0/24 for media-internal; trying 192.168.90.0/24 and leaving the overlap check to docker.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [WARNING] No free /24 found near 192.168.89.0/24 for npm_proxy; trying 192.168.89.0/24 and leaving the overlap check to docker.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [ERROR] Docker network npm_proxy could not be checked or created: Command '['docker', 'network', 'create', 'npm_proxy', '--subnet=192.168.89.0/24']' returned non-zero exit status 1. Docker said: Error response from daemon: Pool overlaps with other one on this address space
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [ERROR] Docker network npm_proxy could not be checked or created: Command '['docker', 'network', 'create', 'npm_proxy', '--subnet=192.168.89.0/24']' returned non-zero exit status 1. Docker said: Cannot connect to the Docker daemon
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Could not read the host's routes: Expecting value: line 1 column 1 (char 0)
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' already exists
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' already exists
+[2026-12-10 16:15:38] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:15:38] [INFO] Existing deployment already uses NVIDIA for Plex/Jellyfin and nvidia-smi is present: keeping NVIDIA hardware transcoding.
+[2026-12-10 16:15:38] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:15:38] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:15:38] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:15:38] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:15:38] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:15:38] [INFO] >> Configuring reverse-proxy hosts in npm plus...
+[2026-12-10 16:15:39] [INFO] >> Configuring reverse-proxy hosts in npm plus...
+[2026-12-10 16:15:39] [DEBUG] npm plus already has a proxy host for sonarr.home.lan; skipping.
+[2026-12-10 16:15:39] [INFO] npm plus: creating initial admin account...
+[2026-12-10 16:15:39] [WARNING] Failed to authenticate to npm plus API: Command '['docker', 'exec', 'npmplus', 'password-reset.js', 'admin@example.com', '_EUJyEWVg08n0VlKvpg7B#-f']' returned non-zero exit status 1.
+[2026-12-10 16:15:39] [WARNING] Stitch failure recorded: npm plus: could not authenticate to the admin API (Command '['docker', 'exec', 'npmplus', 'password-reset.js', 'admin@example.com', '[REDACTED]']' returned non-zero exit status 1.); proxy hosts were not created. Verify NPM_ADMIN_EMAIL / NPM_ADMIN_PASSWORD in .env match the account you used to log in, then re-run auto-configuration.
+[2026-12-10 16:15:39] [DEBUG] Caddyfile exists and was not generated by dockersetup; leaving it untouched.
+[2026-12-10 16:15:39] [WARNING] Stitch failure recorded: adguardhome: AdGuardHome.yaml not found yet (the container's first-boot setup wizard hasn't run). Complete initial setup at the AdGuard Home web UI, then re-run auto-configuration to add local DNS rewrites.
+[2026-12-10 16:15:39] [DEBUG] Jellyfin library 'Movies' (/movies) already exists; skipping.
+[2026-12-10 16:15:39] [DEBUG] Jellyfin library 'TV' (/tv) already exists; skipping.
+[2026-12-10 16:15:39] [DEBUG] Jellyfin library 'Anime' (/anime) already exists; skipping.
+[2026-12-10 16:15:39] [DEBUG] Jellyfin library 'Audiobooks' (/audiobooks) already exists; skipping.
+[2026-12-10 16:15:39] [DEBUG] Jellyfin library named 'Anime' already exists; skipping.
+[2026-12-10 16:36:21] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2921\test_the_menu_stops_when_anoth0\deploy
+[2026-12-10 16:36:21] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2921\test_the_menu_frees_the_lock_w0\deploy
+[2026-12-10 16:39:10] [INFO] Answer file applied: 2 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [WARNING] Ignoring answer-file env key DOCKERDIR: it is set by the installer.
+[2026-12-10 16:39:10] [WARNING] Ignoring answer-file env key MULTI_LINE: the value spans several lines.
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:10] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:10] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:10] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:10] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:10] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:13] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:39:13] [WARNING] Bazarr: could not read languages/profiles/settings: HTTP 500
+[2026-12-10 16:39:13] [WARNING] Stitch failure recorded: Bazarr: could not read its language settings to set the English default profile (HTTP 500)
+[2026-12-10 16:39:13] [WARNING] Bazarr: failed to save the English default profile: HTTP 406
+[2026-12-10 16:39:13] [WARNING] Stitch failure recorded: Bazarr: could not set the English default subtitle profile (HTTP 406)
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:39:13] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [DEBUG] Bazarr: Sonarr is already linked; nothing to do.
+[2026-12-10 16:39:13] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:39:13] [DEBUG] Bazarr: Radarr is already linked; nothing to do.
+[2026-12-10 16:39:13] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:39:13] [DEBUG] Bazarr: Radarr is already linked; nothing to do.
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [WARNING] Failed to link Sonarr to Bazarr: HTTP 406
+[2026-12-10 16:39:13] [WARNING] Stitch failure recorded: Bazarr: could not link Sonarr (HTTP 406)
+[2026-12-10 16:39:13] [INFO] Linking Radarr to Bazarr...
+[2026-12-10 16:39:13] [WARNING] Failed to link Radarr to Bazarr: HTTP 406
+[2026-12-10 16:39:13] [WARNING] Stitch failure recorded: Bazarr: could not link Radarr (HTTP 406)
+[2026-12-10 16:39:13] [DEBUG] Private address detected for http://localhost:6767/api/system/settings. Bypassing SSL verification.
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [DEBUG] Bazarr: English profile and defaults already in place; nothing to do.
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [WARNING] Bazarr: could not read its settings to link Sonarr: HTTP 500
+[2026-12-10 16:39:13] [WARNING] Stitch failure recorded: Bazarr: could not read its settings to link Sonarr (HTTP 500)
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Linking Sonarr to Bazarr...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [INFO] >> Running system preflight checks
+[2026-12-10 16:39:13] [DEBUG] Python version compatible (3.14.5)
+[2026-12-10 16:39:13] [DEBUG] Privilege checks passed
+[2026-12-10 16:39:13] [INFO] Added 'alice' to the docker group. This run continues under that group (sg docker); a new login is only needed for other terminals.
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [WARNING] The elevated copy was started but cannot be waited for.
+[2026-12-10 16:39:13] [WARNING] UAC elevation failed: no shell32
+[2026-12-10 16:39:13] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:39:13] [INFO] The elevated copy has finished (exit code 7).
+[2026-12-10 16:39:13] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:39:13] [INFO] The elevated copy has finished (exit code 3221225477).
+[2026-12-10 16:39:13] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:39:13] [WARNING] Elevation was declined or is unavailable.
+[2026-12-10 16:39:13] [INFO] >> Running system preflight checks
+[2026-12-10 16:39:13] [DEBUG] Python version compatible (3.14.5)
+[2026-12-10 16:39:13] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:39:13] [INFO] The elevated copy has finished (exit code 5).
+[2026-12-10 16:39:13] [INFO] Not running as Administrator: requesting elevation (UAC prompt)...
+[2026-12-10 16:39:13] [INFO] The elevated copy has finished (exit code 5).
+[2026-12-10 16:39:13] [DEBUG] Checking WSL2 availability...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:13] [INFO] Continuing this run under the new 'docker' group (sg docker)...
+[2026-12-10 16:39:14] [INFO] >> Generating Docker Compose stack configurations
+[2026-12-10 16:39:14] [INFO] Generating stack: core (1 services)
+[2026-12-10 16:39:14] [DEBUG] Adding service to core: mariadb (+adminer)
+[2026-12-10 16:39:14] [DEBUG] [AUDIT] Insecure tag found in critical service 'mariadb (+adminer)': image is using 'lscr.io/linuxserver/mariadb:latest'. Consider pinning to a stable version.
+[2026-12-10 16:39:14] [DEBUG] Isolating secrets for stack: core
+[2026-12-10 16:39:14] [INFO] Generating stack: media-pvr (2 services)
+[2026-12-10 16:39:14] [DEBUG] Adding service to media-pvr: sonarr
+[2026-12-10 16:39:14] [DEBUG] Adding service to media-pvr: radarr
+[2026-12-10 16:39:14] [DEBUG] Isolating secrets for stack: media-pvr
+[2026-12-10 16:39:14] [DEBUG] Multi-stack build complete at C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_compose_robustness/stacks
+[2026-12-10 16:39:14] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_restore_with_yes_restores0/deploy/backups/dockersetup-pre-restore-20261210-163914.zip before restoring.
+[2026-12-10 16:39:14] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_interactive_restore_follo0/deploy/backups/dockersetup-pre-restore-20261210-163914.zip before restoring.
+[2026-12-10 16:39:15] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_restore_writes_through_pr0/deploy/backups/dockersetup-pre-restore-20261210-163915.zip before restoring.
+[2026-12-10 16:39:15] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_a_failure_while_staging_l0/deploy/backups/dockersetup-pre-restore-20261210-163915.zip before restoring.
+[2026-12-10 16:39:15] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_a_failed_replace_rolls_ba0/deploy/backups/dockersetup-pre-restore-20261210-163915.zip before restoring.
+[2026-12-10 16:39:15] [ERROR] Restore failed replacing C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_a_failed_replace_rolls_ba0/deploy\stacks\maintenance\docker-compose.yml: target in use
+[2026-12-10 16:39:15] [ERROR] Restore failed replacing C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2922\test_a_failed_replace_on_a_fre0\fresh\stacks\maintenance\docker-compose.yml: target in use
+[2026-12-10 16:39:15] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_a_failed_replace_keeps_fo0/deploy/backups/dockersetup-pre-restore-20261210-163915.zip before restoring.
+[2026-12-10 16:39:15] [ERROR] Restore failed replacing C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2922\test_a_failed_replace_keeps_fo0\deploy\.env: target in use
+[2026-12-10 16:39:15] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_restored_compose_files_ke0/deploy/backups/dockersetup-pre-restore-20261210-163915.zip before restoring.
+[2026-12-10 16:39:15] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_the_setup_file_is_backed_0/deploy/backups/dockersetup-pre-restore-20261210-163915.zip before restoring.
+[2026-12-10 16:39:16] [INFO] Saved the current config to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_restore_holds_the_lock_wh0/deploy/backups/dockersetup-pre-restore-20261210-163916.zip before restoring.
+[2026-12-10 16:39:16] [WARNING] Could not check the config for removed apps: plan broke
+[2026-12-10 16:39:16] [WARNING] Could not check the config for retired stacks: stack check broke
+[2026-12-10 16:39:16] [WARNING] .metadata.json is corrupt (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); backed up to C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_defaults_without_saved_se0/deploy/.metadata.json.corrupt-20261210-163916 and starting with empty metadata
+[2026-12-10 16:39:16] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 1 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 2 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:16] [INFO] Answer file applied: 14 service(s) selected for C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_defaults
+[2026-12-10 16:39:17] [WARNING] >> Existing Deployment Detected at C:\dev\projects\dockersetup\.claude\worktrees\run-lock-race\testing_sandbox_defaults
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [DEBUG] Port 8989 (sonarr) is held by this stack's own container 'sonarr'; not a conflict.
+[2026-12-10 16:39:17] [DEBUG] All matching ports are open and available.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [DEBUG] Port 8990 (sonarr) is held by this stack's own container 'sonarr'; not a conflict.
+[2026-12-10 16:39:17] [DEBUG] All matching ports are open and available.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [WARNING] Conflict: Port 9100 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:17] [INFO] Reallocated sonarr to alternative port 9101.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [WARNING] Conflict: Port 8990 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:17] [INFO] Reallocated sonarr to alternative port 8991.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [DEBUG] All matching ports are open and available.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 3.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:17] [INFO] Reallocated alpha to alternative port 7003.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 3.0 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:17] [INFO] Reallocated alpha to alternative port 7001.
+[2026-12-10 16:39:17] [WARNING] Conflict: Port 7000 (beta) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:17] [INFO] Reallocated beta to alternative port 7002.
+[2026-12-10 16:39:17] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:17] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:17] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:17] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:17] [ERROR] No free alternative port found for 'alpha' above 7000 (tried 100 ports, limit 65535). Free a port or set ALPHA_PORT manually.
+[2026-12-10 16:39:17] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:17] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_wizard_uses_dete0
+[2026-12-10 16:39:17] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:17] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:17] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:17] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_wizard_uses_dete0
+[2026-12-10 16:39:17] [INFO] >> Setting up folder directory structure
+[2026-12-10 16:39:17] [DEBUG] Created directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_setup_directories_unquote0/dock dir/appdata/sonarr/config
+[2026-12-10 16:39:17] [DEBUG] Pre-seeded config.xml with External auth for sonarr
+[2026-12-10 16:39:17] [DEBUG] Created stacks directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_setup_directories_unquote0/dock dir/stacks
+[2026-12-10 16:39:17] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_setup_directories_unquote0/media/downloads
+[2026-12-10 16:39:17] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_setup_directories_unquote0/media/downloads/incomplete
+[2026-12-10 16:39:17] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_setup_directories_unquote0/media/tv
+[2026-12-10 16:39:17] [DEBUG] Created media directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_setup_directories_unquote0/media/anime
+[2026-12-10 16:39:18] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:18] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:39:18] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:18] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:18] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:18] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:39:18] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:18] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:39:18] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:18] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:18] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:18] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:39:18] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:18] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:39:18] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:18] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:18] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:18] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_cli_wizard_rerun_keeps_qu0
+[2026-12-10 16:39:18] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:18] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:39:18] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:18] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:18] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:18] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:39:18] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:18] [WARNING] [!] Keeping the existing management password from .env.
+[2026-12-10 16:39:18] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:39:18] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:18] [INFO] Skipping .env creation (existing values kept; resolved port overrides updated).
+[2026-12-10 16:39:18] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:18] [WARNING] [!] Using generated password for this session.
+[2026-12-10 16:39:18] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_env_ports
+[2026-12-10 16:39:18] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:18] [INFO] Skipping .env creation (existing values kept; resolved port overrides updated).
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_rerun_keeps_exis0
+[2026-12-10 16:39:19] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:19] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:19] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:19] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_rerun_keeps_exis0
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_rerun_keeps_non_0
+[2026-12-10 16:39:19] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:19] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:19] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:19] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_rerun_keeps_non_0
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_first_run_still_0
+[2026-12-10 16:39:19] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:19] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:19] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:19] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_headless_first_run_still_0
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] Docker Directory: C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_answer_file_values_win_ov0
+[2026-12-10 16:39:19] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:19] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:19] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:19] [DEBUG] .env file successfully synchronized in C:/Users/suuift/AppData/Local/Temp/pytest-of-suuift/pytest-2922/test_answer_file_values_win_ov0
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:19] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:19] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:19] [WARNING] Conflict: Port 8989 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:19] [WARNING] Headless mode: port 8989 (sonarr) is occupied by other.exe (PID: 1); shifted sonarr to port 8990.
+[2026-12-10 16:39:19] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:19] [DEBUG] Sufficient disk space (227.14 GB free, about 3.5 GB needed)
+[2026-12-10 16:39:19] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:19] [WARNING] Conflict: Port 7000 (alpha) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:19] [WARNING] Headless mode: port 7000 (alpha) is occupied by other.exe (PID: 1); shifted alpha to port 7002.
+[2026-12-10 16:39:19] [WARNING] Conflict: Port 7000 (beta) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:19] [WARNING] Headless mode: port 7000 (beta) is occupied by other.exe (PID: 1); shifted beta to port 7003.
+[2026-12-10 16:39:19] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:19] [DEBUG] Sufficient disk space (227.14 GB free, about 2.5 GB needed)
+[2026-12-10 16:39:19] [DEBUG] Auditing active network port mappings...
+[2026-12-10 16:39:19] [WARNING] Conflict: Port 8989 (sonarr) occupied by other.exe (PID: 1)
+[2026-12-10 16:39:19] [ERROR] No free alternative port found for 'sonarr' above 8989 (tried 100 ports, limit 65535). Free a port or set SONARR_PORT manually.
+[2026-12-10 16:39:19] [INFO] >> Configuring environment settings
+[2026-12-10 16:39:19] [INFO] Docker Directory: C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:19] [DEBUG] Generating secure application passwords...
+[2026-12-10 16:39:19] [DEBUG] Writing environment variables...
+[2026-12-10 16:39:19] [DEBUG] Restricted permissions on .env.
+[2026-12-10 16:39:19] [DEBUG] .env file successfully synchronized in C:/dev/projects/dockersetup/.claude/worktrees/run-lock-race/testing_sandbox_rerun_safety
+[2026-12-10 16:39:21] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:21] [INFO] >> Running deployment preflight checks
+[2026-12-10 16:39:21] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [ERROR] Docker network npm_proxy could not be checked or created: Command '['docker', 'network', 'create', 'npm_proxy', '--subnet=192.168.89.0/24']' returned non-zero exit status 1. Docker said: Error response from daemon: Pool overlaps with other one on this address space
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [WARNING] No free /24 found near 192.168.89.0/24 for npm_proxy; trying 192.168.89.0/24 and leaving the overlap check to docker.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] No free /24 found near 192.168.90.0/24 for media-internal; trying 192.168.90.0/24 and leaving the overlap check to docker.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [WARNING] No free /24 found near 192.168.89.0/24 for npm_proxy; trying 192.168.89.0/24 and leaving the overlap check to docker.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [ERROR] Docker network npm_proxy could not be checked or created: Command '['docker', 'network', 'create', 'npm_proxy', '--subnet=192.168.89.0/24']' returned non-zero exit status 1. Docker said: Error response from daemon: Pool overlaps with other one on this address space
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Command '['route', 'print', '-4']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [ERROR] Docker network npm_proxy could not be checked or created: Command '['docker', 'network', 'create', 'npm_proxy', '--subnet=192.168.89.0/24']' returned non-zero exit status 1. Docker said: Cannot connect to the Docker daemon
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Could not read the host's routes: Expecting value: line 1 column 1 (char 0)
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.89.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' already exists
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' already exists
+[2026-12-10 16:39:21] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:39:21] [INFO] Existing deployment already uses NVIDIA for Plex/Jellyfin and nvidia-smi is present: keeping NVIDIA hardware transcoding.
+[2026-12-10 16:39:21] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:39:21] [INFO] an NVIDIA GPU (nvidia-smi) detected; hardware transcoding stays off in unattended mode (the NVIDIA Container Toolkit cannot be verified).
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.90.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.90.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.91.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.91.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring external Docker networks
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.89.0/24 for npm_proxy is taken; using 192.168.92.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: npm_proxy (192.168.92.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'npm_proxy' created
+[2026-12-10 16:39:21] [WARNING] Subnet 192.168.90.0/24 for media-internal is taken; using 192.168.93.0/24.
+[2026-12-10 16:39:21] [INFO] Creating external network: media-internal (192.168.93.0/24)
+[2026-12-10 16:39:21] [DEBUG] Network 'media-internal' created
+[2026-12-10 16:39:21] [INFO] >> Configuring reverse-proxy hosts in npm plus...
+[2026-12-10 16:39:21] [INFO] >> Configuring reverse-proxy hosts in npm plus...
+[2026-12-10 16:39:21] [DEBUG] npm plus already has a proxy host for sonarr.home.lan; skipping.
+[2026-12-10 16:39:21] [INFO] npm plus: creating initial admin account...
+[2026-12-10 16:39:21] [WARNING] Failed to authenticate to npm plus API: Command '['docker', 'exec', 'npmplus', 'password-reset.js', 'admin@example.com', 'bDzJjNAvSkvaSpt5-GCgAXyd']' returned non-zero exit status 1.
+[2026-12-10 16:39:21] [WARNING] Stitch failure recorded: npm plus: could not authenticate to the admin API (Command '['docker', 'exec', 'npmplus', 'password-reset.js', 'admin@example.com', '[REDACTED]']' returned non-zero exit status 1.); proxy hosts were not created. Verify NPM_ADMIN_EMAIL / NPM_ADMIN_PASSWORD in .env match the account you used to log in, then re-run auto-configuration.
+[2026-12-10 16:39:21] [DEBUG] Caddyfile exists and was not generated by dockersetup; leaving it untouched.
+[2026-12-10 16:39:21] [WARNING] Stitch failure recorded: adguardhome: AdGuardHome.yaml not found yet (the container's first-boot setup wizard hasn't run). Complete initial setup at the AdGuard Home web UI, then re-run auto-configuration to add local DNS rewrites.
+[2026-12-10 16:39:22] [DEBUG] Jellyfin library 'Movies' (/movies) already exists; skipping.
+[2026-12-10 16:39:22] [DEBUG] Jellyfin library 'TV' (/tv) already exists; skipping.
+[2026-12-10 16:39:22] [DEBUG] Jellyfin library 'Anime' (/anime) already exists; skipping.
+[2026-12-10 16:39:22] [DEBUG] Jellyfin library 'Audiobooks' (/audiobooks) already exists; skipping.
+[2026-12-10 16:39:22] [DEBUG] Jellyfin library named 'Anime' already exists; skipping.
+[2026-12-10 16:42:16] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2925\test_the_menu_stops_when_anoth0\deploy
+[2026-12-10 16:42:16] [WARNING] >> Existing Deployment Detected at C:\Users\suuift\AppData\Local\Temp\pytest-of-suuift\pytest-2925\test_the_menu_frees_the_lock_w0\deploy
+[2026-12-10 16:42:28] [INFO] Could not delete the run lock C:/dev/scratch/qc-run-lock/rwr_base\.dockersetup.lock ([WinError 32] The process cannot access the file because it is being used by another process: 'C:/dev/scratch/qc-run-lock/rwr_base\\.dockersetup.lock'); marked it released (pid 0), so the next run takes it over.

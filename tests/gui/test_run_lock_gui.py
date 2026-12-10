@@ -86,3 +86,22 @@ def test_a_full_reset_holds_the_lock_while_it_wipes_and_frees_it_after(
     full_reset(tk_root, make_controller(), guarded_tk, d)
     assert seen == [os.getpid()]
     assert not (d / ".dockersetup.lock").exists()
+
+
+def test_a_deploy_whose_lock_folder_is_unwritable_shows_a_dialog_and_does_not_start(
+        tk_root, make_controller, isolated_deploy, guarded_tk, monkeypatch):
+    real_open = os.open
+
+    def deny_lock(path, *args, **kwargs):
+        if str(path).endswith(".dockersetup.lock"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", deny_lock)
+    monkeypatch.setattr("src.utils.run_lock.time.sleep", lambda _s: None)
+    state.set_metadata({"selected_services": ["sonarr"]})
+    ctl = make_controller({}, real_navigation=True)
+    ctl.trigger_deployment_pipeline()
+    assert not ctl.deployment_active and ctl.phases_run == []
+    errors = [m for m in guarded_tk.messages if m[0] == "showerror"]
+    assert len(errors) == 1 and errors[0][1] == "Run Lock Unavailable" and "access to it was denied" in errors[0][2]

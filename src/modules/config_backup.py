@@ -330,10 +330,10 @@ def run_config_cli(argv: list, default_dir: str, headless: bool, confirm=None, o
             return 1
     # A restore rewrites .env, .metadata.json and the compose files, so it takes the run lock: it must
     # not change them under a run that is applying to the same folder.
-    from src.utils.run_lock import RunLockedError, acquire_run_lock, release_run_lock
+    from src.utils.run_lock import RunLockedError, RunLockUnavailableError, acquire_run_lock, release_run_lock
     try:
         acquire_run_lock(deploy_dir)
-    except RunLockedError as e:
+    except (RunLockedError, RunLockUnavailableError) as e:
         out(f"[!] {e} Nothing was restored.")
         return 1
     try:

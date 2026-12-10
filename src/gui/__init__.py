@@ -896,12 +896,15 @@ class DockerSetupGUI(ctk.CTk):
             return
 
         # A reset takes the run lock like a deploy: it must not wipe a folder another run is applying to.
-        from src.utils.run_lock import RunLockedError, acquire_run_lock, release_run_lock
+        from src.utils.run_lock import RunLockedError, RunLockUnavailableError, acquire_run_lock, release_run_lock
         lock_dir = os.path.normpath(d_dir)
         try:
             acquire_run_lock(lock_dir)
         except RunLockedError as e:
             messagebox.showerror("Another Run Is Active", str(e))
+            return
+        except RunLockUnavailableError as e:
+            messagebox.showerror("Run Lock Unavailable", str(e))
             return
         try:
             self._start_full_reset(d_dir, lock_dir)
@@ -1001,11 +1004,14 @@ class DockerSetupGUI(ctk.CTk):
             return
 
         # One apply at a time per deployment folder (a command-line run may hold the lock).
-        from src.utils.run_lock import RunLockedError, acquire_run_lock
+        from src.utils.run_lock import RunLockedError, RunLockUnavailableError, acquire_run_lock
         try:
             acquire_run_lock(os.path.normpath(get_deploy_dir()))
         except RunLockedError as e:
             messagebox.showerror("Another Run Is Active", str(e))
+            return
+        except RunLockUnavailableError as e:
+            messagebox.showerror("Run Lock Unavailable", str(e))
             return
 
         # The worker frees the lock when it ends. Until it has started, anything that raises here

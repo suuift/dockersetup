@@ -403,3 +403,20 @@ def test_backup_does_not_need_the_lock(deploy):
         json.dumps({"pid": os.getppid(), "started": "2026-12-09T10:00:00"}), encoding="utf-8")
     code, _ = _cli(["--backup-config"], deploy, headless=True)
     assert code == 0
+
+
+def test_restore_whose_lock_folder_stays_unwritable_stops_with_a_message(deploy, monkeypatch):
+    from src.utils import run_lock
+    zip_path = _backup_then_change(deploy)
+    real_open = os.open
+
+    def deny_lock(path, *args, **kwargs):
+        if str(path).endswith(run_lock.LOCK_NAME):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", deny_lock)
+    monkeypatch.setattr(run_lock.time, "sleep", lambda _s: None)
+    code, output = _cli(["--restore-config", zip_path, "--yes"], deploy, headless=True)
+    assert code == 1 and "access to it was denied" in output and "Nothing was restored" in output
+    assert (deploy / ".env").read_text(encoding="utf-8") == "HTTP_PASSWORD=changed\n"

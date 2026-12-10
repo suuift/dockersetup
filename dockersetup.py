@@ -489,10 +489,10 @@ def run_unattended(config_path: str, project_root: str) -> int:
 def lock_or_report(d_dir: str) -> bool:
     """Takes <deploy>/.dockersetup.lock for this run. False, with a message, when another
     run holds it; the caller then does not start. Release with `release_run_lock`."""
-    from src.utils.run_lock import RunLockedError, acquire_run_lock
+    from src.utils.run_lock import RunLockedError, RunLockUnavailableError, acquire_run_lock
     try:
         acquire_run_lock(resolve_path_slash(d_dir))
-    except RunLockedError as e:
+    except (RunLockedError, RunLockUnavailableError) as e:
         console.print(f"[!] {str(e)}", style="bold red")
         return False
     return True
