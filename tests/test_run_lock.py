@@ -123,6 +123,45 @@ def test_the_menu_frees_the_lock_when_the_run_ends(menu, monkeypatch, docker):  
     assert not (menu["deploy"] / ".dockersetup.lock").exists()
 
 
+def _full_reset_menu(menu, monkeypatch):
+    monkeypatch.delenv("DS_HEADLESS", raising=False)
+    import questionary
+    texts = iter(["1", "3", "q"])  # menu: install; existing deployment: Full Reset; menu: quit
+    monkeypatch.setattr(questionary, "text", lambda *a, **k: type("A", (), {"ask": lambda self: next(texts)})())
+    menu["answer"] = True  # the reset confirmation
+
+
+def test_a_menu_full_reset_stops_when_another_run_holds_the_lock(menu, monkeypatch, other_run, docker):  # noqa: F811
+    live, _gone = other_run
+    _write_lock(menu["deploy"], live)
+    (menu["deploy"] / "appdata").mkdir(exist_ok=True)
+    (menu["deploy"] / "appdata" / "keep.txt").write_text("data", encoding="utf-8")
+    _full_reset_menu(menu, monkeypatch)
+    _main()
+    assert (menu["deploy"] / ".metadata.json").exists() and (menu["deploy"] / "appdata" / "keep.txt").exists()
+    assert not (menu["deploy"] / ".metadata.json.bak").exists()
+    assert docker.calls == [] or all(c.argv[1:2] != ["compose"] for c in docker.calls)
+    assert menu["preflight"] == 0
+    assert json.loads((menu["deploy"] / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"] == live
+
+
+def test_a_menu_full_reset_holds_the_lock_while_it_wipes_and_frees_it_after(menu, monkeypatch, docker):  # noqa: F811
+    _full_reset_menu(menu, monkeypatch)
+    seen = []
+    import src.utils.stack_ops as stack_ops
+    real = stack_ops.delete_stack_directories
+
+    def spy(d_dir, *a, **k):
+        seen.append(json.loads((menu["deploy"] / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"])
+        return real(d_dir, *a, **k)
+
+    monkeypatch.setattr(stack_ops, "delete_stack_directories", spy)
+    _main()
+    assert seen == [os.getpid()]
+    assert (menu["deploy"] / ".metadata.json.bak").exists()  # the reset happened
+    assert not (menu["deploy"] / ".dockersetup.lock").exists()
+
+
 def test_the_menu_frees_the_lock_when_the_log_setup_raises(menu, monkeypatch, docker):  # noqa: F811
     """set_log_path runs right after the lock is taken; if it raises, the next run must not be locked out."""
     monkeypatch.delenv("DS_HEADLESS", raising=False)

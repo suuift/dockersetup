@@ -328,11 +328,21 @@ def run_config_cli(argv: list, default_dir: str, headless: bool, confirm=None, o
         if confirm is None or not confirm(message):
             out("Restore cancelled; nothing was changed.")
             return 1
+    # A restore rewrites .env, .metadata.json and the compose files, so it takes the run lock: it must
+    # not change them under a run that is applying to the same folder.
+    from src.utils.run_lock import RunLockedError, acquire_run_lock, release_run_lock
+    try:
+        acquire_run_lock(deploy_dir)
+    except RunLockedError as e:
+        out(f"[!] {e} Nothing was restored.")
+        return 1
     try:
         restored = restore_config(zip_path, deploy_dir)
     except RestoreFailed as e:
         out(f"[!] {e}")
         return 1
+    finally:
+        release_run_lock(deploy_dir)
     out(f"[OK] Restored {len(restored)} file(s) into {deploy_dir}.")
     out("[!] The restored .env contains secrets. Re-run the setup (or 'docker compose up -d' in each stack) to apply it.")
     return 0

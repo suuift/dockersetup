@@ -731,6 +731,103 @@ def run_plan(project_root: str) -> int:
     return 2 if plan.has_changes else 0
 
 
+def run_full_reset_cli(d_dir: str) -> bool:
+    """Menu Full Reset after the owner confirmed: stops the stacks, deletes their folders and the saved
+    settings. Takes the run lock like every other run, so a reset never wipes a folder another run is
+    applying to. True when the reset is done and the fresh install goes on; False when it did not
+    happen (refused by the lock, or cancelled)."""
+    if not lock_or_report(d_dir):
+        return False
+    from src.utils.run_lock import release_run_lock
+    try:
+        # Stop containers and clean volumes first if stacks exist
+        from src.utils.paths import get_clean_env
+                                
+        # Verify Docker daemon is online
+        docker_online = False
+        try:
+            subprocess.run(
+                ["docker", "info"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+                timeout=4,
+                env=get_clean_env()
+            )
+            docker_online = True
+        except Exception:
+            docker_online = False
+
+        proceed_cleanup = True
+        if not docker_online:
+            console.print("\n[bold red][!] WARNING: Docker daemon is not running.[/bold red]")
+            console.print("Cannot automatically stop active container stacks or clean Docker volumes.")
+            proceed_cleanup = safe_confirm("Would you like to force delete the configuration folders anyway?", default=False)
+            if not proceed_cleanup:
+                console.print("Reset cancelled. Config directories preserved.", style="yellow")
+                return False
+
+        stacks_dir = resolve_path_slash(os.path.join(d_dir, "stacks"))
+        if docker_online and os.path.exists(stacks_dir):
+            for stack in os.listdir(stacks_dir):
+                full_path = resolve_path_slash(os.path.join(stacks_dir, stack))
+                if os.path.isdir(full_path):
+                    compose_file = resolve_path_slash(os.path.join(full_path, "docker-compose.yml"))
+                    if os.path.exists(compose_file):
+                        write_step(f"Removing containers & volumes for stack: {stack}")
+                        try:
+                            res_down = subprocess.run(
+                                ["docker", "compose", "down", "-v", "--remove-orphans"],
+                                cwd=full_path,
+                                capture_output=True,
+                                env=get_clean_env()
+                            )
+                            if res_down.returncode != 0:
+                                console.print(f"\n[bold red][!] Warning: docker compose down failed for '{stack}':[/bold red]")
+                                console.print(res_down.stderr.decode("utf-8", errors="ignore").strip())
+                                force_del = safe_confirm(f"Remove configuration directory for stack '{stack}' anyway?", default=False)
+                                if not force_del:
+                                    proceed_cleanup = False
+                        except Exception as e:
+                            write_log(f"Failed to compose down stack {stack}: {str(e)}", level="WARN")
+
+        if proceed_cleanup:
+            from src.utils.stack_ops import delete_stack_directories
+
+            # Remove directories
+            write_step("Deleting configuration and stack directories")
+            appdata_dir = resolve_path_slash(os.path.join(d_dir, "appdata"))
+            delete_stack_directories(d_dir, extra_dirs=[appdata_dir])
+
+            # Double check residual files
+            if os.path.exists(stacks_dir) or os.path.exists(os.path.join(d_dir, "appdata")):
+                console.print("[!] Notice: Some locked or root-owned files could not be removed automatically. Please check permissions.", style="yellow")
+        else:
+            return False
+
+        # Remove metadata and environment files
+        from src.utils.state import restrict_file_permissions
+        for file in [".metadata.json", ".env"]:
+            file_p = resolve_path_slash(os.path.join(d_dir, file))
+            if os.path.exists(file_p):
+                try:
+                    backup_p = file_p + ".bak"
+                    shutil.copy2(file_p, backup_p)
+                    restrict_file_permissions(backup_p)
+                    console.print(f"[Backup] Saved backup to {file}.bak", style="grey50")
+                except Exception:
+                    pass
+                try:
+                    os.remove(file_p)
+                except Exception:
+                    pass
+        from src.utils.state import clear_metadata_cache
+        clear_metadata_cache()
+    finally:
+        release_run_lock(resolve_path_slash(d_dir))
+    return True
+
+
 def main():
     try:
         # UTF-8 Console encoding
@@ -881,92 +978,11 @@ def main():
                             console.print("[bold red]    remove docker volumes, and delete all configuration folders (appdata) under:[/bold red]")
                             console.print(f"    [cyan]{d_dir}[/cyan]\n")
                             confirm = safe_confirm("Are you sure you want to permanently wipe all containers and configurations?", default=False)
-                            if confirm:
-                                # Stop containers and clean volumes first if stacks exist
-                                from src.utils.paths import get_clean_env
-                                
-                                # Verify Docker daemon is online
-                                docker_online = False
-                                try:
-                                    subprocess.run(
-                                        ["docker", "info"],
-                                        stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL,
-                                        check=True,
-                                        timeout=4,
-                                        env=get_clean_env()
-                                    )
-                                    docker_online = True
-                                except Exception:
-                                    docker_online = False
-
-                                proceed_cleanup = True
-                                if not docker_online:
-                                    console.print("\n[bold red][!] WARNING: Docker daemon is not running.[/bold red]")
-                                    console.print("Cannot automatically stop active container stacks or clean Docker volumes.")
-                                    proceed_cleanup = safe_confirm("Would you like to force delete the configuration folders anyway?", default=False)
-                                    if not proceed_cleanup:
-                                        console.print("Reset cancelled. Config directories preserved.", style="yellow")
-                                        continue
-
-                                stacks_dir = resolve_path_slash(os.path.join(d_dir, "stacks"))
-                                if docker_online and os.path.exists(stacks_dir):
-                                    for stack in os.listdir(stacks_dir):
-                                        full_path = resolve_path_slash(os.path.join(stacks_dir, stack))
-                                        if os.path.isdir(full_path):
-                                            compose_file = resolve_path_slash(os.path.join(full_path, "docker-compose.yml"))
-                                            if os.path.exists(compose_file):
-                                                write_step(f"Removing containers & volumes for stack: {stack}")
-                                                try:
-                                                    res_down = subprocess.run(
-                                                        ["docker", "compose", "down", "-v", "--remove-orphans"],
-                                                        cwd=full_path,
-                                                        capture_output=True,
-                                                        env=get_clean_env()
-                                                    )
-                                                    if res_down.returncode != 0:
-                                                        console.print(f"\n[bold red][!] Warning: docker compose down failed for '{stack}':[/bold red]")
-                                                        console.print(res_down.stderr.decode("utf-8", errors="ignore").strip())
-                                                        force_del = safe_confirm(f"Remove configuration directory for stack '{stack}' anyway?", default=False)
-                                                        if not force_del:
-                                                            proceed_cleanup = False
-                                                except Exception as e:
-                                                    write_log(f"Failed to compose down stack {stack}: {str(e)}", level="WARN")
-
-                                if proceed_cleanup:
-                                    from src.utils.stack_ops import delete_stack_directories
-
-                                    # Remove directories
-                                    write_step("Deleting configuration and stack directories")
-                                    appdata_dir = resolve_path_slash(os.path.join(d_dir, "appdata"))
-                                    delete_stack_directories(d_dir, extra_dirs=[appdata_dir])
-
-                                    # Double check residual files
-                                    if os.path.exists(stacks_dir) or os.path.exists(os.path.join(d_dir, "appdata")):
-                                        console.print("[!] Notice: Some locked or root-owned files could not be removed automatically. Please check permissions.", style="yellow")
-                                else:
-                                    continue
-
-                                # Remove metadata and environment files
-                                from src.utils.state import restrict_file_permissions
-                                for file in [".metadata.json", ".env"]:
-                                    file_p = resolve_path_slash(os.path.join(d_dir, file))
-                                    if os.path.exists(file_p):
-                                        try:
-                                            backup_p = file_p + ".bak"
-                                            shutil.copy2(file_p, backup_p)
-                                            restrict_file_permissions(backup_p)
-                                            console.print(f"[Backup] Saved backup to {file}.bak", style="grey50")
-                                        except Exception:
-                                            pass
-                                        try:
-                                            os.remove(file_p)
-                                        except Exception:
-                                            pass
-                                from src.utils.state import clear_metadata_cache
-                                clear_metadata_cache()
+                            if confirm and run_full_reset_cli(d_dir):
                                 metadata = {}  # nothing is left to be "removed" by the fresh selection
                                 console.print("Settings and configurations wiped. Starting fresh install...", style="green")
+                            elif confirm:
+                                continue  # not reset (another run holds the lock, or it was cancelled)
                             else:
                                 console.print("[i] Reset cancelled. No containers or configurations were modified.", style="yellow")
                                 continue

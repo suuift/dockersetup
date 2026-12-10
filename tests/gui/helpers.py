@@ -88,7 +88,7 @@ class ScenarioController(ctk.CTkFrame):
         "trigger_deployment_pipeline", "deployment_worker", "request_deployment_cancel",
         "_set_step_status", "_set_progress", "_mark_remaining_cancelled",
         "_mark_running_steps_failed", "show_deployment_failure_dialog",
-        "run_full_reset", "center_over_parent", "save_current_selections",
+        "run_full_reset", "_start_full_reset", "center_over_parent", "save_current_selections",
         "log_message", "_open_summary_after_deploy",
         # Review Plan flow (Change setup / Update)
         "run_update", "show_plan_frame", "plan_back", "apply_reviewed_plan", "show_deploy_frame",

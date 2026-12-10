@@ -367,3 +367,39 @@ def test_the_setup_file_is_backed_up_and_restored(deploy, tmp_path):
 
 def test_a_backup_without_a_setup_file_still_works(deploy):
     assert "dockersetup.yml" not in _names(cb.backup_config(str(deploy)))
+
+
+def test_restore_refuses_while_another_run_holds_the_lock(deploy):
+    """A restore rewrites .env, .metadata.json and the compose files: not under a run that applies there."""
+    zip_path = _backup_then_change(deploy)
+    lock = deploy / ".dockersetup.lock"
+    lock.write_text(json.dumps({"pid": os.getppid(), "started": "2026-12-09T10:00:00"}), encoding="utf-8")
+
+    code, output = _cli(["--restore-config", zip_path, "--yes"], deploy, headless=True)
+
+    assert code == 1 and str(os.getppid()) in output and "Nothing was restored" in output
+    assert (deploy / ".env").read_text(encoding="utf-8") == "HTTP_PASSWORD=changed\n"
+    assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getppid()  # the other run keeps it
+
+
+def test_restore_holds_the_lock_while_it_writes_and_frees_it_after(deploy, monkeypatch):
+    zip_path = _backup_then_change(deploy)
+    seen = []
+    real = cb.restore_config
+
+    def spy(zp, dd):
+        seen.append(json.loads((deploy / ".dockersetup.lock").read_text(encoding="utf-8"))["pid"])
+        return real(zp, dd)
+
+    monkeypatch.setattr(cb, "restore_config", spy)
+    code, _ = _cli(["--restore-config", zip_path, "--yes"], deploy, headless=True)
+
+    assert code == 0 and seen == [os.getpid()]
+    assert not (deploy / ".dockersetup.lock").exists()
+
+
+def test_backup_does_not_need_the_lock(deploy):
+    (deploy / ".dockersetup.lock").write_text(
+        json.dumps({"pid": os.getppid(), "started": "2026-12-09T10:00:00"}), encoding="utf-8")
+    code, _ = _cli(["--backup-config"], deploy, headless=True)
+    assert code == 0

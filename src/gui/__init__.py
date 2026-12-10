@@ -885,7 +885,22 @@ class DockerSetupGUI(ctk.CTk):
         )
         if not confirm:
             return
-            
+
+        # A reset takes the run lock like a deploy: it must not wipe a folder another run is applying to.
+        from src.utils.run_lock import RunLockedError, acquire_run_lock, release_run_lock
+        lock_dir = os.path.normpath(d_dir)
+        try:
+            acquire_run_lock(lock_dir)
+        except RunLockedError as e:
+            messagebox.showerror("Another Run Is Active", str(e))
+            return
+        try:
+            self._start_full_reset(d_dir, lock_dir)
+        except BaseException:
+            release_run_lock(lock_dir)  # the worker frees it when it ends; it never started
+            raise
+
+    def _start_full_reset(self, d_dir, lock_dir):
         dialog = ctk.CTkToplevel(self)
         dialog.title("Resetting System")
         dialog.resizable(False, False)
@@ -928,7 +943,10 @@ class DockerSetupGUI(ctk.CTk):
                     dialog.destroy(),
                     messagebox.showerror("Reset Failed", f"An error occurred during reset: {msg}")
                 ])
-                
+            finally:
+                from src.utils.run_lock import release_run_lock
+                release_run_lock(lock_dir)
+
         t = threading.Thread(target=reset_worker)
         t.daemon = True
         t.start()
